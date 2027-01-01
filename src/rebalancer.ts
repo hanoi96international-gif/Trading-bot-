@@ -18,6 +18,7 @@ import {
   CLASSIC_GAUGE_ABI,
   GAUGE_ABI,
   GAUGE_FACTORY_ABI,
+  POOL_ABI,
   POSITION_MANAGER_ABI,
   UNISWAP_FACTORY_ABI,
   UNISWAP_POSITION_MANAGER_ABI,
@@ -54,8 +55,8 @@ import { type Config, ConfigError } from './config.ts';
 import { AUTO_RANGE_WIDTHS, bestNetRange, earningApr, learnSwapShare, netRange, rebalanceCosts } from './range-economics.ts';
 import { AlgebraFarming, type IncentiveKey, claimTokens, feesToVoters } from './algebra-farming.ts';
 import { type DexAdapter, UNISWAP_V3_ADAPTER, dexAdapter, factoryOf } from './dex-adapter.ts';
-import { isStranger } from './fund-tokens.ts';
-import { FEE_POOL_KEY, PERMIT2, dexContracts, dexInfo, farmingDex } from './dexes.ts';
+import { movesAsNamed } from './fund-tokens.ts';
+import { FEE_POOL_KEY, PERMIT2, dexContracts, dexInfo, farmingDex, firstSlipstream } from './dexes.ts';
 import { convertEarnings, observe, paidIn, takenOut } from './earnings.ts';
 import {
   ChefRatesReader,
@@ -104,7 +105,9 @@ import {
   keepValue,
 } from './pnl.ts';
 import { type MarketPrice, marketPrices } from './market-price.ts';
-import { PriceOracle, type PriceSource, movedAway } from './prices.ts';
+import { PriceOracle, type PriceSource, type PricesElsewhere, movedAway } from './prices.ts';
+import { PRICE_LOSS, PRICE_WAIT_MS, type PriceDoubt, type TrustedPrices, afterOwnSwap, farPriceDoubt, nextDoubt, sameDoubt, strayed } from './price-trust.ts';
+import { isOffMarket, marketGap, offMarketText } from './pool-health.ts';
 import { tokenText } from './numbers.ts';
 import { signed } from './signed.ts';
 import {
@@ -123,6 +126,7 @@ import {
   type TxKind,
   emptyState,
   knownPair,
+  lastReinvested,
 } from './state.ts';
 import { sleep } from './timers.ts';
 import {
@@ -144,6 +148,7 @@ import {
   signPermit,
   withPositionManagerPermits,
   isNativeCurrency,
+  isUnwrappable,
   DEPOSIT_PRICE_TOLERANCE_PERCENT,
   liquidityWithinBand,
   permit2ApproveData,
@@ -336,6 +341,8 @@ const HINTS = {
     dailyLimit: 'MAX_REBALANCES_PRO_TAG',
     openInObserveMode: 'Im TESTMODUS wird er nicht fortgesetzt.',
     goOnNow: 'Ein Neustart des Bots macht sofort weiter.',
+    anyPrice: 'Trotzdem neu aufstellen geht nur in der App.',
+    takePrice: 'Willst du nicht warten, beende den Bot: Die Tokens gehören dir, du kannst sie selbst anlegen.',
     sendGas: 'Sende etwas davon an die Wallet des Bots',
   },
   app: {
@@ -349,6 +356,8 @@ const HINTS = {
     dailyLimit: '„Höchstens Rebalances in 24 h“ unter Optionen → Bot und Telegram',
     openInObserveMode: 'Er läuft nur im Modus „Automatisch“ weiter.',
     goOnNow: '„Jetzt weiter“ an der Position macht sofort weiter.',
+    anyPrice: 'Soll er es trotzdem tun, tippe an der Position auf „Neu aufstellen“.',
+    takePrice: '„Jetzt weiter“ an der Position nimmt den Preis, wie er ist.',
     sendGas: 'Bring etwas davon in dein Wallet (Reiter Swap → Bridge; ein Gas-Wächter im Reiter Bots kauft es künftig von selbst nach)',
   },
 } as const;
@@ -586,6 +595,8 @@ export interface BotStatus {
   /** The tokens as last read, also in an earlier run of the app. */
   known?: KnownPair;
   outOfRangeSince?: number;
+  /** Why the bot leaves a position outside its range for now: the price of its pool is not the market's, or nobody can say. */
+  priceDoubt?: string;
   rebalance?: {
     kind: OperationKind;
     /** A compound started by the stake switch, with its target. */
@@ -1016,7 +1027,7 @@ export class Rebalancer {
    */
   private async v4Oracle(): Promise<PriceOracle> {
     const provider = this.chain.provider;
-    const sources: PriceSource[] = [{ v4: { stateView: this.cfg.stateView!, weth: this.v4!.weth } }];
+    const sources: PriceSource[] = [{ v4: { stateView: this.cfg.stateView!, quoter: this.cfg.quoter, weth: this.v4!.weth } }];
     const v3 = dexContracts('uniswap-v3', this.chain.chainId.toString());
     if (v3) {
       try {
@@ -1262,6 +1273,7 @@ export class Rebalancer {
       this.state.outOfRangeSince = undefined;
       this.previewShown = false;
       this.limitNotified = false;
+      this.state.doubt = undefined;
       this.save();
       await this.out.notify(`Position #${this.idText(position.tokenId)} ist wieder im Bereich, kein Rebalance nötig.`);
     }
@@ -1328,6 +1340,8 @@ export class Rebalancer {
         return;
       }
 
+      if (await this.waitsOutside(position, meta, pool, now)) return;
+
       if (position.staked) {
         const window = await this.penaltyWindow(position);
         if (window && window.blocksLeft > 0n) {
@@ -1378,6 +1392,7 @@ export class Rebalancer {
     this.manualRequested = false;
     this.compoundRequested = false;
 
+    this.state.doubt = undefined;
     this.state.rebalance = {
       oldTokenId: position.tokenId.toString(),
       startedAt: now,
@@ -1390,6 +1405,7 @@ export class Rebalancer {
       budget1: '0',
       manual: manual || undefined,
       inRange: inRangeSeconds === undefined ? undefined : Math.round(inRangeSeconds),
+      prices: [this.poolPrice(meta, pool), this.poolPrice(meta, pool)],
     };
     this.failures = 0;
     this.noAnswer = 0;
@@ -1404,6 +1420,11 @@ export class Rebalancer {
   /** Reads position and price for the status only, acts on nothing (positions switched off in the app). */
   async refresh(): Promise<void> {
     if (!this.state.tokenId) return;
+    // (what it waited for says nothing about later: nobody looks at it now)
+    if (this.state.doubt) {
+      this.state.doubt = undefined;
+      this.save();
+    }
     try {
       await this.observe();
     } catch (error) {
@@ -1565,14 +1586,20 @@ export class Rebalancer {
     this.holdUntil = until;
   }
 
-  /** Continues after a stop caused by repeated errors or after the pause for a jumpy price. */
-  resume(): void {
+  /**
+   * Continues after a stop caused by repeated errors or after the pause for a jumpy price. `anyPrice`: the user saw what
+   * is wrong with the pool's price and goes on, so that of the next look is taken (a start of the computer's bot says no
+   * such thing).
+   */
+  resume(anyPrice = true): void {
     this.paused = undefined;
     this.failures = 0;
     this.lastHeartbeat = 0;
     this.throttled.clear();
-    if (this.state.rebalance?.retryAt) {
-      this.state.rebalance.retryAt = undefined;
+    const rb = this.state.rebalance;
+    if (rb?.retryAt) {
+      rb.retryAt = undefined;
+      if (anyPrice && rb.doubt) rb.prices = undefined;
       this.save();
     }
   }
@@ -1625,7 +1652,7 @@ export class Rebalancer {
     const price = (tick: number) =>
       meta ? humanPrice(sqrtPriceAtTick(tick), meta.token0.decimals, meta.token1.decimals) : undefined;
     const hours = this.cfg.compoundHours;
-    const last = this.state.lastCompoundAt;
+    const clock = this.state.lastCompoundAt;
     // after a rebalance the view of the old position is never shown under the number of the new one
     const position = this.view && (this.view.tokenId === this.state.tokenId || this.state.rebalance) ? this.view : undefined;
     const known = knownPair(this.state.pair);
@@ -1635,6 +1662,7 @@ export class Rebalancer {
       pair: this.view ? `${this.view.token0}/${this.view.token1}` : known?.symbols.join('/'),
       known,
       outOfRangeSince: this.state.outOfRangeSince,
+      priceDoubt: rb ? undefined : this.state.doubt?.text,
       rebalance: rb && {
         kind: operationKind(rb),
         staking: rb.switchStake ? (rb.stakeAfter ? 'staken' : 'entstaken') : undefined,
@@ -1661,8 +1689,8 @@ export class Rebalancer {
       exited: this.state.exited,
       compound: {
         hours,
-        last,
-        next: this.cfg.compoundAuto ? this.compoundLook?.nextAt : hours > 0 && last !== undefined ? last + hours * HOUR_MS : undefined,
+        last: lastReinvested(this.state.history),
+        next: this.cfg.compoundAuto ? this.compoundLook?.nextAt : hours > 0 && clock !== undefined ? clock + hours * HOUR_MS : undefined,
         requested: this.compoundRequested,
         ...(this.cfg.compoundAuto ? { auto: true, targetUsd: this.compoundLook?.targetUsd, earnedUsd: this.compoundLook?.earnedUsd } : {}),
       },
@@ -2469,6 +2497,15 @@ export class Rebalancer {
     stats.samples.push(this.lastValue);
   }
 
+  /** The operation's own swap moved the pool's price: that is nothing to wait out (src/price-trust.ts). */
+  private trustOwnSwap(rb: RebalanceState, meta: PoolMeta, delta0: bigint, delta1: bigint): void {
+    const { prices, swapPrice, swapTo } = rb;
+    rb.swapTo = undefined;
+    if (!prices || !swapPrice || delta0 === 0n || delta1 === 0n) return;
+    const average = Math.abs(Number(formatUnits(delta1, meta.token1.decimals)) / Number(formatUnits(delta0, meta.token0.decimals)));
+    rb.prices = afterOwnSwap(prices, swapPrice, average, delta0 > 0n, swapTo);
+  }
+
   /** What a swap in the position's pool cost: what went in against what came out, at the pool's price right before it. */
   private async recordSwapCost(rb: RebalanceState, meta: PoolMeta, delta0: bigint, delta1: bigint): Promise<void> {
     const price = rb.swapPrice;
@@ -2511,7 +2548,12 @@ export class Rebalancer {
       return;
     }
     const pool = await this.readPool(rb.pool);
-    const spot = this.spotEstimate(pool, zeroForOne, amountIn);
+    // somebody may have moved the price of a small pool (src/price-trust.ts): what the token brings elsewhere counts then
+    const { usd0, usd1 } = await this.elsewhere(meta);
+    const gap = marketGap(this.poolPrice(meta, pool), usd0, usd1);
+    const cheap = gap !== undefined && isOffMarket(gap, pool.fee) && zeroForOne === gap < 0;
+    const inPool = this.spotEstimate(pool, zeroForOne, amountIn);
+    const spot = cheap ? toBigIntFloor(Number(inPool) * (gap < 0 ? 1 / (1 + gap) : 1 + gap), 1n << 255n) : inPool;
     const enough = (out: bigint) => out * 100n >= spot * BigInt(100 - EXIT_MAX_IMPACT_PERCENT);
     let tooDear: HookCostError | undefined;
     const [quote, way] = await Promise.all([
@@ -2545,8 +2587,9 @@ export class Rebalancer {
     if (expectedOut === undefined || !enough(expectedOut)) {
       const loss = expectedOut === undefined || spot === 0n ? undefined : Number(((spot - expectedOut) * 10_000n) / spot) / 100;
       this.out.warn(
-        `Der Pool ${meta.token0.symbol}/${meta.token1.symbol} ist zu dünn, um ${this.fmt(amountIn, tokenIn)} zu tauschen` +
-          (loss === undefined ? '' : ` (${loss.toLocaleString('de-DE', { maximumFractionDigits: 2 })} % unter dem Preis)`) +
+        (cheap ? `${offMarketText(gap)}: Der Pool ${meta.token0.symbol}/${meta.token1.symbol} ist kein guter Ort` : `Der Pool ${meta.token0.symbol}/${meta.token1.symbol} ist zu dünn`) +
+          `, um ${this.fmt(amountIn, tokenIn)} zu tauschen` +
+          (loss === undefined ? '' : ` (${loss.toLocaleString('de-DE', { maximumFractionDigits: 2 })} % unter dem ${cheap ? 'Marktpreis' : 'Preis'})`) +
           `. ${tokenIn.symbol} bleibt im Wallet; im Reiter Swap findet die App den besten Weg über alle DEXe.`,
       );
       await this.afterPayoutSwap(rb);
@@ -2570,7 +2613,7 @@ export class Rebalancer {
           })
         : this.dex.swapData(params),
     };
-    rb.swapPrice = humanPrice(sqrtPriceX96ToNumber(pool.sqrtPriceX96), meta.token0.decimals, meta.token1.decimals);
+    rb.swapPrice = this.poolPrice(meta, pool);
     const receipt = await this.sendSwap(rb, 'swap', label, request);
     await this.complete(rb, 'swap', receipt);
   }
@@ -3187,6 +3230,7 @@ export class Rebalancer {
     let range: { tickLower: number; tickUpper: number };
     // a compound and a top-up of the new position keep the range
     const fixed = rb.kind === 'compound' || rb.topUps !== undefined;
+    if (!fixed && (await this.waitsForPrice(rb, meta, pool))) return;
     let old = { tickLower: 0, tickUpper: 0 };
     if (fixed) {
       range = { tickLower: rb.tickLower!, tickUpper: rb.tickUpper! };
@@ -3317,7 +3361,8 @@ export class Rebalancer {
           })
         : this.dex.swapData(params),
     };
-    rb.swapPrice = humanPrice(sqrtPriceX96ToNumber(pool.sqrtPriceX96), meta.token0.decimals, meta.token1.decimals);
+    rb.swapPrice = this.poolPrice(meta, pool);
+    rb.swapTo = swap.sqrtPriceX96After ? this.poolPrice(meta, { ...pool, sqrtPriceX96: swap.sqrtPriceX96After }) : undefined;
     const receipt = await this.sendSwap(rb, 'swap', label, request);
     await this.complete(rb, 'swap', receipt);
   }
@@ -3345,6 +3390,7 @@ export class Rebalancer {
     }
     const meta = await this.poolMeta(rb.pool);
     const pool = await this.readPool(rb.pool);
+    if (await this.waitsForPrice(rb, meta, pool)) return;
     if (this.driftedToEdge(rb, meta, pool.tick)) {
       // between the swap and now the price moved next to a bound of the planned range (approvals, a slow node, the
       // move itself): a position there would leave its range at once. Range and swap anew around the price.
@@ -3865,6 +3911,7 @@ export class Rebalancer {
         rb.pendingTx = undefined;
         rb.budget0 = max0(BigInt(rb.budget0) + delta0).toString();
         rb.budget1 = max0(BigInt(rb.budget1) + delta1).toString();
+        this.trustOwnSwap(rb, meta, delta0, delta1);
         await this.recordSwapCost(rb, meta, delta0, delta1);
         if (rb.kind === 'exit' || rb.kind === 'decrease') {
           this.out.log(`Getauscht: ${this.fmtSigned(delta0, meta.token0)}, ${this.fmtSigned(delta1, meta.token1)}`);
@@ -4584,6 +4631,81 @@ export class Rebalancer {
     return this.v4 ? undefined : rb.pool;
   }
 
+  /** The pool's price: whole token1 for one token0. */
+  private poolPrice(meta: PoolMeta, pool: PoolView): number {
+    return humanPrice(sqrtPriceX96ToNumber(pool.sqrtPriceX96), meta.token0.decimals, meta.token1.decimals);
+  }
+
+  /** What the pool's two tokens cost by the others. */
+  private elsewhere(meta: PoolMeta): Promise<PricesElsewhere> {
+    return this.oracle!.elsewhere(meta.address, meta.token0.address, meta.token1.address);
+  }
+
+  /**
+   * What speaks against the pool's price of now (src/price-trust.ts): others name another one, or it is far beyond
+   * `lower` … `upper` and nobody confirms it. Others are asked once it is far, or `anyway`.
+   */
+  private async priceDoubt(meta: PoolMeta, pool: PoolView, [lower, upper]: TrustedPrices, anyway = false): Promise<PriceDoubt | undefined> {
+    const price = this.poolPrice(meta, pool);
+    const share = strayed(price, lower, upper, pool.fee);
+    if (share === undefined && !anyway) return undefined;
+    const { usd0, usd1, silent } = await this.elsewhere(meta);
+    const doubt = farPriceDoubt({ price, share, feePips: pool.fee, tokens: [[meta.token0.symbol, usd0], [meta.token1.symbol, usd1]], silent });
+    // a test chain has no market, and mostly one pool
+    return doubt?.forMs !== undefined && this.cfg.testChain ? undefined : doubt;
+  }
+
+  /** Outside its range, but the pool's price is one to wait out: the position stays; a message says so when it goes on. */
+  private async waitsOutside(position: PositionData, meta: PoolMeta, pool: PoolView, now: number): Promise<boolean> {
+    const price = (tick: number) => humanPrice(sqrtPriceAtTick(tick), meta.token0.decimals, meta.token1.decimals);
+    const { kept, text, tell } = nextDoubt(this.state.doubt, await this.priceDoubt(meta, pool, [price(position.tickLower), price(position.tickUpper)], true), now);
+    const same = sameDoubt(this.state.doubt, kept);
+    this.state.doubt = kept;
+    if (!same) this.save();
+    if (!text) return false;
+    const message = `${text}. ${PRICE_LOSS}: ` + (this.cfg.testMode ? 'Der Bot würde warten, bis der Preis passt.' : `Der Bot wartet, bis der Preis passt. ${this.hints.anyPrice}`);
+    if (tell) await this.out.notify(`⏸ Position #${this.idText(position.tokenId)} (${meta.token0.symbol}/${meta.token1.symbol}): ${message}`);
+    else this.throttledLog(message, 'price-doubt');
+    return true;
+  }
+
+  /** Pauses a rebalance whose pool has such a price since it began (its tokens lie in the wallet). */
+  private async waitsForPrice(rb: RebalanceState, meta: PoolMeta, pool: PoolView): Promise<boolean> {
+    const price = this.poolPrice(meta, pool);
+    const now = Date.now();
+    const prices = rb.prices ?? [price, price];
+    const { kept, text, tell } = nextDoubt(rb.doubt, await this.priceDoubt(meta, pool, prices), now);
+    if (!text) {
+      // (the one it began at stays the measure while the price is close to it: many small steps are a far one)
+      if (!rb.prices || strayed(price, ...prices, pool.fee) !== undefined) rb.prices = [price, price];
+      rb.doubt = undefined;
+      return false;
+    }
+    rb.doubt = kept;
+    rb.retryAt = now + PRICE_WAIT_MS;
+    rb.retryReason = text;
+    this.save();
+    const message =
+      `Rebalance von Position #${this.idText(rb.oldTokenId)} (${meta.token0.symbol}/${meta.token1.symbol}) wartet: ${text}. ${PRICE_LOSS}. ` +
+      `Die Tokens liegen so lange im Wallet, ich sehe alle ${PRICE_WAIT_MS / 60_000} Minuten nach. ${this.hints.takePrice}`;
+    if (tell) await this.out.notify(`⏸ ${message}`);
+    else this.throttledLog(message, 'price-doubt');
+    return true;
+  }
+
+  /**
+   * How far the pool's price of now is off the market, for a question before money goes in by hand; undefined where it is
+   * not, or nobody else names one.
+   */
+  async offMarket(): Promise<number | undefined> {
+    if (!this.state.tokenId) return undefined;
+    const position = await this.readPosition(BigInt(this.state.tokenId));
+    const [meta, pool] = await Promise.all([this.poolMeta(position.pool), this.readPool(position.pool)]);
+    const { usd0, usd1 } = await this.elsewhere(meta);
+    const gap = marketGap(this.poolPrice(meta, pool), usd0, usd1);
+    return gap !== undefined && isOffMarket(gap, pool.fee) ? gap : undefined;
+  }
+
   /** Output of a swap at the current price less the pool fee (no price impact): only when the quoter fails. */
   private spotEstimate(pool: PoolView, zeroForOne: boolean, amountIn: bigint): bigint {
     const sqrtP = sqrtPriceX96ToNumber(pool.sqrtPriceX96);
@@ -4864,7 +4986,8 @@ export class Rebalancer {
         await this.deadline(),
       );
       await this.ensureAllowance(rb, tokenIn, tx.to, amountIn, aggregator.name);
-      rb.swapPrice = humanPrice(sqrtPriceX96ToNumber(pool.sqrtPriceX96), meta.token0.decimals, meta.token1.decimals);
+      rb.swapPrice = this.poolPrice(meta, pool);
+      rb.swapTo = undefined;
       const more = Number.isFinite(way.gain) ? ` (${formatNumber(Math.round(way.gain * 100_000) / 1000)} % mehr als im eigenen Pool)` : '';
       receipt = await this.sendSwap(
         rb,
@@ -5168,7 +5291,7 @@ export class Rebalancer {
   private async chooseAutoPercent(rb: RebalanceState, meta: PoolMeta, pool: PoolView): Promise<number | undefined> {
     try {
       // the volatility goes by the names: a token that only bears a coin's name does not move like it
-      const named = this.cfg.testChain || this.wrappedGas || ![meta.token0, meta.token1].some((token) => isStranger(this.chain.chainId.toString(), token.address, token.symbol));
+      const named = this.cfg.testChain || this.wrappedGas || [meta.token0, meta.token1].every((token) => movesAsNamed(this.chain.chainId.toString(), token.address, token.symbol));
       const sigma = this.volatility && named ? await this.volatility(meta.token0.symbol, meta.token1.symbol) : undefined;
       if (sigma === undefined || !this.oracle) {
         this.out.log('Range automatisch: die Schwankung des Paars ist nicht bekannt, ich nehme die Breite vom Start.');
@@ -6183,12 +6306,12 @@ export class Rebalancer {
       // that failed without that reason (rate limit, timeout, node out of sync) is an ordinary error: retried.
       if (!isError(error, 'CALL_EXCEPTION') || !isInvalidTokenRevert(error.reason)) throw error;
       throw new PositionGoneError(
-        this.dex.gauges
+        this.dex.id === 'aero'
           ? `Position #${this.idText(tokenId)} gibt es im Aero-Position-Manager auf ${this.chain.chainName} nicht (mehr): falsche ` +
-              'Nummer, auf aero.xyz aufgelöst, oder eine alte Aerodrome-/Velodrome-Position, die du zuerst auf aero.xyz ' +
-              'migrieren musst.'
+              'Nummer, auf aero.xyz aufgelöst, oder eine alte Position von Aerodrome oder Velodrome (die gehört zu „Aerodrome (alt)“ ' +
+              'bzw. „Velodrome (alt)“).'
           : `Position #${this.idText(tokenId)} gibt es im ${this.dex.name}-Position-Manager auf ${this.chain.chainName} nicht (mehr): ` +
-              'falsche Nummer, oder bei Uniswap aufgelöst.',
+              'falsche Nummer, oder schon aufgelöst.',
         tokenId.toString(),
       );
     }
@@ -6269,6 +6392,9 @@ export class Rebalancer {
     const { key } = position;
     const hookRefused = hookProblem(key.hooks);
     if (hookRefused) throw new ConfigError(`Position #${this.idText(tokenId)}: ${hookRefused}`);
+    if (isUnwrappable(this.chain.chainId.toString(), key)) {
+      throw new ConfigError(`Position #${this.idText(tokenId)} liegt in einem Pool mit der eigenen Münze von ${this.chain.chainName}. Der Bot verwaltet dort nur Pools mit dem Token USDC.`);
+    }
     if (isNativeCurrency(key.currency0) && getAddress(key.currency1) === v4.weth) {
       // the bot keeps the native coin as its wrapped token: both sides would be the same token in the wallet
       const wrapped = await this.tokenInfo(v4.weth);
@@ -7152,8 +7278,26 @@ export class Rebalancer {
   }
 
   private async assertOwnership(position: PositionData): Promise<void> {
-    if (!position.mine) {
-      throw new NotInWalletError(`Position #${this.idText(position.tokenId)} gehört nicht zur Wallet ${this.account}.`, position.tokenId.toString());
+    if (position.mine) return;
+    const name = `Position #${this.idText(position.tokenId)}`;
+    throw new NotInWalletError(
+      (await this.inDeadGauge(position))
+        ? `${name} liegt noch im alten Gauge. Das zahlt seit dem 22.10.2026 nichts mehr, sie verdient dort nichts: Hole sie auf ` +
+            `${new URL(dexInfo(this.dex.id).url).hostname} heraus, dann kann der Bot sie verwalten.`
+        : `${name} gehört nicht zur Wallet ${this.account}.`,
+      position.tokenId.toString(),
+    );
+  }
+
+  /** A position of the first Aerodrome or Velodrome this wallet once staked (`gauges` is off there: the bot leaves them alone). */
+  private async inDeadGauge({ tokenId, pool }: PositionData): Promise<boolean> {
+    if (!firstSlipstream(this.dex.id)) return false;
+    try {
+      const gauge = getAddress(await new Contract(pool, POOL_ABI, this.chain.provider).gauge!());
+      return gauge !== ZeroAddress && (await new Contract(gauge, GAUGE_ABI, this.chain.provider).stakedContains!(this.account, tokenId)) === true;
+    } catch (error) {
+      if (isNoAnswer(error)) throw error;
+      return false;
     }
   }
 

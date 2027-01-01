@@ -32,6 +32,7 @@ import { sqrtPriceAtTick } from '../math.ts';
 import { sleep } from '../timers.ts';
 import { type ApprovalNote, approvalIn } from './approvals.ts';
 import type { WalletSigner } from './accounts.ts';
+import { refusal, shortError } from './chain-error.ts';
 import { money } from './dom.ts';
 import type { Engine } from './engine.ts';
 import { type TxPreview, newRights, onlyGives, previewTx, previewWords } from './tx-preview.ts';
@@ -476,7 +477,7 @@ export class BrowserWallet {
         await provider.send('eth_estimateGas', [{ from: engine.address, to, value: toHex(value), data }]),
       );
     } catch (error) {
-      throw new WalletError(INTERNAL, `Die Transaktion würde fehlschlagen: ${shortError(error)}`);
+      throw new WalletError(INTERNAL, refusal('Die Transaktion würde fehlschlagen', 'ob die Transaktion durchginge', error)[0]);
     }
     const given = tx.gas ?? tx.gasLimit;
     let gasLimit = (estimate * 12n) / 10n + 10_000n;
@@ -1149,9 +1150,4 @@ function readableText(bytes: Uint8Array): string | undefined {
 
 function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)} …` : text;
-}
-
-function shortError(error: unknown): string {
-  const e = error as { shortMessage?: string; message?: string; info?: { error?: { message?: string } }; error?: { message?: string } };
-  return e?.info?.error?.message ?? e?.error?.message ?? e?.shortMessage ?? e?.message ?? String(error);
 }

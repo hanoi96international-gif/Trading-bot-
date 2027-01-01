@@ -1,0 +1,820 @@
+{
+ "von": "GeckoTerminal, KyberSwap und X Layer, abgeschrieben am 31.12.2026",
+ "gecko": {
+  "data": [
+   {
+    "id": "x-layer_0xddc86f4fb8fb679b09909b697ad3005a28687bea93fa628b5552f010649beb1d",
+    "type": "pool",
+    "attributes": {
+     "base_token_price_usd": "0.001778025794",
+     "base_token_price_native_currency": "0.0000196771336172299",
+     "quote_token_price_usd": "90.4",
+     "quote_token_price_native_currency": "1.0",
+     "base_token_price_quote_token": "0.00001967713362",
+     "quote_token_price_base_token": "50820.4100989775",
+     "address": "0xddc86f4fb8fb679b09909b697ad3005a28687bea93fa628b5552f010649beb1d",
+     "name": "XENO / OKB",
+     "pool_created_at": "2026-12-27T16:00:39Z",
+     "token_price_usd": "0.001778025794",
+     "fdv_usd": "1676701.41404206",
+     "market_cap_usd": null,
+     "price_change_percentage": {
+      "m5": "-4.88",
+      "m15": "-4.33",
+      "m30": "-2.228",
+      "h1": "-12.88",
+      "h6": "-28.68",
+      "h24": "145.08"
+     },
+     "transactions": {
+      "m5": {
+       "buys": 33,
+       "sells": 8,
+       "buyers": 22,
+       "sellers": 4,
+       "unique_traders": 25
+      },
+      "m15": {
+       "buys": 74,
+       "sells": 33,
+       "buyers": 34,
+       "sellers": 25,
+       "unique_traders": 54
+      },
+      "m30": {
+       "buys": 160,
+       "sells": 76,
+       "buyers": 68,
+       "sellers": 49,
+       "unique_traders": 107
+      },
+      "h1": {
+       "buys": 409,
+       "sells": 174,
+       "buyers": 141,
+       "sellers": 104,
+       "unique_traders": 220
+      },
+      "h6": {
+       "buys": 1178,
+       "sells": 795,
+       "buyers": 335,
+       "sellers": 376,
+       "unique_traders": 589
+      },
+      "h24": {
+       "buys": 5763,
+       "sells": 4873,
+       "buyers": 1071,
+       "sellers": 1096,
+       "unique_traders": 1587
+      }
+     },
+     "volume_usd": {
+      "m5": "3039.9707945165",
+      "m15": "9344.5794195987",
+      "m30": "22517.9260463877",
+      "h1": "53840.9169257083",
+      "h6": "226287.039220211",
+      "h24": "1475531.24157811"
+     },
+     "reserve_in_usd": "89262.9452"
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "x-layer_0x69d144e18322b8e128c881f0947c76d4001fc9e9",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "x-layer_0x0000000000000000000000000000000000000000",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "uniswap-v4-x-layer",
+       "type": "dex"
+      }
+     }
+    }
+   },
+   {
+    "id": "x-layer_0x5a8e0ea860e74dc0c7232d1b9037f42d1434ab02a6d24aa73004cc372acfe38d",
+    "type": "pool",
+    "attributes": {
+     "base_token_price_usd": "0.00183868407",
+     "base_token_price_native_currency": "0.0000203461776029005",
+     "quote_token_price_usd": "0.999342303955733",
+     "quote_token_price_native_currency": "0.0110599940158755",
+     "base_token_price_quote_token": "0.001839619223",
+     "quote_token_price_base_token": "543.5907535919",
+     "address": "0x5a8e0ea860e74dc0c7232d1b9037f42d1434ab02a6d24aa73004cc372acfe38d",
+     "name": "XENO / USD₮0 5%",
+     "pool_created_at": "2026-12-30T05:36:47Z",
+     "token_price_usd": "0.00183868407",
+     "fdv_usd": "1733902.95604767",
+     "market_cap_usd": null,
+     "price_change_percentage": {
+      "m5": "-0.51",
+      "m15": "0.81",
+      "m30": "1.479",
+      "h1": "-7.01",
+      "h6": "-25.57",
+      "h24": "136.85"
+     },
+     "transactions": {
+      "m5": {
+       "buys": 0,
+       "sells": 3,
+       "buyers": 0,
+       "sellers": 2,
+       "unique_traders": 2
+      },
+      "m15": {
+       "buys": 9,
+       "sells": 3,
+       "buyers": 4,
+       "sellers": 2,
+       "unique_traders": 5
+      },
+      "m30": {
+       "buys": 17,
+       "sells": 9,
+       "buyers": 4,
+       "sellers": 7,
+       "unique_traders": 10
+      },
+      "h1": {
+       "buys": 38,
+       "sells": 25,
+       "buyers": 9,
+       "sellers": 14,
+       "unique_traders": 20
+      },
+      "h6": {
+       "buys": 169,
+       "sells": 124,
+       "buyers": 50,
+       "sellers": 63,
+       "unique_traders": 104
+      },
+      "h24": {
+       "buys": 829,
+       "sells": 853,
+       "buyers": 204,
+       "sellers": 333,
+       "unique_traders": 479
+      }
+     },
+     "volume_usd": {
+      "m5": "620.8686959809",
+      "m15": "1819.3884591874",
+      "m30": "3772.4066541789",
+      "h1": "10306.1944613802",
+      "h6": "72335.2532177366",
+      "h24": "404702.455492727"
+     },
+     "reserve_in_usd": "39048.5697"
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "x-layer_0x69d144e18322b8e128c881f0947c76d4001fc9e9",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "x-layer_0x779ded0c9e1022225f8e0630b35a9b54be713736",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "uniswap-v4-x-layer",
+       "type": "dex"
+      }
+     }
+    }
+   },
+   {
+    "id": "x-layer_0xea917435d215516f2e6accdd54872110bbde9819d34cd11de455fa243f5097a5",
+    "type": "pool",
+    "attributes": {
+     "base_token_price_usd": "0.001800769245",
+     "base_token_price_native_currency": "0.0000199266265858769",
+     "quote_token_price_usd": "0.999342303955733",
+     "quote_token_price_native_currency": "0.0110599940158755",
+     "base_token_price_quote_token": "0.001801685115",
+     "quote_token_price_base_token": "555.0359449057",
+     "address": "0xea917435d215516f2e6accdd54872110bbde9819d34cd11de455fa243f5097a5",
+     "name": "XENO / USD₮0 3%",
+     "pool_created_at": "2026-12-31T04:22:10Z",
+     "token_price_usd": "0.001800769245",
+     "fdv_usd": "1698148.78369248",
+     "market_cap_usd": null,
+     "price_change_percentage": {
+      "m5": "-2.25",
+      "m15": "-2.135",
+      "m30": "1.647",
+      "h1": "-11.19",
+      "h6": "-26.5",
+      "h24": "-19.28"
+     },
+     "transactions": {
+      "m5": {
+       "buys": 0,
+       "sells": 7,
+       "buyers": 0,
+       "sellers": 5,
+       "unique_traders": 5
+      },
+      "m15": {
+       "buys": 17,
+       "sells": 12,
+       "buyers": 8,
+       "sellers": 9,
+       "unique_traders": 16
+      },
+      "m30": {
+       "buys": 63,
+       "sells": 23,
+       "buyers": 23,
+       "sellers": 17,
+       "unique_traders": 38
+      },
+      "h1": {
+       "buys": 130,
+       "sells": 46,
+       "buyers": 49,
+       "sellers": 29,
+       "unique_traders": 73
+      },
+      "h6": {
+       "buys": 316,
+       "sells": 218,
+       "buyers": 92,
+       "sellers": 127,
+       "unique_traders": 197
+      },
+      "h24": {
+       "buys": 549,
+       "sells": 508,
+       "buyers": 153,
+       "sellers": 236,
+       "unique_traders": 355
+      }
+     },
+     "volume_usd": {
+      "m5": "2740.5930542239",
+      "m15": "7697.7238638064",
+      "m30": "19244.3482952069",
+      "h1": "46145.1741690559",
+      "h6": "126714.794365063",
+      "h24": "177201.537465899"
+     },
+     "reserve_in_usd": "61754.6919"
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "x-layer_0x69d144e18322b8e128c881f0947c76d4001fc9e9",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "x-layer_0x779ded0c9e1022225f8e0630b35a9b54be713736",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "uniswap-v4-x-layer",
+       "type": "dex"
+      }
+     }
+    }
+   },
+   {
+    "id": "x-layer_0xcecccec6ccf3b32f27c7799c106dc6757d63d97aca52151a1f6c06ed24741fcf",
+    "type": "pool",
+    "attributes": {
+     "base_token_price_usd": "0.001872501108",
+     "base_token_price_native_currency": "0.0000206268022466816",
+     "quote_token_price_usd": "0.999342303955733",
+     "quote_token_price_native_currency": "0.0110145419152287",
+     "base_token_price_quote_token": "0.001872688161",
+     "quote_token_price_base_token": "533.9917348071",
+     "address": "0xcecccec6ccf3b32f27c7799c106dc6757d63d97aca52151a1f6c06ed24741fcf",
+     "name": "XENO / USD₮0 4.88%",
+     "pool_created_at": "2026-12-31T05:02:51Z",
+     "token_price_usd": "0.001872501108",
+     "fdv_usd": "1765792.86204603",
+     "market_cap_usd": null,
+     "price_change_percentage": {
+      "m5": "0",
+      "m15": "1.894",
+      "m30": "1.696",
+      "h1": "-3.82",
+      "h6": "-24.13",
+      "h24": "-34.82"
+     },
+     "transactions": {
+      "m5": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": 0
+      },
+      "m15": {
+       "buys": 2,
+       "sells": 0,
+       "buyers": 1,
+       "sellers": 0,
+       "unique_traders": 1
+      },
+      "m30": {
+       "buys": 2,
+       "sells": 5,
+       "buyers": 1,
+       "sellers": 5,
+       "unique_traders": 6
+      },
+      "h1": {
+       "buys": 4,
+       "sells": 9,
+       "buyers": 2,
+       "sellers": 9,
+       "unique_traders": 11
+      },
+      "h6": {
+       "buys": 24,
+       "sells": 51,
+       "buyers": 9,
+       "sellers": 29,
+       "unique_traders": 36
+      },
+      "h24": {
+       "buys": 98,
+       "sells": 142,
+       "buyers": 38,
+       "sellers": 74,
+       "unique_traders": 102
+      }
+     },
+     "volume_usd": {
+      "m5": "0.0",
+      "m15": "55.5422878104",
+      "m30": "95.369159657",
+      "h1": "270.2356612131",
+      "h6": "1527.3729304765",
+      "h24": "11926.4361565793"
+     },
+     "reserve_in_usd": "714.763"
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "x-layer_0x69d144e18322b8e128c881f0947c76d4001fc9e9",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "x-layer_0x779ded0c9e1022225f8e0630b35a9b54be713736",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "uniswap-v4-x-layer",
+       "type": "dex"
+      }
+     }
+    }
+   }
+  ]
+ },
+ "arbitrum": {
+  "data": [
+   {
+    "id": "arbitrum_0x71743469b7da4a69271a6705481cde70ddc6f15ca66c836bbbd55cf7b7ea2dec",
+    "type": "pool",
+    "attributes": {
+     "base_token_price_usd": "2.1850829637",
+     "base_token_price_native_currency": "0.00135573760100441",
+     "quote_token_price_usd": "1.00027659397778",
+     "quote_token_price_native_currency": "0.00062062292938506",
+     "base_token_price_quote_token": "2.18447875",
+     "quote_token_price_base_token": "0.45777511",
+     "address": "0x71743469b7da4a69271a6705481cde70ddc6f15ca66c836bbbd55cf7b7ea2dec",
+     "name": "FORA / USDC 0.3%",
+     "pool_created_at": "2026-06-25T03:21:17Z",
+     "token_price_usd": "2.1850829637",
+     "fdv_usd": "2653040.0676078",
+     "market_cap_usd": null,
+     "price_change_percentage": {
+      "m5": "0",
+      "m15": "0",
+      "m30": "0",
+      "h1": "0",
+      "h6": "-1.36",
+      "h24": "-4.57"
+     },
+     "transactions": {
+      "m5": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": 0
+      },
+      "m15": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": 0
+      },
+      "m30": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": 0
+      },
+      "h1": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": 0
+      },
+      "h6": {
+       "buys": 0,
+       "sells": 18,
+       "buyers": 0,
+       "sellers": 17,
+       "unique_traders": 17
+      },
+      "h24": {
+       "buys": 0,
+       "sells": 75,
+       "buyers": 0,
+       "sellers": 63,
+       "unique_traders": 63
+      }
+     },
+     "volume_usd": {
+      "m5": "0.0",
+      "m15": "0.0",
+      "m30": "0.0",
+      "h1": "0.0",
+      "h6": "1990.9636806617",
+      "h24": "6945.2043511809"
+     },
+     "reserve_in_usd": "580496.6507"
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "arbitrum_0x2f368d553f220e17357fbb20d0ff69bcb26e77db",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "arbitrum_0xaf88d065e77c8cc2239327c5edb3a432268e5831",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "uniswap-v4-arbitrum",
+       "type": "dex"
+      }
+     }
+    }
+   },
+   {
+    "id": "arbitrum_0xd12c84253a303c7d632db8912b17e8bffddf6e5f524fb767767ef143e9b1a1de",
+    "type": "pool",
+    "attributes": {
+     "base_token_price_usd": "4.4543102693",
+     "base_token_price_native_currency": "0.00274061752563111",
+     "quote_token_price_usd": "0.9987476181",
+     "quote_token_price_native_currency": "0.000572600871490613",
+     "base_token_price_quote_token": "4.7862615341",
+     "quote_token_price_base_token": "0.2089313325",
+     "address": "0xd12c84253a303c7d632db8912b17e8bffddf6e5f524fb767767ef143e9b1a1de",
+     "name": "FORA / USDC 1%",
+     "pool_created_at": "2026-07-05T17:24:14Z",
+     "token_price_usd": "4.4543102693",
+     "fdv_usd": "4166910.64778256",
+     "market_cap_usd": null,
+     "price_change_percentage": {
+      "m5": "0",
+      "m15": "0",
+      "m30": "0",
+      "h1": "0",
+      "h6": "0",
+      "h24": "0"
+     },
+     "transactions": {
+      "m5": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      },
+      "m15": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      },
+      "m30": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      },
+      "h1": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      },
+      "h6": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      },
+      "h24": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      }
+     },
+     "volume_usd": {
+      "m5": "0.0",
+      "m15": "0.0",
+      "m30": "0.0",
+      "h1": "0.0",
+      "h6": "0.0",
+      "h24": "0.0"
+     },
+     "reserve_in_usd": "2.4301"
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "arbitrum_0x2f368d553f220e17357fbb20d0ff69bcb26e77db",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "arbitrum_0xaf88d065e77c8cc2239327c5edb3a432268e5831",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "uniswap-v4-arbitrum",
+       "type": "dex"
+      }
+     }
+    }
+   },
+   {
+    "id": "arbitrum_0xb08e76e9fd4a36deac586e15014b791f1d5cf36a35bce14f7d33fcea8b84fd99",
+    "type": "pool",
+    "attributes": {
+     "base_token_price_usd": "6.310123506",
+     "base_token_price_native_currency": "0.00405462837463726",
+     "quote_token_price_usd": "0.9996562503",
+     "quote_token_price_native_currency": "0.000535325563231713",
+     "base_token_price_quote_token": "7.5741355413",
+     "quote_token_price_base_token": "0.1320282684",
+     "address": "0xb08e76e9fd4a36deac586e15014b791f1d5cf36a35bce14f7d33fcea8b84fd99",
+     "name": "FORA / USDC 0.3%",
+     "pool_created_at": "2026-07-10T07:45:39Z",
+     "token_price_usd": "6.310123506",
+     "fdv_usd": "6015165.19095121",
+     "market_cap_usd": null,
+     "price_change_percentage": {
+      "m5": "0",
+      "m15": "0",
+      "m30": "0",
+      "h1": "0",
+      "h6": "0",
+      "h24": "0"
+     },
+     "transactions": {
+      "m5": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      },
+      "m15": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      },
+      "m30": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      },
+      "h1": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      },
+      "h6": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      },
+      "h24": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": null
+      }
+     },
+     "volume_usd": {
+      "m5": "0.0",
+      "m15": "0.0",
+      "m30": "0.0",
+      "h1": "0.0",
+      "h6": "0.0",
+      "h24": "0.0"
+     },
+     "reserve_in_usd": "0.1924"
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "arbitrum_0x2f368d553f220e17357fbb20d0ff69bcb26e77db",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "arbitrum_0xaf88d065e77c8cc2239327c5edb3a432268e5831",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "uniswap-v4-arbitrum",
+       "type": "dex"
+      }
+     }
+    }
+   }
+  ]
+ },
+ "kyber": {
+  "code": 0,
+  "message": "Succeeded",
+  "data": {
+   "address": "0xa791e5169faf703c0b63fd9552c33ec1128a773a00f5dc33a640da62a022cd35",
+   "reserveUsd": "0.000000",
+   "amplifiedTvl": "0.000000",
+   "swapFee": 0.0025,
+   "exchange": "uniswap-v4",
+   "timestamp": 1798736115,
+   "reserves": [
+    "2025979273830926385152",
+    "422424534285"
+   ],
+   "tokens": [
+    {
+     "address": "0x0bd7d308f8e1639fab988df18a8011f41eacad73",
+     "symbol": "WETH",
+     "decimals": 18,
+     "swappable": true
+    },
+    {
+     "address": "0x5fc5360d0400a0fd4f2af552add042d716f1d168",
+     "symbol": "USDG",
+     "decimals": 6,
+     "swappable": true
+    }
+   ],
+   "positionInfo": {
+    "liquidity": "100406263752265409",
+    "sqrtPriceX96": "3152730426557114846543872",
+    "tickSpacing": 1,
+    "tick": -202647,
+    "ticks": [
+     {
+      "index": -887272,
+      "liquidityGross": "12923558507900",
+      "liquidityNet": "12923558507900"
+     },
+     {
+      "index": -210729,
+      "liquidityGross": "716023995818",
+      "liquidityNet": "716023995818"
+     }
+    ]
+   },
+   "staticExtra": "{\"0x0\":[true,false],\"fee\":8388608,\"tS\":1,\"hooks\":\"0x987e330f00b79864a07fe81dfac344d0078abcc0\",\"uR\":\"0x8876789976decbfcbbbe364623c63652db8c0904\",\"pm2\":\"0x000000000022d473030f116ddee9f6b43ac78ba3\",\"mc3\":\"0x2cac2d899ecc914d704feaae33ac1bf36277dad1\"}",
+   "blockNumber": 150619998,
+   "poolStats": {
+    "tvl": 3635581.369762,
+    "volume24h": 5382999.8299,
+    "fees24h": 789.16582,
+    "apr24h": 7.922956330883843,
+    "allApr24h": 7.922956330883843,
+    "lpApr24h": 7.922956330883843,
+    "kemLMApr24h": 0,
+    "kemEGApr24h": 0,
+    "apr": 5.264042114973659,
+    "allApr7d": 5.264042114973659,
+    "lpApr7d": 5.264042114973659,
+    "kemLMApr7d": 0,
+    "kemEGApr7d": 0,
+    "apr30d": 18.77278019459761,
+    "allApr30d": 18.77278019459761,
+    "lpApr30d": 18.77278019459761,
+    "kemLMApr30d": 0,
+    "kemEGApr30d": 0,
+    "aprStats": {
+     "all": {
+      "1d": 7.922956330883843,
+      "7d": 5.264042114973659,
+      "30d": 18.77278019459761
+     },
+     "lp": {
+      "1d": 7.922956330883843,
+      "7d": 5.264042114973659,
+      "30d": 18.77278019459761
+     },
+     "kemLM": {
+      "1d": 0,
+      "7d": 0,
+      "30d": 0
+     },
+     "kemEG": {
+      "1d": 0,
+      "7d": 0,
+      "30d": 0
+     }
+    },
+    "volumeUsd": {
+     "1d": 5382999.8299,
+     "7d": 24948908.581745,
+     "30d": 530601463.754141
+    },
+    "lpFeeUsd": {
+     "1d": 789.16582,
+     "7d": 3694.242993,
+     "30d": 71371.503809
+    }
+   }
+  },
+  "requestId": "cd184054-fa7b-49a5-ba40-2713c9449d18"
+ },
+ "log": {
+  "address": "0x360e68faccca8ca495c1b759fd9eee466db9fb32",
+  "blockNumber": "0x4bee09b",
+  "data": "0x0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a000000000000000000000000e6962a9523ae386c231b195892f0c6cd478ae8ec0000000000000000000000000000000000001bcf3dd86b5bfaec44db8c60aa69000000000000000000000000000000000000000000000000000000000002b50c",
+  "topics": [
+   "0xdd466e674ea557f56295e2d0218a125ea4b4f0f6f3307b95f85e6110838d6438",
+   "0xddc86f4fb8fb679b09909b697ad3005a28687bea93fa628b5552f010649beb1d",
+   "0x0000000000000000000000000000000000000000000000000000000000000000",
+   "0x00000000000000000000000069d144e18322b8e128c881f0947c76d4001fc9e9"
+  ]
+ },
+ "block": 79618203,
+ "time": 1798387239
+}

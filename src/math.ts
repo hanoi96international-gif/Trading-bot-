@@ -15,6 +15,18 @@ export function sqrtPriceX96ToNumber(sqrtPriceX96: bigint): number {
   return Number(sqrtPriceX96) / Q96;
 }
 
+/** The square roots of the price (times 2^96) at MIN_TICK and MAX_TICK, and how close to them is as good as there. */
+const SCALE_ENDS = [4_295_128_739n, 1_461_446_703_485_210_103_287_273_052_203_988_822_378_723_970_342n] as const;
+const NEAR_END_PERCENT = 102n;
+
+/**
+ * Whether a pool's price stands at an end of the scale: somebody bought all there was of one token, without a limit. What
+ * still lies there belongs to no range (fees nobody collected), and who deposits gets no price.
+ */
+export function atScaleEnd(sqrtPriceX96: bigint): boolean {
+  return sqrtPriceX96 > 0n && (sqrtPriceX96 * 100n < SCALE_ENDS[0] * NEAR_END_PERCENT || sqrtPriceX96 * NEAR_END_PERCENT > SCALE_ENDS[1] * 100n);
+}
+
 export function isInRange(tick: number, tickLower: number, tickUpper: number): boolean {
   return tick >= tickLower && tick < tickUpper;
 }

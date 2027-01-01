@@ -52,6 +52,7 @@ import {
   setComputeUnitPrice,
 } from '../src/solana/programs.ts';
 import { SOLANA_RPCS } from '../src/solana/rpc.ts';
+import { V2_PAIRS, emptyChainPost } from './leere-chains.ts';
 import { MULTICALL3_CODE } from '../src/multicall3-code.ts';
 import { AGENT_TYPES, HLP_VAULT, HYPE_SYSTEM_ADDRESS, L1_DOMAIN, SPOT_SEND_FIELDS, USD_CLASS_TRANSFER_FIELDS, actionHash, systemAddress } from '../src/hypercore.ts';
 import { RFQ_PROGRAM } from '../src/solana/rfq.ts';
@@ -71,6 +72,7 @@ import { usMarketOpen } from '../src/buyable.ts';
 import { COINBASE_LAST_NUMBER } from '../src/coinbase-tokens.ts';
 import { parseWorth } from '../src/app/worth-history.ts';
 import { positionResult } from '../src/pnl.ts';
+import { rwaTokenAt } from '../src/rwa.ts';
 import { RWA_POOLS } from '../src/rwa-data.ts';
 import type { Stats } from '../src/state.ts';
 import { asQuoteV3 } from '../test/helpers/relay-v3.ts';
@@ -91,8 +93,9 @@ const BTC_POOL_PAGE = `https://app.aero.xyz/pools/8453-0x${'11'.repeat(20)}`;
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const SEED = 'test test test test test test test test test test test junk';
 
-if (!existsSync(join(WEB, 'app.js'))) {
-  console.error('dist/web fehlt: zuerst npm run build:web');
+// (a build that broke off leaves app.js alone, and the page stays empty)
+if (!['app.js', 'index.html', 'style.css'].every((file) => existsSync(join(WEB, file)))) {
+  console.error('dist/web fehlt oder ist unvollständig: zuerst npm run build:web (und auf seinen Rückgabewert achten)');
   process.exit(1);
 }
 mkdirSync(SHOTS, { recursive: true });
@@ -371,21 +374,20 @@ const contracts = JSON.stringify({
   wrappedGas: await d.weth.getAddress(),
   // a position that looks gone leaves the app after a few seconds here (3 minutes in the app)
   endingConfirmSeconds: 4,
+  // the test adds the wallet's positions one by one (the scenario "Neues Gerät" at the end lets the app find them)
+  findPositions: false,
   // the pool switcher moves once another pool stayed better this long (a day in the app)
   switchHoldSeconds: 5,
   pagePauseMs: 20,
 });
 
 /** Stand-in for the Java side (NativeBridge.java); runs in the page before the app. */
-function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contractsJson: string; finderTokensJson: string; searchedKey: string }): void {
+function fakeNative({ contractsJson, finderTokensJson }: { contractsJson: string; finderTokensJson: string }): void {
   const w = window as any;
   const store: Record<string, string> = JSON.parse(localStorage.getItem('__fake') ?? '{}');
   const save = () => localStorage.setItem('__fake', JSON.stringify(store));
   if (!store.vertraege) {
     store.vertraege = contractsJson;
-    // the search for the wallet's positions ran on this device before: the test adds them one by one (the scenario
-    // "Neues Gerät" at the end removes this mark)
-    store[searchedKey] = 'vorher';
     save();
     // CycleWatch.java started the page again because a check hung: the new page writes it into its log
     w.__restartNote = 'Der Prüflauf kam seit 7 min nicht weiter';
@@ -471,7 +473,11 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
         { ...pool('eth-aero-50', 'Base', 'aero-slipstream', 'WETH-USDC', 84, 75, 3_100_000), apyBase: 73.8, apyReward: 10.2, underlyingTokens: local, poolMeta: 'CL50 - dynamic fee' },
         // its 30-day mean (80 %) is far above the last days (12 %): distorted, it does not count
         pool('xrp', 'BSC', 'pancakeswap-amm-v3', 'XRP-USDT', 12, 80, 900_000),
-        pool('eur', 'Base', 'aero-slipstream', 'EURC-USDC', 9, 8, 3_000_000),
+        // (the real addresses: a "EURC" at any other one is no euro)
+        {
+          ...pool('eur', 'Base', 'aero-slipstream', 'EURC-USDC', 9, 8, 3_000_000),
+          underlyingTokens: ['0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42', '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'],
+        },
         pool('usd', 'Ethereum', 'curve-dex', 'USDC-USDT', 3, 4, 200_000_000),
         // an old Aerodrome pool (other contracts): the bot cannot deposit there, so the finder does not show it
         pool('old', 'Base', 'aerodrome-slipstream', 'WETH-USDC', 20, 19, 8_000_000),
@@ -480,6 +486,10 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
         // of a pool without a gauge)
         ...(localStorage.getItem('__uniPool')
           ? [{ ...pool('uni-base', 'Base', 'uniswap-v3', 'WETH-USDC', 24, 20, 4_000_000), underlyingTokens: local, poolMeta: '0.3%', apyBase: 24, apyReward: 0 }]
+          : []),
+        // a pool of a coin that only calls itself a dollar (its tokens; only where the test asks for it)
+        ...(localStorage.getItem('__falseDollar')
+          ? [{ ...pool('usad', 'Base', 'aero-slipstream', 'USAD-USDC', 9, 8, 100_000), underlyingTokens: JSON.parse(localStorage.getItem('__falseDollar')!) as string[], poolMeta: 'CL50 - dynamic fee' }]
           : []),
         // a pool of the Solana position's pair that pays more (the hint at its card)
         ...(localStorage.getItem('__gldxMeteora')
@@ -519,7 +529,8 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
               })),
             ]
           : []),
-        { ...pool('lend', 'Base', 'aave-v3', 'USDC', 5, 5, 1e9), exposure: 'single' },
+        // (DefiLlama says itself what is a stablecoin; the local USDC is none by its address)
+        { ...pool('lend', 'Base', 'aave-v3', 'USDC', 5, 5, 1e9), exposure: 'single', stablecoin: true },
         // staked SOL (the Solana card's "SOL staken")
         { ...pool('lst-jito', 'Solana', 'jito-liquid-staking', 'JITOSOL', 4.9, 4.97, 566_000_000), exposure: 'single' },
         { ...pool('lst-jup', 'Solana', 'jupiter-staked-sol', 'JUPSOL', 5.2, 5.22, 278_000_000), exposure: 'single' },
@@ -527,6 +538,7 @@ function fakeNative({ contractsJson, finderTokensJson, searchedKey }: { contract
         {
           ...pool('vault-usdc', 'Base', 'morpho-blue', 'STEAKUSDC', 7.5, 6.8, 50_000_000),
           exposure: 'single',
+          stablecoin: true,
           underlyingTokens: [local[1]],
           poolMeta: 'Steakhouse USDC',
           apyBase: 7.5,
@@ -727,6 +739,8 @@ function qrFilm(text: string): Buffer {
   return Buffer.concat([Buffer.from(`YUV4MPEG2 W${width} H${height} F10:1 Ip A1:1 C420\n`), frame, frame, frame]);
 }
 const LOGO_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAA5klEQVR42u2aQQ6EIAxF6T+uC08wS0/gYq47riaZTBQLFvnFdqvS9+ATE1SSYc2v90dz37pMYtVT7oJuJSM9oC1lwAJfO7YwgF9ZDTDCl/QEI3xJb7DCaxnADK9hATv8GRM8wOfYkJwXvMz+ESM8we+xjhUhtwKe4vMfo4hQ7xKP8Rn3RRYCIRACIRACzxOwPGi9u9ZlkogQhYDHGH2ZI0I0Ap5i9MuKowse4MfcA8yrsMcG7Y2M8NkIMUnkWFD7IAO8ahP3lND0htVAPeBTqvhS3/ogrHSy0LpB67Gf+bPHVRnLVdwA5cVx2qDMFasAAAAASUVORK5CYII=', 'base64');
+/** An address of the app without the app in it: opening it closes the app, and its storage stays. */
+const CLOSED = '/zu';
 const logoRequests: string[] = [];
 const pictureRequests: string[] = [];
 await context.route(`${ORIGIN}/**`, (route: any) => {
@@ -742,6 +756,8 @@ await context.route(`${ORIGIN}/**`, (route: any) => {
     return route.fulfill({ status: 200, body: LOGO_PNG, contentType: 'image/png' });
   }
   const file = join(WEB, path === '/' ? 'index.html' : path.slice(1));
+  // (the app is closed: a page of its address without the app in it)
+  if (path === CLOSED) return route.fulfill({ status: 200, body: '<!doctype html><title>zu</title>', contentType: 'text/html' });
   if (!existsSync(file) || path.includes('..')) return route.fulfill({ status: 404, body: '' });
   const type = file.endsWith('.html') ? 'text/html' : file.endsWith('.js') ? 'text/javascript' : 'text/css';
   return route.fulfill({ status: 200, body: readFileSync(file), contentType: type });
@@ -768,6 +784,8 @@ const rpcCalls = { batched: 0, inBatches: 0, alone: 0 };
 // Solana: a small chain in memory (see solana-mock.ts); the seed phrase's account 3 (Phantom's path) has 2 SOL
 const SOL_PAIR = solanaFromMnemonic(Mnemonic.fromPhrase(SEED), 2);
 const SOL_PRICE = 150;
+/** Raydium's router offers a way for SOL → USDC, a little worse than Jupiter's, and then builds no transaction for it. */
+let raydiumOffers = false;
 /** PAX Gold on Solana (the ETF tab buys it there). */
 const PAXG_SOL = '5GgRAEmv8ZxF2PR5hY72Qs5x1bnQ6UK2RbTPoqJ3wSwW';
 /** Gold xStock on Solana: its pool with USDC on Orca and a position in it are real accounts of mainnet (fixtures). */
@@ -1031,6 +1049,9 @@ const nodePost = async (url: string, body: string) => {
   // the backup nodes of Base know another chain than the test's: with its own node disturbed (e2e/suche, `stoerung`) the app
   // read there that the wallet holds nothing
   if (BASE_RPCS.includes(url)) return { status: 0, body: '', error: 'Netzwerkfehler' };
+  // the chains the test does not play: never the real nodes, or what it sees hangs on the network of this machine
+  const empty = emptyChainPost(url, body);
+  if (empty) return empty;
   while (nodesHang) await sleep(100);
   // (what of the gas coin can be spent: the only direct question for a balance, the others go through Multicall3)
   if (gasBalance !== 'now' && body.includes('"eth_getBalance"')) {
@@ -1154,17 +1175,26 @@ await (await (vault.connect(lp) as Contract).deposit(usdc('2000000'), lp.address
 const VAULT_PAGE = `https://app.morpho.org/base/vault/${vaultAddress}`;
 /** PAX Gold on Ethereum (the catalog of tokenized assets). */
 const PAXG_ETH = '0x45804880de22913dafe09f4980848ece6ecbaf78';
-/** GeckoTerminal has data for PAXG only from the ETF test on (the pool finder's tests before count without it). */
+/** DexScreener has data of the funds, metals and stocks only from the ETF test on (the pool finder's tests before count without it). */
 let rwaLive = false;
 /** GeckoTerminal answers the pages of the DEXes DefiLlama does not list (Ramses V3 on Robinhood Chain, a real answer). */
 let pagesLive = false;
 /** The app's own directory of pools is on GitHub (before: 404, as until its program ran for the first time), and DexScreener answers a search. */
 let directoryLive = false;
 const NEW_STOCK = `0x${'7e'.repeat(20)}`;
-/** DexScreener's pools on Solana (src/app/live-trading.ts). */
+/** What the program that makes it counted on some of the chains on 31.12.2026, with a reason no app knows yet. */
+const DIRECTORY_COUNTS = [
+  { chainId: '8453', listed: 1_391, out: [{ reason: 'unbekannter Token', count: 1_450, tvlUsd: 2_917_152_800 }, { reason: 'Hook redet mit', count: 163, tvlUsd: 9_758_319 }, { reason: 'Gebühr zu hoch', count: 66, tvlUsd: 275_794 }, { reason: 'Geld nur in unbekannten Token', count: 21, tvlUsd: 5_365_396_435 }] },
+  { chainId: '4663', listed: 1_086, out: [{ reason: 'unbekannter Token', count: 7_200, tvlUsd: 36_866_373 }, { reason: 'Hook zu teuer', count: 528, tvlUsd: 11_190_773 }] },
+  { chainId: 'solana', listed: 1_752, out: [{ reason: 'unbekannter Token', count: 879, tvlUsd: 7_126_994 }, { reason: 'Nachahmer', count: 60, tvlUsd: 560_334 }, { reason: 'keine Range', count: 31, tvlUsd: 220_667 }, { reason: 'Token mit Abzug', count: 31, tvlUsd: 2_853_980 }, { reason: 'Gebühr zu hoch', count: 30, tvlUsd: 713_108 }, { reason: 'ohne Namen', count: 3, tvlUsd: 2_006_952 }, { reason: 'etwas ganz Neues', count: 2, tvlUsd: 9_000 }] },
+  { chainId: '5000', listed: 12, out: [] },
+];
 /** A wallet other than the test's own was made in the app. */
 let walletMade = false;
-let solanaPairs: { pairAddress: string; volume: { h24: number; h6: number; h1?: number }; liquidity: { usd: number } }[] = [];
+/** Orca, Raydium and Meteora name the pools of SPYx, and one of each by its address (before: only Orca's of GLDx). */
+let placesLive = false;
+/** DexScreener's pools on Solana (src/app/live-trading.ts). */
+let solanaPairs: { pairAddress: string; priceUsd: string; volume: { h24: number; h6: number; h1?: number }; liquidity: { usd: number } }[] = [];
 /** Uniswap V3's GLD/USDG pool on Robinhood Chain (in the catalog's RWA_POOLS). */
 const GLD_POOL = '0x7a6a053eccf1446a2633e05aa6d40d09381997ec';
 /** A Uniswap V4 pool there whose hook keeps a part of every swap: the AI basket gAIX against USDG (its numbers of 23.12.2026). */
@@ -1194,18 +1224,33 @@ const screenerPair = (address: string, symbol: string, name: string, price: numb
   volume: { h24: 441.3 },
   liquidity: { usd, base: usd / 2 / price, quote: usd / 2 },
 });
+/** PAXG against XAUt on Ethereum (Uniswap V3, among the catalog's pools), as DexScreener writes it. */
+const GOLD_PAIR = {
+  chainId: 'ethereum',
+  dexId: 'uniswap',
+  labels: ['v3'],
+  pairAddress: '0xc756bba710d45647715079ce50aa16aab36ded42',
+  baseToken: { address: PAXG_ETH, symbol: 'PAXG', name: 'PAX Gold' },
+  quoteToken: { address: '0x68749665ff8d2d112fa859aa293f07a622782f38', symbol: 'XAUt', name: 'Tether Gold' },
+  priceNative: '0.9997',
+  priceUsd: '3628.56',
+  volume: { h24: 4_011_680.28 },
+  liquidity: { usd: 5_920_142.21, base: 815.77, quote: 815.52 },
+};
+/** TSMC's token of xStocks, on X Layer alone (a chain DexScreener does not know). */
+const TSMX = '0x27d62249488fc66ecbb92c8da3f56f700b8e8501';
 /** Every service with data (prices, trading, lists) answers with an error; the chains still do. */
 let servicesDown = false;
 /** GoPlus calls every token it is asked for a fake (otherwise it does not answer). */
 let fakeTokens = false;
 /** Dollar price of the test chain's USDC at DexScreener (undefined: it does not answer). */
 let usdcMarket: number | undefined;
-/** The pools DexScreener names for the other stocks of the app's list: with the liquidity the list has, at 100 $ a share. */
+/** The pools DexScreener names for the other stocks and funds of the app's lists: with the liquidity the list has, at 100 $ each. */
 const listedPairs = (url: string): ReturnType<typeof screenerPair>[] => {
   const [, chain, asked] = /\/tokens\/v1\/([a-z]+)\/([0-9a-fx,]+)$/.exec(url) ?? [];
   const chainId = Object.entries(DEXSCREENER_CHAINS).find(([, name]) => name === chain)?.[0];
   return (asked ?? '').split(',').flatMap((address) => {
-    const token = stockTokenAt(chainId, address);
+    const token = stockTokenAt(chainId, address) ?? rwaTokenAt(chainId, address);
     const usd = token?.chains.find((place) => place.chainId === chainId)?.liquidityUsd;
     return token && usd ? [{ ...screenerPair(address, token.symbol, token.name, 100, usd), dexId: 'uniswap', labels: ['v3'], quoteToken: { address: `0x${'0'.repeat(40)}`, symbol: 'ETH', name: 'Ether' } }] : [];
   });
@@ -1454,17 +1499,46 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     }
     return { status: 404, body: '{"error":"not found"}' };
   }
-  if (url.startsWith('https://api-v3.raydium.io/pools/info/mint')) {
-    // Raydium has no concentrated pool of GLDx (the catalog lists only Orca)
-    return { status: 200, body: JSON.stringify({ id: 'test', success: true, data: { count: 0, data: [], hasNextPage: false } }) };
-  }
-  if (url.startsWith('https://api.orca.so/v2/solana/pools')) {
-    // Orca's real answer for GLDx (17.12.2026, the two largest pools); asked for a pair, the same list
-    const query = new URL(url).searchParams;
-    const gldx = query.get('token') === GLDX_SOL || (query.get('tokensBothOf') ?? '').split(',').includes(GLDX_SOL);
-    return { status: 200, body: gldx ? fixture('orca-pools-gldx.json') : JSON.stringify({ data: [], meta: { cursor: { previous: null, next: null } } }) };
+  if (/^https:\/\/(api\.orca\.so|api-v3\.raydium\.io|dlmm\.datapi\.meteora\.ag)\//.test(url)) {
+    // the DEXes of Solana name their pools themselves. Real answers: Orca's two largest of GLDx (17.12.2026; Raydium and
+    // Meteora have none), and from placesLive on the largest of SPYx at all three (31.12.2026)
+    const { host, searchParams } = new URL(url);
+    const place = JSON.parse(fixture('solana-place.json')) as { of: { orca: any; raydium: any; meteoraX: any; meteoraY: any } };
+    const last = pathname.split('/').at(-1)!;
+    const found = (one: unknown) => (one ? { status: 200, body: JSON.stringify(one) } : { status: 404, body: '{"message":"not found"}' });
+    const both = (searchParams.get('tokensBothOf') ?? searchParams.get('token') ?? '').split(',');
+    if (host === 'api.orca.so') {
+      const gldx = (JSON.parse(fixture('orca-pools-gldx.json')) as { data: { address: string }[] }).data;
+      const spyx = (placesLive ? place.of.orca.data : []) as { address: string; tokenA: { address: string }; tokenB: { address: string } }[];
+      if (last !== 'pools') {
+        const one = [...gldx, ...spyx].find(({ address }) => address === last);
+        return found(one && { data: one });
+      }
+      // (asked for a pair, the same list of GLDx)
+      const list = both.includes(GLDX_SOL) ? gldx : spyx.filter(({ tokenA, tokenB }) => both.every((mint) => mint === tokenA.address || mint === tokenB.address));
+      return found({ data: list, meta: { cursor: { previous: null, next: null } } });
+    }
+    if (host === 'api-v3.raydium.io') {
+      const list = (placesLive ? place.of.raydium.data.data : []) as { id: string; mintA: { address: string }; mintB: { address: string } }[];
+      if (last === 'ids') return found({ id: 'test', success: true, data: [list.find(({ id }) => id === searchParams.get('ids')) ?? null] });
+      const pools = list.filter(({ mintA, mintB }) => [searchParams.get('mint1'), searchParams.get('mint2')].every((mint) => !mint || mint === mintA.address || mint === mintB.address));
+      return found({ id: 'test', success: true, data: { count: pools.length, data: pools, hasNextPage: false } });
+    }
+    const list = (placesLive ? [...place.of.meteoraX.data, ...place.of.meteoraY.data] : []) as { address: string; token_x: { address: string }; token_y: { address: string } }[];
+    if (last !== 'pools') return found(list.find(({ address }) => address === last));
+    const wanted = searchParams.get('filter_by')!.split(' && ').map((part) => part.split('=') as ['token_x' | 'token_y', string]);
+    const pools = list.filter((pool) => wanted.every(([side, mint]) => pool[side].address === mint));
+    return found({ total: pools.length, pages: 1, current_page: 1, page_size: 50, data: pools });
   }
   if (url.startsWith('https://transaction-v1.raydium.io/')) {
+    if (raydiumOffers && pathname === '/compute/swap-base-in') {
+      const params = new URL(url).searchParams;
+      const out = (BigInt(params.get('amount')!) * BigInt(SOL_PRICE) * 995n) / 1_000_000n;
+      return {
+        status: 200,
+        body: JSON.stringify({ id: 'test', success: true, version: 'V1', data: { outputAmount: out.toString(), otherAmountThreshold: ((out * 995n) / 1000n).toString(), priceImpactPct: 0.02, routePlan: [{}] } }),
+      };
+    }
     // Raydium's router has no way for this pair (the app shows it among the failed sources)
     return { status: 200, body: JSON.stringify({ id: 'test', success: false, version: 'V1', msg: 'ROUTE_NOT_FOUND' }) };
   }
@@ -1531,11 +1605,9 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     return { status: 200, body: JSON.stringify(url.includes('/ramses-v3-robinhood/') && url.includes('page=1&') ? pages.robinhood : { data: [] }) };
   }
   if (url.startsWith('https://api.geckoterminal.com/api/v2/networks/') && url.includes('/tokens/multi/')) {
-    // GeckoTerminal's live data of the tokenized ETFs and metals: PAXG and XAUt on Ethereum (a real answer), the
-    // others without data
-    return rwaLive && url.includes('/networks/eth/') && url.includes(PAXG_ETH)
-      ? { status: 200, body: fixture('gecko-rwa-tokens.json') }
-      : { status: 200, body: '{"data":[],"included":[]}' };
+    // GeckoTerminal is asked for the tokens on X Layer alone: one of them (the others without data)
+    const attributes = { address: TSMX, symbol: 'TSMx', price_usd: '245.5', total_reserve_in_usd: '256645.1', volume_usd: { h24: '91000.5' } };
+    return { status: 200, body: JSON.stringify({ data: rwaLive && url.includes(TSMX) ? [{ type: 'token', attributes }] : [] }) };
   }
   if (url === `${DIRECTORY_URL}/pools.json`) {
     // a part of the real file, with the time of now
@@ -1545,7 +1617,7 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     const model = listed.pools.find((pool) => pool.chainId === '57073' && pool.dex !== 'uniswap-v4')!;
     const pool = { ...model, address: `0x${'ed'.repeat(20)}`, tokens: [model.tokens[0], NEW_STOCK] as [string, string], symbols: [model.symbols[0], 'ZZZTx'] as [string, string], tvlUsd: 90_000 };
     const token = { chainId: '57073', address: NEW_STOCK, symbol: 'ZZZTx', name: 'Neue Testfirma', issuer: 'xstocks', fund: false, liquidityUsd: 90_000 };
-    return { status: 200, body: JSON.stringify(packDirectory({ ...listed, pools: [...listed.pools, pool], tokens: [token], at: Date.now() - 3_600_000 })) };
+    return { status: 200, body: JSON.stringify(packDirectory({ ...listed, pools: [...listed.pools, pool], tokens: [token], counts: DIRECTORY_COUNTS, at: Date.now() - 3_600_000 })) };
   }
   if (directoryLive && url.startsWith('https://api.dexscreener.com/')) {
     // real answers of 27.12.2026: a pasted Uniswap V4 pool, a V2 pool, an address nobody knows; the pools of wSPYx on Ink
@@ -1558,15 +1630,18 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
   }
   if (url.startsWith('https://api.dexscreener.com/latest/dex/pairs/solana/')) {
     // what was traded up to now in Solana's pools of the finder (the check of a card's numbers)
+    const { screener } = JSON.parse(fixture('solana-place.json')) as { screener: { cpmm: { pairs: { pairAddress: string }[] } } };
+    if (placesLive && url.endsWith(`/${screener.cpmm.pairs[0]!.pairAddress}`)) return { status: 200, body: JSON.stringify(screener.cpmm) };
     return { status: 200, body: JSON.stringify({ schemaVersion: '1.0.0', pairs: solanaPairs.filter((pair) => url.includes(pair.pairAddress)) }) };
   }
   if (url.startsWith('https://api.dexscreener.com/latest/dex/pairs/')) {
     // DexScreener's numbers of the catalog's pools: GLD/USDG (Uniswap V3) and SPY/USDG (Uniswap V4) on Robinhood
-    // Chain (a real answer), the others without data
+    // Chain (a real answer), PAXG/XAUt on Ethereum, the others without data
     const robinhood = rwaLive && url.includes('/pairs/robinhood/') ? url.toLowerCase() : '';
     const pairs = [
       ...(robinhood.includes(GLD_POOL) ? (JSON.parse(fixture('dexscreener-pairs.json')) as { pairs: unknown[] }).pairs : []),
       ...(robinhood.includes(HOOK_POOL.address) ? [hookPair] : []),
+      ...(rwaLive && url.includes('/pairs/ethereum/') && url.toLowerCase().includes(GOLD_PAIR.pairAddress) ? [GOLD_PAIR] : []),
     ];
     return { status: 200, body: JSON.stringify({ schemaVersion: '1.0.0', pairs: pairs.length ? pairs : null }) };
   }
@@ -1581,8 +1656,9 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     return { status: 200, body: JSON.stringify(asked ? [screenerPair(usdcAddress, 'USDC', 'USD Coin', usdcMarket, 5_000_000)] : []) };
   }
   if (rwaLive && url.startsWith('https://api.dexscreener.com/token')) {
-    // DexScreener's pools of the tokenized stocks ("tokens/v1": one pool for each asked token, "token-pairs/v1": all of
-    // one): NVDA, AMC and RGTI on Robinhood Chain (real answers), on Base NVDAc and the token the app finds itself
+    // DexScreener's pools of the tokenized funds and stocks ("tokens/v1": one pool for each asked token, "token-pairs/v1":
+    // all of one): NVDA, AMC and RGTI on Robinhood Chain (real answers), on Base NVDAc and the token the app finds itself,
+    // on Ethereum the gold tokens
     const stocks = JSON.parse(fixture('dexscreener-stocks.json')) as { tokens: any[]; amc: any[] };
     const all = url.endsWith('/token-pairs/v1/robinhood/0x05a3d1cd21d0c88145e82600e62e7e496e0f222b')
       ? stocks.amc
@@ -1590,7 +1666,9 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
         ? stocks.tokens
         : url.includes('/base/')
           ? [screenerPair(NVDAC_BASE, 'NVDAc', 'NVIDIA Corporation', 135.3, 4_300_000), screenerPair(FOUND_BASE, 'ZZTc', 'Zett Test, Inc.', 206.15, 211_116)]
-          : [];
+          : url.includes('/ethereum/')
+            ? [GOLD_PAIR]
+            : [];
     const sides = (pair: any): string[] => [pair.baseToken.address.toLowerCase(), pair.quoteToken.address.toLowerCase()];
     const real = all.filter((pair) => sides(pair).some((address) => url.includes(address)));
     return { status: 200, body: JSON.stringify([...real, ...listedPairs(url).filter((pair) => !real.some((other) => sides(other).includes(pair.baseToken.address)))]) };
@@ -1627,7 +1705,6 @@ await context.addInitScript('window.__name = (target) => target;');
 await context.addInitScript(fakeNative, {
   contractsJson: contracts,
   finderTokensJson: JSON.stringify([await d.weth.getAddress(), await d.usdc.getAddress()]),
-  searchedKey: `positionSearch:${bot.address.toLowerCase()}`,
 });
 
 const page = await context.newPage();
@@ -1651,7 +1728,10 @@ for (const name of ['innerText', 'textContent', 'allInnerTexts', 'allTextContent
 const pageErrors: string[] = [];
 page.on('pageerror', (error: Error) => pageErrors.push(error.message));
 page.on('console', (message: any) => {
-  if (message.type() === 'error') pageErrors.push(message.text());
+  if (message.type() !== 'error') return;
+  // (a request that failed: which one, the text alone does not say)
+  const { url } = message.location() as { url?: string };
+  pageErrors.push(`${message.text()}${url && !message.text().includes(url) ? ` (${url})` : ''}`);
 });
 /**
  * What no page may show, whatever it is about: values that are no values, an icon above its words instead of before them,
@@ -2390,6 +2470,8 @@ await page.locator('.wallet-card .quick-actions').getByRole('button', { name: 'B
   for (const name of ['Aero', 'Uniswap', 'PancakeSwap', 'Pharaoh', 'Blackhole', 'Thena', 'Up', 'Fluxion', 'Project X', 'HyperSwap', 'Fables', 'Nest', 'KittenSwap', 'Hybra', 'Supernova', 'Alandale', 'LlamaSwap']) {
     assert.equal(await sites.getByRole('button', { name: `${name} öffnen`, exact: true }).count(), 1, name);
   }
+  // the list says „Auf diesen Seiten ist die Wallet verbunden“: not the pages that have to ask for it first
+  for (const name of ['CommunityV3', 'Agni', 'Aerodrome', 'Velodrome']) assert.equal(await sites.getByRole('button', { name }).count(), 0, name);
   await shot('5a-browser');
   await sites.getByLabel('Adresse').fill('app.uniswap.org/positions');
   await sites.getByRole('button', { name: 'Öffnen', exact: true }).click();
@@ -2400,19 +2482,25 @@ await page.locator('.wallet-card .quick-actions').getByRole('button', { name: 'B
   await sites.getByLabel('Adresse').press('Enter');
   await until('fremde Seite im eigenen Browser', async () => (await page.evaluate(() => (window as any).__browser)) === 'https://example.org/', 10);
   assert.deepEqual(await page.evaluate(() => (window as any).__browserConfig.hosts), [], 'ohne Wallet');
+  // … so do the pages of the first Aerodrome, which thieves had twice
+  await page.locator('.wallet-card .quick-actions').getByRole('button', { name: 'Browser' }).click();
+  await sites.getByLabel('Adresse').fill('aerodrome.finance');
+  await sites.getByLabel('Adresse').press('Enter');
+  await until('aerodrome.finance im eigenen Browser', async () => (await page.evaluate(() => (window as any).__browser)) === 'https://aerodrome.finance/', 10);
+  assert.deepEqual(await page.evaluate(() => (window as any).__browserConfig.hosts), [], 'auch dort ohne Wallet');
 }
 ok('Übersicht: Knopf „Browser“ statt „aero.xyz“ mit allen Seiten mit Wallet (DEXe, DefiLlama, LlamaSwap) und Adressfeld; andere Seiten im selben Browser, ohne Wallet');
 // the Aero card is in the tab DEXe (Aero picked)
 await gotoTab('DEXe');
 // the DEXes as tiles with their logos, Aero picked; positions of a DEX counted on its tile
-assert.equal(await page.locator('.dex-grid .dex-tile').count(), 24, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Project X, HyperSwap, Fables, Nest, KittenSwap, Hybra, Supernova, Alandale, Orca, Raydium und Meteora)');
+assert.equal(await page.locator('.dex-grid .dex-tile').count(), 28, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Project X, HyperSwap, Fables, Nest, KittenSwap, Hybra, Supernova, Alandale, CommunityV3, Agni, Aerodrome (alt), Velodrome (alt), Orca, Raydium und Meteora), das alte Aerodrome einmal');
 assert.equal(await page.locator('.dex-tile.active').getAttribute('aria-label'), 'Aero');
 assert.ok(Number(await page.locator('.dex-tile.active .dex-tile-count').innerText()) >= 1, 'Zahl der Aero-Positionen');
 // every tile's logo is built in (before, up., Ramses, Fluxion, Project X, HyperSwap, Fables, Orca and Raydium came
 // over the network and stayed grey when that failed)
 {
   const logos = await page.locator('.dex-grid .dex-tile img').evaluateAll((images) => images.map((image) => [image.closest('.dex-tile')?.getAttribute('aria-label'), (image as HTMLImageElement).src.slice(0, 5)]));
-  assert.equal(logos.length, 24, `ein Logo je Kachel (${JSON.stringify(logos)})`);
+  assert.equal(logos.length, 28, `ein Logo je Kachel (${JSON.stringify(logos)})`);
   assert.deepEqual(logos.filter(([, src]) => src !== 'data:'), [], 'alle DEX-Logos eingebaut');
 }
 await shot('22-dexe');
@@ -2779,6 +2867,8 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
     });
     assert.ok(swiped > 0, `die Gruppen lassen sich seitlich schieben (${swiped} px)`);
     await finder.locator('details.finder-help summary').click();
+    const help = (await finder.locator('details.finder-help').innerText()).replace(/[\u00a0\u202f]/g, ' ');
+    assert.ok(['Up', 'Fluxion', 'Project X', 'CommunityV3', 'Agni', 'Aerodrome (alt)', 'Velodrome (alt)', 'Alandale', 'Orca, Raydium, Meteora'].every((dex) => help.split(dex).length === 2), 'die Hilfe nennt jeden DEX des Bots');
     await mark();
     await page.waitForTimeout(800);
     await redraw();
@@ -2852,7 +2942,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   assert.equal(await xrpCard.locator('.pool-apr').innerText().then((text) => text.replace(/\s+/g, ' ')), 'Pool-Schnitt 12 % APR 24 h Ø 30 T 80 %');
   assert.match(await xrpCard.locator('.pool-note:not(.pool-unchecked)').innerText(), /Ø 30 Tage verzerrt, zählt nicht/);
   // (the invented addresses of the list's tokens: a famous name no list has, said on the card)
-  assert.match(await xrpCard.locator('.pool-unchecked').innerText(), /^XRP und USDT stehen in keiner Token-Liste der App: Fälschungen tragen oft den Namen eines bekannten Coins\.$/);
+  assert.match(await xrpCard.locator('.pool-unchecked').innerText(), /^XRP und USDT stehen in keiner Token-Liste der App: Fälschungen tragen oft den Namen eines bekannten Coins oder einer Aktie\.$/);
   assert.equal(await xrpCard.locator('.pool-stat.mean-off s').innerText(), '80 %');
   assert.equal(await xrpCard.locator('.pool-stat.mean-off strong').getAttribute('aria-label'), '80 %, verzerrt, zählt nicht');
   await scrollTo(xrpCard);
@@ -2864,6 +2954,14 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
   assert.equal(await finder.locator('.finder-panel').isVisible(), false, 'ein zweiter Tipp schließt das Feld');
   await finder.getByRole('button', { name: 'Stables' }).click();
   await until('Stables', async () => (await finder.innerText()).includes('EURC/USDC') && (await rows.count()) === 1, 10);
+  // the currencies of these coins, each with its number of pools: one tap shows one alone, the next all again
+  const euro = finder.locator('.currency-chip', { hasText: 'Euro' });
+  assert.deepEqual(await finder.locator('.currency-chip').evaluateAll((chips) => chips.map((chip) => chip.getAttribute('aria-label'))), ['Euro (EUR): 1 Pool']);
+  await euro.click();
+  await until('nur Euro', async () => (await euro.getAttribute('aria-pressed')) === 'true' && (await rows.count()) === 1, 10);
+  await shot('13b2-pools-euro');
+  await euro.click();
+  await until('wieder alle Währungen', async () => (await euro.getAttribute('aria-pressed')) === 'false', 10);
   // one group for all crypto (BTC, ETH, XRP and the rest): every pool but the stable one
   await finder.getByRole('button', { name: 'Krypto', exact: true }).click();
   await until('Krypto', async () => (await rows.count()) === ALL_POOLS - 1 && !(await finder.innerText()).includes('EURC/USDC'), 10);
@@ -3439,8 +3537,11 @@ console.log('\n=== Konten: weiteres Konto, Senden an Kontakt, Name und Doppelgä
   assert.equal(((await page.evaluate(() => (window as any).__confirms)) as { title: string; lines: string[] }[]).slice(-1)[0]!.title, 'Wallet für diese Seite?');
   // a name that only looks like a known one is said so; „nein“ lets nothing in
   await page.evaluate(() => ((window as any).__confirmAnswer = false));
+  const warned = async () => ((await page.evaluate(() => (window as any).__confirms)) as { warning?: string }[]).slice(-1)[0]!.warning ?? '';
   await inBrowser('allow', 'https://app.unlswap.org/');
-  await until('Warnung vor ähnlichem Namen', async () => /fast aus wie uniswap\.org/.test(((await page.evaluate(() => (window as any).__confirms)) as { warning?: string }[]).slice(-1)[0]!.warning ?? ''), 10);
+  await until('Warnung vor ähnlichem Namen', async () => /fast aus wie uniswap\.org/.test(await warned()), 10);
+  await inBrowser('allow', 'https://aerodrome.finance/');
+  await until('Warnung: Die Seite war in fremden Händen', async () => /aerodrome\.finance war schon zweimal in den Händen von Betrügern/.test(await warned()), 10);
   await page.evaluate(() => ((window as any).__confirmAnswer = true));
   assert.deepEqual((await told()).hosts, ['dapp.example.org']);
   await inBrowser('star', `${DAPP}/swap`, 'Meine DApp');
@@ -4231,11 +4332,13 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await dialog.getByLabel('Betrag', { exact: true }).fill('2.500');
   await dialog.getByText('„2.500“ kann zweierlei heißen').waitFor();
   await dialog.getByLabel('Betrag', { exact: true }).fill('30');
-  // the quote follows the typing: what comes out, the best way and the others compared, before any tap
-  await until('Kurs beim Tippen', async () => (await dialog.locator('.swap-out.quoted').count()) === 1, 30);
+  // the quote follows the typing: what comes out and the ways to choose from, the best one taken, before any tap
+  const quoted = async () => (await dialog.locator('.swap-out.quoted').count()) === 1;
+  await until('Kurs beim Tippen', quoted, 30);
   const quoteText = await dialog.innerText();
-  assert.ok(/Bester Weg\s+Aero CL(50|100)/.test(quoteText) && quoteText.includes('Kurs') && /Mindestens\s+[\d,.]+ WETH ≈ [\d,.]+ \$/.test(quoteText), quoteText);
-  assert.ok((await dialog.locator('.swap-quote').count()) >= 2, 'Vergleich der Wege');
+  assert.ok(quoteText.includes('bester Weg, automatisch') && quoteText.includes('Kurs') && /Mindestens\s+[\d,.]+ WETH ≈ [\d,.]+ \$/.test(quoteText), quoteText);
+  assert.match(await dialog.locator('.swap-way.best.chosen').innerText(), /^Aero CL(50|100)\s*bester Weg\n0,0\d+\n(Gas [\d,.]+ \$ · )?geprobt$/, 'der beste Weg ist vorgewählt, an der Chain geprobt');
+  assert.ok((await dialog.locator('.swap-way:not(.failed)').count()) >= 2, 'mehr als ein Weg zur Wahl');
   // what comes out in dollars too, and what the swap costs in value (pool fee, price impact)
   const outUsd = await dialog.locator('.swap-out-usd').innerText();
   // (the wallet values WETH from another pool of the test chain, whose price the earlier scenarios moved: no arbitrage)
@@ -4260,18 +4363,62 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await picker.waitFor({ state: 'detached' });
   assert.equal(await dialog.getByLabel('Zu').inputValue(), wethAddress, 'WETH der Wallet gewählt');
   assert.equal(await dialog.getByLabel('Betrag', { exact: true }).inputValue(), '30', 'die Auswahl lässt das Formular stehen');
+  // the pool that is not the best one, taken with a tap: its numbers stand there at once, nobody is asked again
+  await until('Angebot nach der Auswahl', quoted, 30);
+  const wayId = async (kind: string) => (await dialog.locator(`.swap-way${kind}`).getAttribute('data-id')) ?? '';
+  const [id50, id100] = [`pool:aero:${(await pool50.pool.getAddress()).toLowerCase()}`, `pool:aero:${(await pool.getAddress()).toLowerCase()}`];
+  const bestWay = await wayId('.best');
+  assert.ok([id50, id100].includes(bestWay), bestWay);
+  const otherWay = bestWay === id50 ? id100 : id50;
+  const otherRow = dialog.locator(`.swap-way[data-id="${otherWay}"]`);
+  assert.match((await otherRow.innerText()).replace(/[\u00a0\u202f]/g, ' '), /^Aero CL(50|100)\n0,0\d+\n(weniger als )?[\d.,]+ (\$|%) weniger/, 'was der andere Weg weniger bringt');
+  const kyberAsked = () => apiCalls.filter((call) => call.url.startsWith('https://aggregator-api.kyberswap.com/')).length;
+  const askedBefore = kyberAsked();
+  const outText = () => dialog.locator('.swap-out').innerText();
+  const bestOut = await outText();
+  await otherRow.click();
+  await until('anderer Weg gewählt', async () => (await quoted()) && (await wayId('.chosen')) === otherWay, 10);
+  assert.ok(Number((await outText()).replace(',', '.')) < Number(bestOut.replace(',', '.')), `weniger als ${bestOut}: ${await outText()}`);
+  assert.match(await dialog.innerText(), /Weg selbst gewählt/);
+  assert.equal(await wayId('.best'), bestWay, 'der beste bleibt gekennzeichnet');
+  assert.equal(kyberAsked(), askedBefore, 'nichts neu gefragt');
+  await shot('18c-weg-selbst-gewaehlt');
+  // another amount: the way chosen stays chosen
+  await dialog.getByLabel('Betrag', { exact: true }).fill('31');
+  await until('Angebot über 31 USDC', quoted, 30);
+  assert.equal(await wayId('.chosen'), otherWay, 'die Wahl gilt auch für den nächsten Betrag');
+  await dialog.getByLabel('Betrag', { exact: true }).fill('30');
+  await until('Angebot über 30 USDC', quoted, 30);
+  assert.equal(await wayId('.chosen'), otherWay);
   await dialog.getByRole('button', { name: 'Tauschen', exact: true }).click();
   const swapBox = page.locator('.dialog', { hasText: 'Tausch bestätigen' });
   await swapBox.waitFor();
   const swapText = await swapBox.innerText();
-  assert.ok(swapText.includes('30 USDC tauschen (≈ 30,00 $)') && /Du bekommst etwa [\d,.]+ WETH \(≈ [\d,.]+ \$\), mindestens [\d,.]+ \(≈ [\d,.]+ \$\)/.test(swapText) && /direkt im Pool Aero CL(50|100) auf Base/.test(swapText) && swapText.includes('Verglichen:'), swapText);
+  assert.ok(swapText.includes('30 USDC tauschen (≈ 30,00 $)') && /Du bekommst etwa [\d,.]+ WETH \(≈ [\d,.]+ \$\), mindestens [\d,.]+ \(≈ [\d,.]+ \$\)/.test(swapText), swapText);
+  assert.ok(/Gewählter Weg: direkt im Pool Aero CL(50|100) auf Base/.test(swapText) && !swapText.includes('Verglichen:'), swapText);
   await shot('18-tauschen');
+  // meanwhile somebody else buys WETH in that pool: the last trial says no before anything is sent, and the other ways
+  // stand there to go on with
+  const otherSpacing = otherWay === id50 ? 50 : 100;
+  const otherTick = Number((await (otherWay === id50 ? pool50.pool : pool).slot0()).tick);
+  await moveTo(otherTick + (isWethToken0 ? 150 : -150), otherSpacing);
   await swapBox.getByRole('button', { name: 'Jetzt tauschen' }).click();
+  const refusedBox = page.getByRole('dialog', { name: 'Der Tausch ging nicht' });
+  await until('Fenster mit den anderen Wegen', async () => (await refusedBox.locator('.swap-way.chosen').count()) === 1, 60);
+  assert.match((await refusedBox.locator('.swap-refused').innerText()).replace(/[\u00a0\u202f]/g, ' '), /^(Der Tausch würde gerade scheitern: .+|Es kämen jetzt nur [\d,]+ WETH in der Wallet an, weniger als das Minimum)\. Die App hat nichts gesendet, getauscht ist nichts und bezahlt auch nichts\.$/);
+  assert.equal(await refusedBox.locator('.swap-way.chosen').getAttribute('data-id'), bestWay, 'der nächste Weg ist vorgewählt');
+  assert.match(await refusedBox.locator(`.swap-way[data-id="${otherWay}"]`).innerText(), /⚠ eben gescheitert/);
+  assert.match(await refusedBox.innerText(), /Bester Weg: direkt im Pool Aero CL(50|100) auf Base/);
+  assert.equal((await d.usdc.balanceOf(bot.address)) as bigint, usdcBefore, 'nichts gesendet');
+  assert.equal(await page.locator('.toast.going').count(), 0, 'keine Meldung bleibt stehen');
+  await shot('18d-tausch-ging-nicht');
+  await refusedBox.getByRole('button', { name: 'Jetzt tauschen' }).click();
   await until('getauscht', async () => ((await d.weth.balanceOf(bot.address)) as bigint) > wethBefore, 60);
+  await moveTo(otherTick, otherSpacing);
   assert.equal((await d.usdc.balanceOf(bot.address)) as bigint, usdcBefore - usdc('30'), 'genau 30 USDC getauscht');
   const gotWeth = Number(((await d.weth.balanceOf(bot.address)) as bigint) - wethBefore) / 1e18;
   assert.ok(gotWeth > 0.005 && gotWeth < 0.02, `etwa 0,01 WETH für 30 USDC: ${gotWeth}`);
-  assert.equal(await authCount('Tausch bestätigen'), 1, 'Tausch mit Fingerabdruck/PIN');
+  assert.equal(await authCount('Tausch bestätigen'), 2, 'jeder Versuch mit Fingerabdruck/PIN');
   // the swap tab lists it under the form, the wallet card on the overview too
   await until('unter „Letzte Tausche“', async () => (await page.locator('section.recent-swaps').innerText().catch(() => '')).includes('30 USDC →'), 30);
   // the tokens stay chosen for the next one, the amount does not
@@ -4283,6 +4430,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   ];
   await until('Formular nach dem Tausch', async () => (await dialog.getByLabel('Betrag', { exact: true }).inputValue()) === '', 30);
   assert.deepEqual(await inForm(), ['USDC', wethAddress, '', '0.5']);
+  assert.match(await dialog.innerText(), /bester Weg, automatisch/, 'die Wahl galt für diesen Tausch');
   // what is typed outlives a new reading of the balances (a bot or a payment changes them at any time): before, the form
   // went back to its first token and the amount typed next was meant for that one
   await dialog.getByLabel('Slippage').selectOption('1');
@@ -4301,7 +4449,8 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await until('im Wallet-Verlauf', async () => (await page.locator('.recent-card .wallet-tx').first().innerText().catch(() => '')).includes('30 USDC →'), 30);
   assert.ok(apiCalls.some((call) => call.url.startsWith('https://aggregator-api.kyberswap.com/base/api/v1/routes')), 'KyberSwap gefragt');
   assert.ok(apiCalls.some((call) => call.url.startsWith('https://api.paraswap.io/prices/')), 'Velora gefragt');
-  ok(`Tauschen: 30 USDC gegen ${gotWeth.toFixed(5)} WETH im Pool mit dem besten Kurs, mit Dollarwert (${outUsd}), Mindestbetrag und Fingerabdruck/PIN; ETH ohne bekanntes WETH und zu viel werden abgelehnt; ohne Antwort von KyberSwap und Velora direkt im Pool`);
+  ok(`Tauschen: 30 USDC gegen ${gotWeth.toFixed(5)} WETH, mit Dollarwert (${outUsd}), Mindestbetrag und Fingerabdruck/PIN; ETH ohne bekanntes WETH und zu viel werden abgelehnt; ohne Antwort von KyberSwap und Velora direkt im Pool`);
+  ok('Wege: jeder an der Chain geprobt, der beste vorgewählt, ein anderer mit einem Tipp; ging er beim Bestätigen nicht mehr, wurde nichts gesendet, und die übrigen standen sofort zur Wahl');
 
   // the position card points to a pool of the same tokens that paid clearly more
   await gotoTab('Positionen');
@@ -4423,6 +4572,82 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   assert.equal(await finder.locator('li.pool', { hasText: 'Arbitrum' }).getByRole('button', { name: 'Im Bot anlegen' }).count(), 1, 'Uniswap auf Arbitrum auch');
   ok('Pool-Finder: „Im Bot anlegen“ an Bot-fähigen Pools öffnet den Dialog für genau diesen Pool');
 
+  // a coin that only calls itself a dollar (Lydia USAD, at its real address on Base): said on the card of its pool, in the
+  // form before money goes in, and before it is bought; everything else goes on
+  {
+    const USAD = getAddress('0x3d66e6fe9a3cf698db5af3d70830b299c9235151');
+    const model = await (await deploy(d.deployer, 'Mocks', ['Lydia USAD', 'USAD', 18], {}, 'TestToken')).getAddress();
+    await provider.send('anvil_setCode', [USAD, await provider.getCode(model)]);
+    for (const slot of [3, 4, 5]) await provider.send('anvil_setStorageAt', [USAD, toBeHex(slot, 32), await provider.getStorage(model, slot)]);
+    const usad = new Contract(USAD, d.weth.interface, d.deployer);
+    await (await usad.mint(lp.address, weth('20000'))).wait();
+    const first = BigInt(USAD) < BigInt(usdcAddress);
+    const pair: [Contract, Contract] = first ? [usad, d.usdc] : [d.usdc, usad];
+    const raw = first ? 1e-12 : 1e12;
+    await (await d.factory['createPool(address,address,int24,uint160)'](await pair[0].getAddress(), await pair[1].getAddress(), 50, BigInt(Math.floor(Math.sqrt(raw) * 2 ** 48)) * 2n ** 48n)).wait();
+    const middle = Math.floor(Math.log(raw) / Math.log(1.0001) / 50) * 50;
+    await mint(lp, pair, 50, middle - 1000, middle + 1000, first ? [weth('20000'), usdc('20000')] : [usdc('20000'), weth('20000')]);
+    const said = 'USAD nennt sich Dollar, aber niemand Bekanntes steht dafür ein: Der Coin kann wertlos sein.';
+    const yieldCalls = async () => Number(await page.evaluate(() => localStorage.getItem('__yieldCalls') ?? '0'));
+    const before = await yieldCalls();
+    await page.evaluate((tokens) => localStorage.setItem('__falseDollar', tokens), JSON.stringify([USAD, usdcAddress]));
+    await refreshFinder(finder);
+    const row = finder.locator('li.pool', { hasText: 'USAD/USDC' });
+    await until('Pool mit USAD im Finder', async () => (await yieldCalls()) === before + 1 && (await row.count()) === 1, 30);
+    assert.equal(await row.locator('.pool-false-dollar').innerText(), said);
+    assert.equal(await finder.locator('.pool-false-dollar').count(), 1, 'nur an diesem Pool');
+    await showClosed(true);
+    const toggle = row.locator('.head-toggle');
+    if ((await toggle.getAttribute('aria-expanded')) === 'true') await toggle.click();
+    assert.equal(await row.locator('.pool-false-dollar').isVisible(), true, 'auch an der zugeklappten Zeile');
+    await scrollTo(row);
+    await shot('22b-kein-dollar-karte');
+    await toggle.click();
+    await showClosed(false);
+    await row.getByRole('button', { name: 'Im Bot anlegen' }).click();
+    dialog = page.locator('.dialog', { hasText: 'Position anlegen · USAD/USDC' });
+    await dialog.getByText('Preis jetzt').waitFor({ timeout: 60_000 });
+    assert.equal(await dialog.locator('.pool-false-dollar').innerText(), `⚠ ${said}`);
+    // (USAD itself the app knows: only the test chain's USDC stands in no list)
+    assert.match(await dialog.locator('.pool-unchecked').innerText(), /^⚠ USDC \(0x\S+\) steht in keiner Token-Liste der App/);
+    await shot('22c-kein-dollar-anlegen');
+    await dialog.getByRole('button', { name: 'Abbrechen' }).click();
+    await page.evaluate(() => localStorage.removeItem('__falseDollar'));
+    await refreshFinder(finder);
+    await until('ohne den Pool mit USAD', async () => (await yieldCalls()) === before + 2 && (await row.count()) === 0, 30);
+
+    // bought in the wallet: before the amount is confirmed, and again in the question itself
+    await gotoTab('Swap');
+    const form = page.locator('section.swap-card');
+    const pick = async (symbol: string, search: string) => {
+      await form.getByRole('button', { name: 'Ziel-Token wählen' }).click();
+      const list = page.locator('.dialog.picker');
+      await list.getByLabel('Token suchen').fill(search);
+      await until(`Suche nach ${symbol}`, async () => (await list.locator('.token-pick').first().getAttribute('aria-label')) === `${symbol} wählen`);
+      await list.locator('.token-pick').first().click();
+      await list.waitFor({ state: 'detached' });
+    };
+    const chosen = await form.getByLabel('Zu').inputValue();
+    await pick('USAD', 'lydia');
+    await form.getByLabel('Betrag', { exact: true }).fill('5');
+    await until('Angebot für USAD', async () => (await form.locator('.swap-out.quoted').count()) === 1, 60);
+    assert.equal(await form.locator('.token-false-dollar').innerText(), `⚠ ${said}`);
+    assert.equal(await form.locator('.token-unlisted').count(), 0, 'in der Liste steht er ja');
+    await scrollTo(form.locator('.token-false-dollar'));
+    await shot('22d-kein-dollar-tausch');
+    await form.getByRole('button', { name: 'Tauschen', exact: true }).click();
+    const ask = page.locator('.dialog', { hasText: 'Tausch bestätigen' });
+    await ask.waitFor();
+    assert.equal(await ask.locator('.token-false-dollar').innerText(), `⚠ ${said}`);
+    await ask.getByRole('button', { name: 'Abbrechen' }).click();
+    await ask.waitFor({ state: 'detached' });
+    await form.getByLabel('Betrag', { exact: true }).fill('');
+    await pick('WETH', 'weth');
+    assert.equal(await form.getByLabel('Zu').inputValue(), chosen, 'wieder WETH');
+    await gotoTab('Pools');
+  }
+  ok('Coin, der sich nur Dollar nennt (USAD): Hinweis an der Zeile des Pools (auch zugeklappt), beim Anlegen und vor dem Kauf');
+
   // DEXe: the gauges of Aero as the pool finder read them (1.33.0): how many, AERO of a day, the best APR ±1.5 %
   await gotoTab('DEXe');
   await page.locator('.dex-picker').getByRole('button', { name: 'Aero', exact: true }).click();
@@ -4508,6 +4733,21 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
     assert.ok((await text()).includes(part), `Alandale-Karte nennt „${part}“`);
   }
   await shot('23i-dexe-alandale');
+  // Agni on Mantle (2.3.3), and the first Aerodrome and Velodrome: their pools go on, their gauges pay nothing any more
+  await page.locator('.dex-picker').getByRole('button', { name: 'Agni', exact: true }).click();
+  await until('Agni', async () => (await text()).includes('agni.finance'), 10);
+  for (const part of ['Mantle', 'Kopie von PancakeSwap V3', '32 bis 34 %', 'fragt dich der Browser der App erst']) assert.ok((await text()).includes(part), `Agni-Karte nennt „${part}“`);
+  await shot('23j-dexe-agni');
+  for (const [name, host, chains, picture] of [['Aerodrome (alt)', 'aerodrome.finance', ['Base'], '23k-dexe-aerodrome-alt'], ['Velodrome (alt)', 'velodrome.finance', ['OP Mainnet', 'Ink', 'Unichain'], '23l-dexe-velodrome-alt']] as const) {
+    await page.locator('.dex-picker').getByRole('button', { name, exact: true }).click();
+    await until(name, async () => (await page.locator('.dex-detail').innerText()).includes(host), 10);
+    const card = (await text()).replace(/[\u00a0\u202f]/g, ' ');
+    for (const part of ['Keine AERO-Rewards mehr', 'Alle Gebühren an die Liquidität', 'seit dem 22.10.2026 nichts', 'zweimal in den Händen von Betrügern', `Vorhandene ${name}-Position hinzufügen`, 'verdient da nichts mehr', ...chains]) {
+      assert.ok(card.includes(part), `${name}: „${part}“`);
+    }
+    assert.equal(card.includes('gestakte'), false, 'nichts zu staken');
+    await shot(picture);
+  }
   // Algebra DEXes (one pool per pair, dynamic fee)
   await page.locator('.dex-picker').getByRole('button', { name: 'Camelot V3' }).click();
   await until('Camelot', async () => (await text()).includes('app.camelot.exchange') && (await text()).includes('Algebra'), 10);
@@ -4517,7 +4757,7 @@ console.log('\n=== Tauschen, besserer Pool, Position aus dem Pool-Finder ===');
   await shot('23c-dexe-quickswap');
   await page.locator('.dex-picker').getByRole('button', { name: 'Uniswap V3' }).click();
   await until('Uniswap', async () => (await text()).includes('app.uniswap.org') && !(await text()).includes('Pools ohne Hook'), 10);
-  ok('Reiter DEXe: Uniswap V3 und V4, Fables, PancakeSwap V3 (mit CAKE-Farm), SushiSwap V3, QuickSwap V3 und Camelot V3 zur Auswahl');
+  ok('Reiter DEXe: Uniswap V3 und V4, Fables, PancakeSwap V3 (mit CAKE-Farm), SushiSwap V3, Agni, das alte Aerodrome und Velodrome, QuickSwap V3 und Camelot V3 zur Auswahl');
 }
 
 // ================================================================== bridge with Relay (played)
@@ -4641,7 +4881,8 @@ console.log('\n=== Bridge: Relay-API-Schlüssel wird beim Speichern geprüft ===
   let calls = apiCalls.length;
   const offer = await ask();
   assert.ok(/5 USDC auf Base/.test(offer) && /etwa 0,00349\d* ETH auf Arbitrum/.test(offer), offer);
-  assert.match(offer, /Relay-Gebühr: 0,0243/);
+  // (below one dollar two digits that count: a small fee is never "0,00 $")
+  assert.match(offer, /Relay-Gebühr: 0,024\s\$/);
   assert.deepEqual(apiCalls.slice(calls).filter((call) => call.url.includes('/quote/')).map((call) => [new URL(call.url).pathname, call.headers['x-api-key']]), [['/quote/v3', relayKey]]);
   assert.equal(await page.locator('section.relay-key-notice').count(), 0, 'mit gültigem Schlüssel kein Hinweis');
 
@@ -5088,22 +5329,21 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
   // Tether's gold and PAXG take turns at the top (by liquidity): the card is found by its name
   const paxGold = etfs.filter({ hasText: 'PAX Gold' }).first();
   await until('ETF-Liste', async () => (await etfs.count()) > 5);
-  // read at the start, but GeckoTerminal had no data yet: the catalog's liquidity, no prices
-  await until('Stand des Katalogs', async () => /Liquidität vom \d\d\.\d\d\.\d{4} \(Kurse noch nicht geladen\)/.test(await page.locator('.etf-finder .finder-state').innerText()), 60);
+  // read when the tab opened, but DexScreener does not answer: the tab says so, and of when the numbers are that stand there
+  // (a tap while the reading runs would only wait for it)
+  const etfState = async () => (await page.locator('.etf-finder .finder-state').innerText()).replace(/[\u00a0\u202f]/g, ' ');
+  await until('erste Abfrage vorbei', async () => /^Kurse auf Solana von Jupiter, Stand [\d.]+, [\d:]+ · Liquidität außer auf Solana vom \d\d\.\d\d\.\d{4} · /.test(await etfState()), 60);
   assert.ok(/PAXG|XAUt/.test(await etfs.first().innerText()), 'am meisten Liquidität zuerst');
-  const etfError = await page.locator('.etf-finder .alert.warn').allInnerTexts();
-  assert.deepEqual(etfError, [], `kein Fehler, nur keine Daten; Aufrufe: ${apiCalls.filter((call) => call.url.includes('/tokens/multi/')).length}`);
-  // the first reading of the stocks is over (it got no data either): a tap while it runs would only wait for it
-  await until('erste Abfrage der Aktien vorbei', async () => !/werden geladen/.test(await page.locator('.etf-finder .finder-state').innerText()), 180);
+  assert.deepEqual(await page.locator('.etf-finder .alert.warn').allInnerTexts(), ['Kurse nicht geladen (DexScreener: gerade gestört, Fehler 503).']);
   // "Kurse aktualisieren": PAXG on Ethereum with price and its pool
   rwaLive = true;
   const callsBefore = apiCalls.length;
   await page.getByRole('button', { name: 'Kurse aktualisieren' }).click();
   await until('Kurs von PAXG', async () => (await paxGold.innerText()).includes('3.628,56'), 60);
   const paxg = await paxGold.innerText();
-  for (const part of ['PAXG', 'PAX Gold', 'Gold', 'Paxos', 'Ethereum', 'PAXG / XAUt']) assert.ok(paxg.includes(part), `PAXG-Karte: ${part}\n${paxg}`);
-  // the pools that earn: GeckoTerminal's pool PAXG/XAUt (Uniswap V3 on Ethereum), with its APR and "Im Bot anlegen"
-  // (the pool finder gets GeckoTerminal's pools after the last of its calls, 2.5 s apart)
+  for (const part of ['PAXG', 'PAX Gold', 'Gold', 'Paxos', 'Ethereum']) assert.ok(paxg.includes(part), `PAXG-Karte: ${part}\n${paxg}`);
+  // the pools that earn: PAXG/XAUt (Uniswap V3 on Ethereum), with its APR and "Im Bot anlegen"
+  // (the pool finder gets the catalog's pools after the last of their calls)
   const paxgPools = paxGold.locator('.etf-pool');
   await until('Pool mit Ertrag bei PAXG', async () => (await paxgPools.count()) >= 1, 60);
   const paxgPool = await paxgPools.first().innerText();
@@ -5116,8 +5356,7 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
   });
   await shot('13f-etf-ertrag');
   await page.getByRole('button', { name: 'Nur mit Pool, der Ertrag bringt' }).click();
-  // every pool of the catalog's tokens the bot can manage, with DexScreener's numbers: GLD/USDG of Robinhood (not
-  // among GeckoTerminal's top pools in this test)
+  // every pool of the catalog's tokens the bot can manage, with DexScreener's numbers: GLD/USDG of Robinhood
   {
     const screener = apiCalls.slice(callsBefore).filter((call) => call.url.startsWith('https://api.dexscreener.com/latest/dex/pairs/'));
     // (the catalog's pools in batches, and a few for the cards on screen whose APR by range is read; 300 a minute are free)
@@ -5135,9 +5374,11 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
     await page.getByLabel('ETFs suchen').press('Enter');
     await until('wieder alle', async () => (await paxGold.count()) === 1);
   }
+  await until('alle Kurse', async () => /^Kurse von DexScreener \(Solana: Jupiter, X Layer: GeckoTerminal\), Stand [\d.]+, [\d:]+ · Das eigene Verzeichnis der App fehlt gerade: /.test(await etfState()), 60);
+  assert.deepEqual(await page.locator('.etf-finder .alert.warn').allInnerTexts(), [], 'alle antworten');
+  // GeckoTerminal is asked for the tokens on X Layer alone
   const multi = apiCalls.slice(callsBefore).filter((call) => call.url.includes('/tokens/multi/'));
-  assert.ok(multi.length >= 1 && multi.length <= 15, `${multi.length} Abfragen bei GeckoTerminal`);
-  assert.ok(multi.every((call) => call.url.split('/tokens/multi/')[1]!.split('?')[0]!.split(',').length <= 30));
+  assert.ok(multi.length >= 1 && multi.length <= 4 && multi.every(({ url }) => url.includes('/networks/x-layer/') && url.split('/tokens/multi/')[1]!.split(',').length <= 30), multi.map(({ url }) => url).join('\n'));
   // the pools on funds by APR, above the tokens: one pool once, the best first, no pool of a metal or a stock among them
   const top = page.locator('.etf-top');
   const topRows = top.locator('.etf-top-pool');
@@ -5261,7 +5502,7 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
   await page.getByLabel('ETFs suchen').fill('');
   await page.getByLabel('ETFs suchen').press('Enter');
   await until('wieder alle', async () => (await paxGold.count()) === 1);
-  ok('ETFs & Aktien: Katalog mit Live-Kursen von GeckoTerminal (gedrosselt), alle Token (ohne DEX-Pool mit Hinweis, „Handelbar“ blendet sie aus), Gruppen mit Europa, Hinweis zum MSCI World, Suche; alle Pools des Katalogs mit den Zahlen von DexScreener (GLD/USDG, Uniswap V3)');
+  ok('ETFs & Aktien: Katalog mit Kursen von DexScreener (ohne Antwort steht es da, und von wann die Zahlen sind), alle Token (ohne DEX-Pool mit Hinweis, „Handelbar“ blendet sie aus), Gruppen mit Europa, Hinweis zum MSCI World, Suche; alle Pools des Katalogs mit den Zahlen von DexScreener (GLD/USDG, Uniswap V3)');
 
   // the tokenized stocks: DexScreener's numbers on the EVM chains, Jupiter's on Solana, and a token of Coinbase that is in
   // no list and that the app found on Base
@@ -5286,6 +5527,9 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
     await until('NVDAx auf Solana', async () => /Solana: 2,2 Mio\. \$/.test(await nvdax.innerText()), 30);
     assert.match(await nvdax.innerText(), /X Layer als wNVDAx/);
     await shot('13l-aktien-nvidia');
+    // X Layer, which DexScreener does not know: the price of GeckoTerminal
+    await search.fill('tsmc x layer');
+    await until('Kurs auf X Layer', async () => (await stock('TSMx').count()) === 1 && (await stock('TSMx').innerText()).includes('245,50 $'), 30);
     // the found one: its card says who issues it, its logo is not the one of a coin
     await search.fill('zett test');
     await until('Karte des gefundenen Tokens', async () => (await etfs.count()) === 1 && (await etfs.first().innerText()).includes('ZZTc'));
@@ -5380,7 +5624,7 @@ console.log('\n=== ETFs & Aktien: tokenisierte ETFs, Aktien, Edelmetalle, Rohsto
   }
   ok('ETFs & Aktien: Märkte auf Hyperliquid (Perps von XYZ, EntropyIO, Paragon und Hyperliquid, Token auf HyperCore mit Warnung), Gruppe und Suche des Reiters, XAUt0 auf HyperEVM im Katalog');
 
-  // "Pools": the pool finder with the token's pools on all its chains; GeckoTerminal's pool of PAXG is in it, as precious metal
+  // "Pools": the pool finder with the token's pools on all its chains; PAXG/XAUt is in it, as precious metal
   await paxGold.getByRole('button', { name: 'Pools mit PAXG', exact: true }).click();
   await page.locator('section.pool-finder').waitFor();
   assert.equal(await page.getByLabel('Pools suchen').inputValue(), '');
@@ -5484,13 +5728,36 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   assert.equal(await swap.getByLabel('Von').inputValue(), '11111111111111111111111111111111', 'zahlt mit SOL');
   await swap.getByLabel('Zu').selectOption(USDC_MINT);
   await swap.getByLabel('Betrag', { exact: true }).fill('0,5');
-  await swap.getByRole('button', { name: 'Angebote holen' }).click();
   const plan = swap.locator('.solana-plan');
+  // two ways: the second one taken by hand, it does not go, and the first one stands there to go on with
+  raydiumOffers = true;
+  await swap.getByRole('button', { name: 'Angebote holen' }).click();
   await plan.waitFor({ timeout: 30_000 });
+  const solWay = (id: string) => plan.locator(`.swap-way[data-id="${id}"]`);
+  assert.match(await solWay('jupiter').innerText(), /^Jupiter\s*bester Weg\n75$/);
+  assert.match((await solWay('raydium').innerText()).replace(/[\u00a0\u202f]/g, ' '), /^Raydium\n74,625\n0,3[78] \$ weniger \(0,5 %\)$/);
+  await solWay('raydium').click();
+  await plan.getByRole('button', { name: 'Tauschen über Raydium' }).waitFor({ timeout: 10_000 });
+  assert.match(await plan.innerText(), /^Mindestens 74,25\d* USDC · über Raydium/);
+  await shot('40c-solana-weg-gewaehlt');
+  await plan.getByRole('button', { name: 'Tauschen über Raydium' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Tauschen auf Solana' });
+  assert.match(await sheet.innerText(), /Über Raydium, selbst gewählt\./);
+  await sheet.getByRole('button', { name: 'Tauschen', exact: true }).click();
+  await until('die übrigen Wege nach der Absage', async () => (await solWay('raydium').locator('.swap-way-warning').innerText().catch(() => '')) === '⚠ eben gescheitert', 60);
+  assert.match(await swap.locator('.warning[role="alert"]').innerText(), /^Der Weg hat die Prüfung nicht bestanden, getauscht ist nichts\. Raydium: kein Weg$/);
+  assert.equal(await plan.locator('.swap-way.chosen').getAttribute('data-id'), 'jupiter', 'der nächste Weg ist vorgewählt');
+  await plan.getByRole('button', { name: 'Tauschen über Jupiter' }).waitFor();
+  await shot('40d-solana-weg-gescheitert');
+  assert.equal(solana.landed.length, 1, 'nichts gesendet');
+  raydiumOffers = false;
+  await swap.getByRole('button', { name: 'Angebote holen' }).click();
+  await until('Angebot ohne Raydium', async () => (await solWay('raydium').getAttribute('class').catch(() => ''))?.includes('failed') ?? false, 30);
+  await plan.locator('.solana-ways-refused:not([open]) > summary').click();
   const planText = await plan.innerText();
   assert.equal(await swap.locator('.swap-box.get .swap-out.quoted').innerText(), '75');
   assert.ok(planText.includes('USDC') && planText.includes('Jupiter') && planText.includes('Orca Whirlpool'), planText);
-  assert.equal(await plan.locator('tr.swap-quote.failed').count(), 3, 'Raydium, Relay und die Händler ohne Weg');
+  assert.equal(await plan.locator('.swap-way.failed').count(), 3, 'Raydium, Relay und die Händler ohne Weg');
   assert.match(planText, /Händler\s+kein Angebot/);
   assert.match(planText, /Raydium\s+kein Weg/);
   assert.ok(!planText.includes('ROUTE_NOT_FOUND') && planText.includes('Für dieses Paar hat Relay gerade keinen Weg.'), planText);
@@ -5510,7 +5777,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   assert.match((await page.locator('.dialog .coin-places').innerText()).replace(/[\u00a0\u202f]/g, ' '), /USDC\s+Solana\s+75,00 \$/);
   await shot('40b-usdc-auf-mehreren-chains');
   await page.locator('.dialog').getByRole('button', { name: 'Schließen' }).click();
-  ok('Solana-Tausch: Jupiter, Raydium und Relay gefragt, Jupiters Transaktion vor dem Signieren geprüft und simuliert, 0,5 SOL → 75 USDC');
+  ok('Solana-Tausch: Jupiter, Raydium und Relay gefragt, Jupiters Transaktion vor dem Signieren geprüft und simuliert, 0,5 SOL → 75 USDC; ein selbst gewählter Weg, der nicht geht, kostet nichts und macht dem nächsten Platz');
 
   // idle dollars can earn interest: the row names Jupiter Lend's rate, the dialog leads into the swap USDC -> jlUSDC
   const lending = solCard.locator('.solana-lending');
@@ -5555,7 +5822,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   solana.setTokens(SOL_PAIR.address, ORCA_NFT, 1n, TOKEN_2022_PROGRAM);
 
   // what DexScreener knows of Orca's pool: 100 $ in its last hour (the dialog reads the pool, the finder shows it later)
-  const orcaTrading = { pairAddress: accountFixture('solana-orca-pool').address, volume: { h24: 90_000, h6: 20_000, h1: 100 }, liquidity: { usd: 160_000 } };
+  const orcaTrading = { pairAddress: accountFixture('solana-orca-pool').address, priceUsd: '150', volume: { h24: 90_000, h6: 20_000, h1: 100 }, liquidity: { usd: 160_000 } };
   solanaPairs = [orcaTrading];
   await gotoTab('Pools');
   await page.locator('.segmented.finder-modes').getByRole('button', { name: /ETF/ }).click();
@@ -5569,6 +5836,8 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   assert.match(poolRows[0]!, /GLDx\/USDC[\s\S]*Orca · 0,04 % · Pool-Schnitt \d[\s\S]*±0,5 %[\s\S]*±10 %[\s\S]*TVL \d/, poolRows[0]);
   assert.match(poolRows[1]!, /GLDx\/PAXG[\s\S]*Orca · 0,01 %/, poolRows[1]);
   assert.ok(apiCalls.some((call) => call.url.includes(`mint1=${GLDX_SOL}`)), 'Raydium gefragt');
+  assert.equal(apiCalls.filter((call) => call.url.startsWith('https://dlmm.datapi.meteora.ag/') && call.url.includes(GLDX_SOL)).length, 2, 'Meteora gefragt, GLDx als erster und als zweiter Token');
+  assert.equal(await poolsDialog.getByText(/antwortet gerade nicht|antworten gerade nicht/).count(), 0);
   // the APR of each range right in the row, once the pool is read (the same numbers as in the finder)
   await until('APR je Range im Dialog', async () => !/liest die Liquidität/.test(await poolsDialog.locator('.solana-pool').first().innerText()), 30);
   console.log(`  ${(await poolsDialog.locator('.solana-pool').first().innerText()).replace(/\s+/g, ' ')}`);
@@ -5613,7 +5882,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   await page.getByLabel('ETFs suchen').fill('');
   await page.getByLabel('ETFs suchen').press('Enter');
   await page.locator('.segmented.finder-modes').getByRole('button', { name: /Pools/ }).click();
-  ok('Pools auf Solana: der ETF-Reiter fragt Raydium und Orca (echte Antwort von Orca für GLDx), „Anlegen“ öffnet das Formular mit den Token der Wallet');
+  ok('Pools auf Solana: der ETF-Reiter fragt Orca, Raydium und Meteora (echte Antwort von Orca für GLDx), „Anlegen“ öffnet das Formular mit den Token der Wallet');
 
   // the wallet's search finds the position (its NFT is in the wallet) and adds it in "Nur beobachten"
   await gotoTab('Positionen');
@@ -5899,7 +6168,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
       meteora: { pair: string };
     };
     solanaPairs = [
-      { pairAddress: depthFixture.meteora.pair, volume: { h24: 65_432, h6: 15_000 }, liquidity: { usd: 121_000 } },
+      { pairAddress: depthFixture.meteora.pair, priceUsd: '150', volume: { h24: 65_432, h6: 15_000 }, liquidity: { usd: 121_000 } },
       orcaTrading,
     ];
     for (const [address, entry] of Object.entries(depthFixture.accounts)) {
@@ -5932,7 +6201,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
     assert.equal(await taking('FOURPCT').getByRole('button', { name: 'Im Bot anlegen' }).count(), 0);
     // a token Jupiter has not checked is named on the closed card, a checked one is not
     await until('ungeprüfter Token auf der Karte', async () => (await rows.locator('.pool-unchecked').count()) === 1, 60);
-    assert.match(await taking('FOURPCT').locator('.pool-unchecked').innerText(), /^FOURPCT ist bei Jupiter nicht geprüft: Fälschungen tragen oft den Namen eines bekannten Coins\.$/);
+    assert.match(await taking('FOURPCT').locator('.pool-unchecked').innerText(), /^FOURPCT ist bei Jupiter nicht geprüft: Fälschungen tragen oft den Namen eines bekannten Coins oder einer Aktie\.$/);
     await scrollTo(taking('FOURPCT'));
     await shot('13k0-pool-transfergebuehr');
     ok('Pool-Finder: Was ein Solana-Token bei jedem Transfer einbehält, steht auf der Karte (von der Chain gelesen); über 3 % ohne „Im Bot anlegen“');
@@ -6149,8 +6418,29 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
     assert.ok(why.length >= 3 && why.includes('V2: keine Range') && why.every((text) => text.trim().length > 5), why.join(' | '));
     await scrollTo(others);
     await shot('13s-pools-nicht-verwaltbar');
+    // what was found on each chain, how much of it is listed, and why the rest is not
+    const seen = finder.locator('details.finder-found');
+    assert.equal(await seen.locator('.found-chains').count(), 0, 'erst beim Öffnen gebaut');
+    await seen.locator(':scope > summary').click();
+    const plain = async (part: import('playwright').Locator) => (await part.innerText()).replace(/[\u00a0\u202f]/g, ' ').replace(/\s+/g, ' ').trim();
+    await until('Zählung je Chain', async () => (await seen.locator('.found-chains > li').count()) === DIRECTORY_COUNTS.length + 1);
+    assert.match(await plain(seen.locator('p').first()), /Es fand 14\.705 Pools ab 1\.000 \$ auf den DEXen, die der Bot verwaltet: 4\.241 stehen in der Liste, 10\.464 nicht\./);
+    assert.deepEqual(await seen.locator('.found-chains strong').allInnerTexts(), ['Solana', 'Base', 'Robinhood Chain', 'Mantle'], 'die meisten Pools zuerst');
+    const solanaCounts = seen.locator('[data-key="gefunden-solana"]');
+    await solanaCounts.locator('summary').click();
+    assert.match(await plain(solanaCounts), /^Solana 1\.752 1\.036 879 unbekannter Token 60 Nachahmer .* 2 etwas ganz Neues$/, 'einen Grund, den diese App noch nicht kennt, sagt das Verzeichnis selbst');
+    // (it stays open while the page is drawn anew)
+    await earns.nth(1).click();
+    await earns.nth(0).click();
+    assert.equal(await solanaCounts.locator('.found-why').isVisible(), true);
+    await seen.locator('.found-reasons > summary').click();
+    assert.match(await plain(seen.locator('.found-reasons')), /Nachahmer Einer seiner Token heißt nur so wie ein bekannter Coin/);
+    await scrollTo(seen);
+    await shot('13s2-pools-gefunden');
+    await seen.locator(':scope > summary').click();
     // a pool nobody listed yet: its address is pasted, DexScreener names it, the chain confirms it
     const [v2] = (JSON.parse(readFileSync(join(ROOT, 'test', 'fixtures', 'dexscreener-lookup.json'), 'utf8')) as { v2Pool: { pairs: { pairAddress: string }[] } }).v2Pool.pairs;
+    V2_PAIRS.set(`4663:${v2!.pairAddress.toLowerCase()}`, { reserve0: weth('6.6516'), reserve1: usdc('4930.3187') });
     await finder.getByLabel('Pools suchen').fill(v2!.pairAddress);
     const line = finder.locator('.pool-lookup');
     await until('V2-Pool erklärt', async () => (await line.count()) === 1 && /V2-Pool: Dort gibt es keine Range/.test(await line.innerText()), 40);
@@ -6158,6 +6448,42 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
     // (the test plays only some of the chains: the others may not answer, and the app says so)
     await finder.getByLabel('Pools suchen').fill(`0x${'12'.repeat(20)}`);
     await until('unbekannte Adresse erklärt', async () => (await line.count()) === 1 && /^(Unter dieser Adresse gibt es auf den Chains der App keinen Pool|Bisher kein Pool gefunden, aber )/.test(await line.innerText()), 40);
+    // the same on Solana, whose addresses say nothing in small letters: a pool of Orca's joins the list and opens as the
+    // one asked for, a token brings its pools of all three DEXes, and what the bot cannot manage says why
+    {
+      placesLive = true;
+      const place = JSON.parse(readFileSync(join(ROOT, 'test', 'fixtures', 'solana-place.json'), 'utf8')) as {
+        accounts: Record<string, { owner: string; lamports: number; data: string }>;
+        one: { orca: { data: { address: string } } };
+        of: { orca: { data: { address: string }[] }; raydium: { data: { data: object[] } }; meteoraX: { data: object[] }; meteoraY: { data: object[] } };
+        screener: { cpmm: { pairs: { pairAddress: string }[] } };
+      };
+      for (const [address, entry] of Object.entries(place.accounts)) solana.setAccount(address, { lamports: BigInt(entry.lamports), owner: entry.owner, data: decodeBase64(entry.data) });
+      const said = async () => ((await line.count()) === 1 ? (await line.innerText()).replace(/[\u00a0\u202f]/g, ' ') : '');
+      const orcaPool = place.one.orca.data.address;
+      await finder.getByLabel('Pools suchen').fill(`${orcaPool} `);
+      await until('Orca-Pool per Adresse', async () => /^1 weiterer Pool bei Orca, Raydium und Meteora gefunden\.$/.test(await said()), 40);
+      assert.equal(await count(), 1);
+      const onOrca = (await rows.first().innerText()).replace(/[\u00a0\u202f]/g, ' ');
+      assert.ok(onOrca.includes('SPYx/USDC') && /Orca/.test(onOrca) && /Solana/.test(onOrca) && /0,02 %/.test(onOrca), onOrca);
+      await shot('13t2-pool-adresse-solana');
+      await rows.first().getByRole('button', { name: 'Im Bot anlegen' }).click();
+      const asked = page.getByRole('dialog', { name: 'SPYx/USDC auf Orca' });
+      await until('der gesuchte Pool im Dialog', async () => (await asked.locator('.solana-pool.chosen').count()) === 1, 30);
+      assert.match(await asked.innerText(), /Das ist der Pool aus dem Pool-Finder\./);
+      await asked.getByRole('button', { name: 'Schließen' }).last().click();
+      const spyx = 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W';
+      await finder.getByLabel('Pools suchen').fill(spyx);
+      await until('Pools von SPYx bei allen dreien', async () => /^\d+ weitere Pools bei Orca, Raydium und Meteora gefunden\.$/.test(await said()), 40);
+      const venues = (await rows.locator('.pool-venue').allInnerTexts()).join(' | ');
+      assert.ok(['Orca', 'Raydium', 'Meteora'].every((dex) => venues.includes(dex)), venues);
+      await shot('13t3-token-adresse-solana');
+      await finder.getByLabel('Pools suchen').fill(place.screener.cpmm.pairs[0]!.pairAddress);
+      await until('Pool ohne Range auf Solana erklärt', async () => /^Memestonk\/SPYx \(Raydium CPMM, Solana\) kann der Bot nicht verwalten\. Jede Position gilt dort für alle Preise/.test(await said()), 40);
+      await finder.getByLabel('Pools suchen').fill(encodeBase58(new Uint8Array(32).fill(7)));
+      await until('leere Adresse auf Solana erklärt', async () => (await said()) === 'Unter dieser Adresse gibt es auf Solana weder einen Pool noch einen Token.', 40);
+      ok('Pool-Finder: eingefügte Adressen von Solana: ein Pool von Orca kommt in die Liste und geht als der gesuchte auf, ein Token bringt seine Pools bei Orca, Raydium und Meteora, ein Pool ohne Range und eine leere Adresse sind erklärt');
+    }
     // from the tab with the funds: all pools of one of them, on all chains, until the choice is taken away
     await finder.getByLabel('Pools suchen').fill('');
     await page.locator('.segmented.finder-modes').getByRole('button', { name: /ETF/ }).click();
@@ -8238,13 +8564,13 @@ console.log('\n=== Neues Gerät: Positionen der Wallet finden ===');
 // like the web app on an iPhone next to the Android app: nothing of this wallet on the device (the network settings
 // stay, the local chain stands in for Base)
 await page
-  .evaluate((key) => {
+  .evaluate(() => {
     const all = JSON.parse(localStorage.getItem('__fake') ?? '{}');
     delete all.beendet;
-    delete all[key];
+    all.vertraege = JSON.stringify({ ...JSON.parse(all.vertraege), findPositions: true });
     localStorage.setItem('__fake', JSON.stringify(all));
     location.reload();
-  }, `positionSearch:${bot.address.toLowerCase()}`)
+  })
   .catch(() => undefined);
 await page.waitForLoadState();
 await page.getByText('Conan Money einrichten').waitFor();
@@ -8335,30 +8661,106 @@ await until('gefundene Karte gestakt', async () => (await foundCard.count()) ===
 await shot('41-positionen-gefunden');
 ok(`Neues Gerät (wie die Web-App auf dem iPhone): ${foundSlots.length} Position(en) der Wallet von selbst gefunden, auch die gestakte #${stakedId}, alle „Nur beobachten“`);
 
+// ================================================================== the same wallet on two devices
+console.log('\n=== Zwei Geräte, ein Stand ===');
+{
+  const old = BigInt((foundSlots.find((slot) => slot.positionId !== stakedId) ?? foundSlots[0]!).positionId);
+  // by its own number: the card of the new one names the old one in its history ("#13 → #14")
+  const cardOf = (id: bigint) => page.locator('section.position', { has: page.locator('.position-id', { hasText: new RegExp(`#${id}\\s*$`) }) });
+  const slotId = (JSON.parse((await storage()).einstellungen!).slots as { id: string; positionId: string }[]).find((slot) => slot.positionId === old.toString())!.id;
+  const recordOf = async (id: string) => (JSON.parse((await storage())[`position/${id}`] ?? '{}') as { stats?: { samples: { t: number }[] } }).stats;
+  await until('Aufzeichnung der alten Position', async () => ((await recordOf(slotId))?.samples.length ?? 0) > 0, 60);
+  const since = (await recordOf(slotId))!.samples[0]!.t;
+  const { slots: before } = JSON.parse((await storage()).einstellungen!) as { slots: unknown[] };
+  // the app is closed here, as on an iPhone; on the other device its bot rebalances: everything out, a new position from it
+  // (closed: a page of the same address without the app in it; on about:blank the Java part of the test has no storage)
+  const address = page.url();
+  await page.goto(new URL(CLOSED, address).href);
+  const npmBot = d.npm.connect(bot) as Contract;
+  const was = await d.npm.positions(old);
+  if (getAddress(await d.npm.ownerOf(old)) === gaugeAddress) await (await (gauge.connect(bot) as Contract).withdraw(old)).wait();
+  const [weth0, usdc0] = (await Promise.all([d.weth.balanceOf(bot.address), d.usdc.balanceOf(bot.address)])) as [bigint, bigint];
+  await (
+    await npmBot.multicall([
+      npmBot.interface.encodeFunctionData('decreaseLiquidity', [{ tokenId: old, liquidity: was.liquidity, amount0Min: 0n, amount1Min: 0n, deadline: 2n ** 40n }]),
+      npmBot.interface.encodeFunctionData('collect', [{ tokenId: old, recipient: bot.address, amount0Max: 2n ** 128n - 1n, amount1Max: 2n ** 128n - 1n }]),
+      npmBot.interface.encodeFunctionData('burn', [old]),
+    ])
+  ).wait();
+  const [weth1, usdc1] = (await Promise.all([d.weth.balanceOf(bot.address), d.usdc.balanceOf(bot.address)])) as [bigint, bigint];
+  const out = [weth1 - weth0, usdc1 - usdc0];
+  const spacing = Number(was.tickSpacing);
+  const at = Math.floor((await tick()) / spacing) * spacing;
+  // (exactly the amounts, as every bot approves them)
+  await (await (d.weth.connect(bot) as Contract).approve(npmAddress, out[0]!)).wait();
+  await (await (d.usdc.connect(bot) as Contract).approve(npmAddress, out[1]!)).wait();
+  const receipt = await (
+    await npmBot.mint({
+      token0: was.token0,
+      token1: was.token1,
+      tickSpacing: was.tickSpacing,
+      tickLower: at - 5 * spacing,
+      tickUpper: at + 6 * spacing,
+      amount0Desired: getAddress(was.token0) === wethAddress ? out[0] : out[1],
+      amount1Desired: getAddress(was.token0) === wethAddress ? out[1] : out[0],
+      amount0Min: 0n,
+      amount1Min: 0n,
+      recipient: bot.address,
+      deadline: 2n ** 40n,
+      sqrtPriceX96: 0n,
+    })
+  ).wait();
+  const minted = receipt!.logs.find((log: { address: string; topics: string[] }) => log.address === npmAddress && log.topics[0] === TRANSFER && BigInt(log.topics[1]!) === 0n)!;
+  const anew = BigInt(minted.topics[3]!);
+  // opened again: nothing to tap, the old one leaves and the new one comes by itself
+  await page.goto(address);
+  await gotoTab('Positionen');
+  await until('die neue Position ist da, die alte weg', async () => (await cardOf(anew).count()) === 1 && (await cardOf(old).count()) === 0, 150);
+  const { slots: after } = JSON.parse((await storage()).einstellungen!) as { slots: { id: string; positionId: string; mode: string }[] };
+  assert.equal(after.length, before.length, 'keine doppelt, keine zu viel');
+  const now = after.find((slot) => slot.positionId === anew.toString())!;
+  assert.equal(now.mode, 'beobachten');
+  await until('Aufzeichnung fortgeführt', async () => (await recordOf(now.id))?.samples[0]?.t === since, 60);
+  await until('Zeile zum Abgleich', async () => /^Mit der Wallet abgeglichen: \d\d:\d\d Uhr/.test(await page.locator('main .compare-line').first().innerText()), 60);
+  // (the new one took over the clock of the old one, but was never rebalanced or compounded by this app)
+  const cardText = (await cardOf(anew).innerText()).replace(/[\u00a0\u202f]/g, ' ');
+  assert.ok(!/letzte[rs]? (Compound |Rebalance )?vor/i.test(cardText), cardText);
+  await shot('41a-zwei-geraete');
+  ok(`Zwei Geräte, ein Stand: Auf dem anderen Gerät neu aufgestellt (#${old} → #${anew}); beim nächsten Öffnen ist die alte von selbst heraus, die neue da, mit dem Ergebnis der alten`);
+}
+
 // ================================================================== close all positions at once
 console.log('\n=== Alle Positionen auflösen ===');
 {
+  const openSlots = JSON.parse((await storage()).einstellungen!).slots as unknown[];
   await gotoTab('Übersicht');
   await page.locator('label.switch', { hasText: 'Bot im Hintergrund' }).click();
   await until('Bot an', async () => JSON.parse((await storage()).einstellungen!).running === true, 10);
   await gotoTab('Positionen');
-  await until('alle gelesen', async () => (await page.locator('section.position').count()) === foundSlots.length, 90);
-  const usdcBefore = (await d.usdc.balanceOf(bot.address)) as bigint;
+  await until('alle gelesen', async () => (await page.locator('section.position').count()) === openSlots.length, 90);
+  const held = async () => Promise.all([d.usdc, d.weth, d.aero].map(async (token) => (await token.balanceOf(bot.address)) as bigint));
+  const before = await held();
+  const said = async () => (JSON.parse((await storage()).protokoll ?? '[]') as Array<{ t?: number; text?: string }>).map((entry) => entry.text ?? '');
+  const saidBefore = (await said()).length;
   const dialog = page.locator('.dialog');
   await until('Dialog mit allen', async () => {
     await page.getByRole('button', { name: 'Alle Positionen auflösen' }).click();
-    if ((await dialog.innerText()).includes(foundSlots.length === 1 ? 'Eine Position auflösen?' : `Alle ${foundSlots.length} Positionen auflösen?`)) return true;
+    if ((await dialog.innerText()).includes(openSlots.length === 1 ? 'Eine Position auflösen?' : `Alle ${openSlots.length} Positionen auflösen?`)) return true;
     await dialog.getByRole('button', { name: 'Abbrechen' }).click();
     return false;
   }, 90);
-  assert.equal(await dialog.locator('.close-all-list li').count(), foundSlots.length);
+  assert.equal(await dialog.locator('.close-all-list li').count(), openSlots.length);
   assert.equal(await dialog.getByLabel('Auszahlen als').inputValue(), 'dollar', 'in Dollar vorgewählt');
   await shot('55-alle-aufloesen');
   await dialog.getByRole('button', { name: 'Alle auflösen', exact: true }).click();
   await until('alle Positionen aufgelöst', async () => (JSON.parse((await storage()).einstellungen!).slots as unknown[]).length === 0, 300);
-  assert.ok(((await d.usdc.balanceOf(bot.address)) as bigint) > usdcBefore, 'in Dollar ausgezahlt');
+  // the other token of each pair (and the rewards) went into dollars: nothing of them is left over
+  const [usdcNow, wethNow, aeroNow] = await held();
+  const words = (await said()).slice(saidBefore > 40 ? -40 : saidBefore);
+  assert.ok(usdcNow! > before[0]!, 'in Dollar ausgezahlt');
+  assert.ok(wethNow! <= before[1]! + weth('0.0001') && aeroNow! <= before[2]! + weth('0.01'), `übrig: ${formatUnits(wethNow! - before[1]!, 18)} WETH, ${formatUnits(aeroNow! - before[2]!, 18)} AERO\n${words.join('\n')}`);
   await until('keine Karte mehr', async () => (await page.locator('section.position').count()) === 0, 30);
-  ok(`Alle auflösen: ${foundSlots.length} Positionen mit einem Knopf (Liste, Fingerabdruck/PIN), in Dollar ausgezahlt`);
+  ok(`Alle auflösen: ${openSlots.length} Positionen mit einem Knopf (Liste, Fingerabdruck/PIN), in Dollar ausgezahlt`);
 }
 
 assert.ok(rpcCalls.batched > 0 && rpcCalls.inBatches > rpcCalls.batched * 2, `Multicall3 genutzt: ${JSON.stringify(rpcCalls)}`);

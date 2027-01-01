@@ -1,0 +1,17 @@
+[
+ [
+  "Markt: einmal stumm, beim zweiten Mal vergessen",
+  "silent: last?.silent ?? true };",
+  "silent: !last };"
+ ],
+ [
+  "Markt: Schweigen bleibt unbemerkt (DexScreener)",
+  "    this.asked.add(key);\n",
+  ""
+ ],
+ [
+  "Markt: alter Stand gilt als Schweigen",
+  "return (!this.pools.has(key) && this.asked.has(key)) ||",
+  "return this.asked.has(key) ||"
+ ]
+]

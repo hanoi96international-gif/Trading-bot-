@@ -14,8 +14,8 @@ function filled() {
   const settings = { ...defaultSettings(), running: true, slots: [{ id: 'pos-1' }], bots: [{ id: 'bot-1', kind: 'order' }] } as unknown as AppSettings;
   const storage = memory({
     einstellungen: JSON.stringify(settings),
-    [stateKey('pos-1')]: JSON.stringify({ stats: { gas: 1 }, history: [1, 2], rebalance: { step: 'swap' }, exited: { at: 1 }, leftover0: '77', leftover1: '5' }),
-    solanaPositions: JSON.stringify([{ id: 's1', mint: 'M', job: { kind: 'exit' }, leftoverA: '9', stats: {} }, { id: 's2', mint: '', job: { kind: 'create' } }]),
+    [stateKey('pos-1')]: JSON.stringify({ stats: { gas: 1 }, history: [1, 2], rebalance: { step: 'swap' }, exited: { at: 1 }, doubt: { since: 1 }, leftover0: '77', leftover1: '5' }),
+    solanaPositions: JSON.stringify([{ id: 's1', mint: 'M', job: { kind: 'exit' }, doubt: { since: 1 }, leftoverA: '9', stats: {} }, { id: 's2', mint: '', job: { kind: 'create' } }]),
     kassenbuch: '["2026-12"]',
     'kassenbuch/2026-12': '[{},{}]',
     geheimes: 'private key',

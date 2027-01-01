@@ -20,8 +20,9 @@ import {
   rankHlMarkets,
   spotTokenNames,
 } from '../src/hyperliquid-funds.ts';
+import { stockCalls } from '../src/app/stock-market.ts';
 import { classify } from '../src/pools.ts';
-import { RWA_KIND_NAMES, RWA_TOKENS, rwaKey, rwaLiveUrls, rwaTokenAt } from '../src/rwa.ts';
+import { RWA_KIND_NAMES, RWA_TOKENS, rwaKey, rwaTokenAt } from '../src/rwa.ts';
 import { assetLogoUrl } from '../src/stock-tokens.ts';
 
 // real answers of api.hyperliquid.xyz (17.12.2026; the descriptions and EntropyIO's markets of 22.12.2026), cut to a few
@@ -270,10 +271,10 @@ test('the catalog: Tether Gold, the S&P 500 and Nasdaq xStocks and THBILL on Hyp
   const usdc = '0xb88339cb7199b77e23db6e890353e22632ba630f';
   assert.deepEqual(classify('WHYPE-XAUT0', '999', [whype, xaut!.chains.find((chain) => chain.chainId === '999')!.address])?.categories, ['crypto', 'metal']);
   assert.deepEqual(classify('USDC-WSPYX', '999', [usdc, '0xe7e553cd128f0011777323a0b44a7b96ea1cb540'])?.categories, ['etf']);
-  // GeckoTerminal reads their prices (network "hyperevm")
-  const hyperevm = rwaLiveUrls().filter((call) => call.chainId === '999');
+  // DexScreener has their prices (its chain "hyperevm")
+  const hyperevm = stockCalls().filter((call) => call.chainId === '999');
   assert.equal(hyperevm.length, 1);
-  assert.match(hyperevm[0]!.url, /networks\/hyperevm\/tokens\/multi\/.*0xf4d9235269a96aadafc9adae454a0618ebe37949/);
+  assert.match(hyperevm[0]!.url, /dexscreener\.com\/tokens\/v1\/hyperevm\/.*0xf4d9235269a96aadafc9adae454a0618ebe37949/);
 });
 
 test('the markets in the app: spot, the DEX list, each DEX one after the other; a DEX without an answer keeps its markets', async () => {

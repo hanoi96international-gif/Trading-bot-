@@ -12,7 +12,7 @@ import { algebraFeeShare, ramsesFeeShare, slotFeeShare } from './gauge-pools.ts'
 import { FEE_TIER_DEXES } from './pool-check.ts';
 import { bookStyle } from './pool-books.ts';
 import { MAX_FEE } from './pools.ts';
-import { type HookFee, MAX_HOOK_SWAP_COST_PIPS, type PoolKey, UniswapV4, hookLeavesLiquidityAlone, pairKey, poolIdOf } from './uniswap-v4.ts';
+import { type HookFee, MAX_HOOK_SWAP_COST_PIPS, type PoolKey, UniswapV4, hookLeavesLiquidityAlone, isUnwrappable, pairKey, poolIdOf } from './uniswap-v4.ts';
 
 export interface VerifiedPool {
   chainId: string;
@@ -35,7 +35,20 @@ export interface VerifiedPool {
 }
 
 /** Why the bot cannot manage a pool; `stumm`: the chain did not answer, nothing is known. */
-export type Refusal = 'stumm' | 'anderer DEX' | 'andere Bauart' | 'V2' | 'V4 nicht auf der Chain' | 'Schlüssel unbekannt' | 'Hook redet mit' | 'Hook nicht messbar' | 'Hook zu teuer' | 'Gebühr zu hoch';
+export type Refusal =
+  | 'stumm'
+  | 'anderer DEX'
+  | 'andere Bauart'
+  | 'V2'
+  | 'V4 nicht auf der Chain'
+  | 'Schlüssel unbekannt'
+  | 'Hook redet mit'
+  | 'Hook nicht messbar'
+  | 'Hook zu teuer'
+  | 'Gebühr zu hoch'
+  // (on Solana, scripts/solana-verzeichnis.ts)
+  | 'Token mit Abzug'
+  | 'keine Range';
 export type Verdict = { pool: VerifiedPool; refused?: undefined } | { pool?: undefined; refused: Refusal; detail?: string };
 
 const [HOUR, DAY] = [3_600_000, 86_400_000];
@@ -51,6 +64,8 @@ const REFUSED_FOR: Record<Refusal, number> = {
   'Hook nicht messbar': DAY,
   'Hook zu teuer': DAY,
   'Gebühr zu hoch': DAY,
+  'Token mit Abzug': DAY,
+  'keine Range': 90 * DAY,
 };
 /** What a pool leaves its positions, and a fee that changes, is read again after this time (a hook's every time). */
 const VERIFIED_FOR = 3 * DAY;
@@ -84,6 +99,26 @@ export function keptVerdict(known: KeptVerdict | undefined, verdict: Verdict, no
   if (known && verdict.refused === 'stumm') return undefined;
   if (known?.pool && LASTING.has(verdict.refused)) return undefined;
   return { at: now, refused: verdict.refused, ...(known?.refused === verdict.refused ? { twice: true as const } : {}) };
+}
+
+/** The DEXes the app has on a chain, each with its position manager: with them "another DEX" is said. */
+export const dexesOn = (chainId: string): string =>
+  DEX_IDS.flatMap((dex) => {
+    const contracts = dexContracts(dex, chainId);
+    return contracts ? [`${dex} ${contracts.positionManager.toLowerCase()}`] : [];
+  })
+    .sort()
+    .join(', ');
+
+/**
+ * The verdicts of the last run without those that only said "another DEX" on a chain where the app has other DEXes since
+ * (`was`: dexesOn of that run). On 31.12.2026 66 pools of CommunityV3 with 19.7 million $ were still left out on the word
+ * of a run before the app knew that DEX: said twice, it would have counted for 30 days.
+ */
+export function lastVerdicts(checked: Readonly<Record<string, KeptVerdict>>, was: Readonly<Record<string, string>>): Record<string, KeptVerdict> {
+  const same = new Map<string, boolean>();
+  const isSame = (chainId: string) => same.get(chainId) ?? same.set(chainId, was[chainId] === dexesOn(chainId)).get(chainId)!;
+  return Object.fromEntries(Object.entries(checked).filter(([key, { refused }]) => refused !== 'anderer DEX' || isSame(key.split(':')[0]!)));
 }
 
 const POOL_ID = /^0x[0-9a-f]{64}$/;
@@ -123,7 +158,7 @@ export class PoolVerifier {
   constructor(
     private readonly providerOf: (chainId: string) => Provider,
     /** Finds the key of a Uniswap V4 pool its position manager does not know; what it names is checked by its hash. */
-    private readonly keyOf?: (chainId: string, poolId: string, tokens?: readonly [string, string]) => Promise<PoolKey | undefined>,
+    private readonly keyOf?: (chainId: string, poolId: string, tokens?: readonly [string, string], createdAt?: number) => Promise<PoolKey | undefined>,
   ) {}
 
   /** The factory of each V3-style DEX of the app on a chain. Throws where one did not answer (its pools would seem foreign). */
@@ -150,11 +185,11 @@ export class PoolVerifier {
     return v4;
   }
 
-  /** `tokens`: the pool's as the source names them (helps to find the key of a V4 pool). Never throws. */
-  async verify(chainId: string, address: string, tokens?: readonly [string, string]): Promise<Verdict> {
+  /** `tokens` and `createdAt` (ms): the pool's as the source names them (they help to find the key of a V4 pool). Never throws. */
+  async verify(chainId: string, address: string, tokens?: readonly [string, string], createdAt?: number): Promise<Verdict> {
     const id = address.toLowerCase();
     try {
-      if (POOL_ID.test(id)) return await this.verifyV4(chainId, id, tokens);
+      if (POOL_ID.test(id)) return await this.verifyV4(chainId, id, tokens, createdAt);
       return ADDRESS.test(id) ? await this.verifyV3(chainId, id) : { refused: 'andere Bauart' };
     } catch (error) {
       return { refused: 'stumm', detail: error instanceof Error ? error.message.slice(0, 80) : String(error) };
@@ -213,7 +248,7 @@ export class PoolVerifier {
     return listed.toLowerCase() === address;
   }
 
-  private async verifyV4(chainId: string, poolId: string, tokens?: readonly [string, string]): Promise<Verdict> {
+  private async verifyV4(chainId: string, poolId: string, tokens?: readonly [string, string], createdAt?: number): Promise<Verdict> {
     const v4 = this.v4On(chainId);
     if (!v4) return { refused: 'V4 nicht auf der Chain' };
     let key: PoolKey;
@@ -224,11 +259,12 @@ export class PoolVerifier {
       if (!/unbekannt/.test(error instanceof Error ? error.message : '')) throw error;
       // (the pools of other DEXes built like Uniswap V4 have such ids too, as Calamari's on Ink)
       if (!(await v4.slot0(poolId)).sqrtPriceX96) return { refused: 'anderer DEX', detail: 'nicht bei Uniswap V4' };
-      found = (tokens && guessV4Key(poolId, tokens)) ?? (await this.keyOf?.(chainId, poolId, tokens));
+      found = (tokens && guessV4Key(poolId, tokens)) ?? (await this.keyOf?.(chainId, poolId, tokens, createdAt));
       if (!found || poolIdOf(found) !== poolId) return { refused: 'Schlüssel unbekannt' };
       key = found;
       v4.rememberKey(key);
     }
+    if (isUnwrappable(chainId, key)) return { refused: 'andere Bauart', detail: 'die eigene Münze der Chain' };
     if (!hookLeavesLiquidityAlone(key.hooks)) return { refused: 'Hook redet mit', detail: key.hooks };
     let hook: HookFee | undefined;
     try {

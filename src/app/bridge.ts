@@ -3,12 +3,13 @@
 // until it arrived. Nothing is sent before the user confirmed the quote.
 import { Contract, formatUnits, getAddress, isAddress, parseUnits } from 'ethers';
 import { ERC20_ABI } from '../abis.ts';
-import { causeOfSilence } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { silentCause } from '../no-connection.ts';
 import { isSolanaAddress } from '../solana/base.ts';
 import { NATIVE_SOL } from '../solana/programs.ts';
 import { sleep } from '../timers.ts';
+import { silence } from './chain-error.ts';
+import { money } from './dom.ts';
 import { type BridgeQuote, type BridgeStatus, NATIVE, RelayClient, RelayError, type RelayToken, SOLANA_CHAIN_ID, isFinal } from './relay.ts';
 import type { SolanaTrader } from './solana-swap.ts';
 import type { SolanaWallet } from './solana-wallet.ts';
@@ -167,7 +168,7 @@ export class Bridge {
         slippagePercent: input.slippagePercent,
       });
     } catch (error) {
-      throw new BridgeError(error instanceof RelayError ? error.message : String((error as Error).message ?? error), causeOfSilence(error));
+      throw new BridgeError(error instanceof RelayError ? error.message : String((error as Error).message ?? error), silence(error));
     }
     return { quote, input, at: Date.now(), otherRecipient: !ownRecipient, ...describe(quote, !ownRecipient, mostText(gasCost * 2n, gasSymbol, true)) };
   }
@@ -195,7 +196,7 @@ export class Bridge {
         slippagePercent: input.slippagePercent,
       });
     } catch (error) {
-      throw new BridgeError(error instanceof RelayError ? error.message : String((error as Error).message ?? error), causeOfSilence(error));
+      throw new BridgeError(error instanceof RelayError ? error.message : String((error as Error).message ?? error), silence(error));
     }
     return { quote, input, at: Date.now(), otherRecipient: !ownRecipient, ...describe(quote, !ownRecipient, 'meist unter 0,001 SOL (ein neues Konto bei Relay einmalig etwas mehr)') };
   }
@@ -303,11 +304,16 @@ export function destinationNote(input: { fromChain: string; toChain: string; rec
   return { text: `Geht an deine Wallet ${shortDestination(own)} (dieselbe Adresse auf allen EVM-Chains).`, warn: false };
 }
 
-function describe(quote: BridgeQuote, otherRecipient: boolean, gasText: string): { lines: string[]; warnings: string[] } {
+/** One of the fees of an offer, in its token and in money. */
+export const feeLine = ({ label, amount, symbol, usd }: BridgeQuote['fees'][number]): string =>
+  `${label}: ${Number(amount).toLocaleString('de-DE', { maximumSignificantDigits: 4 })} ${symbol}${usd === undefined ? '' : ` (${money(usd)})`}`;
+
+/** What the bridge will do, in the lines before the confirmation. */
+export function describe(quote: BridgeQuote, otherRecipient: boolean, gasText: string): { lines: string[]; warnings: string[] } {
   const { tokenIn, tokenOut } = quote;
   const fromChain = chainName(tokenIn.chainId);
   const toChain = chainName(tokenOut.chainId);
-  const usd = (value?: number) => (value === undefined ? '' : ` (≈ ${value.toLocaleString('de-DE', { style: 'currency', currency: 'USD' })})`);
+  const usd = (value?: number) => (value === undefined ? '' : ` (≈ ${money(value)})`);
   const lines = [
     `${formatAmount(quote.amountIn, tokenIn.decimals)} ${tokenIn.symbol} auf ${fromChain}${usd(quote.usdIn)}`,
     `→ etwa ${formatAmount(quote.amountOut, tokenOut.decimals)} ${tokenOut.symbol} auf ${toChain}${usd(quote.usdOut)}`,
@@ -315,7 +321,7 @@ function describe(quote: BridgeQuote, otherRecipient: boolean, gasText: string):
   ];
   if (quote.seconds !== undefined) lines.push(`Dauer: etwa ${quote.seconds < 60 ? `${Math.max(1, Math.round(quote.seconds))} s` : `${Math.round(quote.seconds / 60)} min`}`);
   const feeUsd = quote.fees.find((fee) => fee.label.startsWith('Relay'))?.usd;
-  if (feeUsd !== undefined) lines.push(`Relay-Gebühr: ${feeUsd.toLocaleString('de-DE', { style: 'currency', currency: 'USD', maximumFractionDigits: 4 })}`);
+  if (feeUsd !== undefined) lines.push(`Relay-Gebühr: ${money(feeUsd)}`);
   // between the EVM chains and Solana the address changes: name the wallet that receives (in full, to compare)
   if (!otherRecipient && (tokenIn.chainId === SOLANA_CHAIN_ID) !== (tokenOut.chainId === SOLANA_CHAIN_ID)) {
     lines.push(`An: deine ${tokenOut.chainId === SOLANA_CHAIN_ID ? 'Solana-Wallet' : 'Wallet'} ${quote.request.recipient}`);

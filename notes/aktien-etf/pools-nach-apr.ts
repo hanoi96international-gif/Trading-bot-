@@ -1,9 +1,9 @@
-// What the tab "ETF" lists now as "Pools nach APR", read live with the app's own code: DefiLlama's pools, the catalog's
-// pools and the Uniswap V4 pools with a hook from DexScreener (GeckoTerminal is left out: a minute of calls), what the
-// hooks take from the chains. For everything, and for a world, AI and quantum fund.
+// What the tab "ETF" lists as "Pools nach APR" while the app's own directory is missing, read live with the app's own
+// code: DefiLlama's pools, the catalog's pools and the Uniswap V4 pools with a hook from DexScreener, what the hooks take
+// from the chains. For everything, and for a world, AI and quantum fund.
 // NODE_USE_ENV_PROXY=1 npx tsx notes/aktien-etf/pools-nach-apr.ts
 import { JsonRpcProvider } from 'ethers';
-import { RwaMarket } from '../../src/app/rwa-market.ts';
+import { CatalogPools } from '../../src/app/catalog-pools.ts';
 import { dexContracts } from '../../src/dexes.ts';
 import { fundPools, fundsListed, sp500Funds } from '../../src/etf-pools.ts';
 import { mergePools } from '../../src/pool-sources.ts';
@@ -40,15 +40,13 @@ const v4Pool = async (chainId: string, poolId: string) => {
 const platform = {
   storage: { get: () => null, set: () => undefined, remove: () => undefined },
   request: async (call: { url: string }) => {
-    // GeckoTerminal's calls take a minute and more: nothing from there here
-    if (call.url.includes('geckoterminal')) return { status: 200, body: '{"data":[],"included":[]}' };
     const response = await fetch(call.url);
     return { status: response.status, body: await response.text() };
   },
 };
-const market = new RwaMarket(platform as never, () => undefined, 0, undefined, undefined, v4Pool);
-const [llama] = await Promise.all([fetch('https://yields.llama.fi/pools').then((response) => response.json()) as Promise<any>, market.refresh()]);
-const pools = mergePools(finderPools(llama.data), [[...market.topPools()]]);
+const catalog = new CatalogPools(platform as never, undefined, undefined, v4Pool);
+const [llama] = await Promise.all([fetch('https://yields.llama.fi/pools').then((response) => response.json()) as Promise<any>, catalog.refresh()]);
+const pools = mergePools(finderPools(llama.data), [[...catalog.pools()]]);
 const byToken = new Map<string, FinderPool[]>();
 for (const pool of pools) for (const token of pool.tokens ?? []) byToken.set(`${pool.solana ? RWA_SOLANA : pool.chainId}:${token.toLowerCase()}`, [...(byToken.get(`${pool.solana ? RWA_SOLANA : pool.chainId}:${token.toLowerCase()}`) ?? []), pool]);
 const poolsOf = (token: RwaToken) => [

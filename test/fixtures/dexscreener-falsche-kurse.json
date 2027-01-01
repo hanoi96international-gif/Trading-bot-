@@ -1,0 +1,175 @@
+{
+ "note": "Antworten von DexScreener am 31.12.2026: ein Pool am Ende der Preis-Skala, einer mit der Münze der Chain, METAB in vier Pools",
+ "slis": [
+  {
+   "chainId": "bsc",
+   "dexId": "uniswap",
+   "pairAddress": "0x4FA74f7346A8dDe3f02e03Abcb527a71829A0ab4",
+   "baseToken": {
+    "address": "0xB0b84D294e0C75A6abe60171b70edEb2EFd14A1B",
+    "name": "Staked Lista BNB",
+    "symbol": "slisBNB"
+   },
+   "quoteToken": {
+    "address": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+    "name": "Wrapped BNB",
+    "symbol": "WBNB"
+   },
+   "priceNative": "450203585649632976722584554.1398",
+   "priceUsd": "614958248591283282445978293.17",
+   "volume": {
+    "h24": 16.12,
+    "h6": 9.1
+   },
+   "pairCreatedAt": 1691953451000
+  }
+ ],
+ "noice": [
+  {
+   "chainId": "base",
+   "dexId": "uniswap",
+   "labels": [
+    "v4"
+   ],
+   "pairAddress": "0x663c709a765297e8dc71ef8cd112aad38705c3fe3cf4316b04fb5a849c46fae4",
+   "baseToken": {
+    "address": "0x9Cb41FD9dC6891BAe8187029461bfAADF6CC0C69",
+    "name": "noice",
+    "symbol": "noice"
+   },
+   "quoteToken": {
+    "address": "0x0000000000000000000000000000000000000000",
+    "name": "Ether",
+    "symbol": "ETH"
+   },
+   "priceNative": "0.000000006778",
+   "priceUsd": "0.00001110",
+   "volume": {
+    "h24": 57.05,
+    "h6": 12.38,
+    "h1": 5.33,
+    "m5": 0.47
+   },
+   "liquidity": {
+    "base": 7604260,
+    "quote": 0.04299,
+    "usd": 154.85
+   },
+   "pairCreatedAt": 1747997211000
+  }
+ ],
+ "metab": [
+  {
+   "chainId": "bsc",
+   "dexId": "metric",
+   "pairAddress": "0x32b5F072F73AA1bd640E0050aAcF9018224ac162",
+   "baseToken": {
+    "address": "0x7425889FE94F9d693E8daefE88BCCed6AcFEf4c0",
+    "name": "Meta Platforms (bStocks Tokenized Stock)",
+    "symbol": "METAB"
+   },
+   "quoteToken": {
+    "address": "0x55d398326f99059fF775485246999027B3197955",
+    "name": "Bridged USDT",
+    "symbol": "USDT"
+   },
+   "priceNative": "46138.6107",
+   "priceUsd": "46138.61",
+   "volume": {
+    "h24": 114593.26,
+    "h6": 34878.8,
+    "h1": 4689.3
+   },
+   "liquidity": {
+    "base": 5.811,
+    "quote": 268112,
+    "usd": 536224.84
+   },
+   "pairCreatedAt": 1791487772000
+  },
+  {
+   "chainId": "bsc",
+   "dexId": "pancakeswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0xC2151a561E928D16576d75Ea88544543ac63D80B",
+   "baseToken": {
+    "address": "0x7425889FE94F9d693E8daefE88BCCed6AcFEf4c0",
+    "name": "Meta Platforms",
+    "symbol": "METAB"
+   },
+   "quoteToken": {
+    "address": "0x55d398326f99059fF775485246999027B3197955",
+    "name": "Tether USD",
+    "symbol": "USDT"
+   },
+   "priceNative": "700.8967",
+   "priceUsd": "700.89",
+   "volume": {
+    "h24": 27090.97,
+    "h6": 1436.81
+   },
+   "liquidity": {
+    "base": 52.09159,
+    "quote": 24645,
+    "usd": 61156.21
+   },
+   "pairCreatedAt": 1784800457000
+  },
+  {
+   "chainId": "bsc",
+   "dexId": "uniswap",
+   "pairAddress": "0x3399A2291815226c08A78Cc77771aBaB727D2D4B",
+   "baseToken": {
+    "address": "0x7425889FE94F9d693E8daefE88BCCed6AcFEf4c0",
+    "name": "Meta Platforms",
+    "symbol": "METAB"
+   },
+   "quoteToken": {
+    "address": "0x55d398326f99059fF775485246999027B3197955",
+    "name": "Tether USD",
+    "symbol": "USDT"
+   },
+   "priceNative": "701.3065",
+   "priceUsd": "701.30",
+   "volume": {
+    "h24": 10741.98,
+    "h6": 1394.62
+   },
+   "liquidity": {
+    "base": 55.4432,
+    "quote": 32193,
+    "usd": 71076.56
+   },
+   "pairCreatedAt": 1791823692000
+  },
+  {
+   "chainId": "bsc",
+   "dexId": "metric",
+   "pairAddress": "0x1B6A0F1d73fD91213d0Fc1257A41225Facbc7fF3",
+   "baseToken": {
+    "address": "0x7425889FE94F9d693E8daefE88BCCed6AcFEf4c0",
+    "name": "Meta Platforms (bStocks Tokenized Stock)",
+    "symbol": "METAB"
+   },
+   "quoteToken": {
+    "address": "0x55d398326f99059fF775485246999027B3197955",
+    "name": "Bridged USDT",
+    "symbol": "USDT"
+   },
+   "priceNative": "703.1741",
+   "priceUsd": "703.17",
+   "volume": {
+    "h24": 6940.9,
+    "h6": 1745.49
+   },
+   "liquidity": {
+    "base": 0.0146,
+    "quote": 7929.9964,
+    "usd": 7940.26
+   },
+   "pairCreatedAt": 1797874478000
+  }
+ ]
+}

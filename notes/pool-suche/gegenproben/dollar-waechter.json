@@ -1,0 +1,17 @@
+[
+ [
+  "Nie einer gewesen, trotzdem beobachtet",
+  "if (holding.named && !stood && Math.abs(quote.usd - 1) * 100 > PEG_STOOD_PERCENT) {",
+  "if (false) {"
+ ],
+ [
+  "Vergisst, dass er bei einem stand",
+  "        if (holding.named) state.stood = true;\n",
+  ""
+ ],
+ [
+  "Steht trotzdem in der Liste",
+  "      .filter((holding) => !holding.named || this.states.get(keyOf(holding))?.stood)\n",
+  ""
+ ]
+]

@@ -1,6 +1,6 @@
 # Makes the app's directory of pools (scripts/pool-verzeichnis.ts, src/pool-directory.ts) and puts it on the branch
-# pool-daten: every pool of the tokenized funds, stocks and metals and the larger pools of each DEX, checked on their
-# chains, with what was traded in the last 24 hours. The app reads it from there. The branch holds one commit, replaced on
+# pool-daten: the pools the contracts of the DEXes themselves name, checked on their chains, with what lies in them and
+# what was traded in the last 24 hours. The app reads it from there. The branch holds one commit, replaced on
 # every run; a run that finds much less than the last one fails and leaves it as it is.
 #
 # GitHub starts far fewer runs than a schedule names (29.12.2026: every 6 to 11 hours instead of every 3). So it is asked
@@ -20,8 +20,13 @@ on:
     paths:
       - .github/workflows/pool-verzeichnis.yml
       - scripts/pool-verzeichnis.ts
+      - scripts/pool-scan/**
       - scripts/pool-logs.ts
+      - scripts/pool-keys.ts
       - scripts/neue-token.ts
+      - scripts/herausgeber.ts
+      - scripts/xstocks.ts
+      - scripts/solana-*.ts
       - src/pool-directory.ts
 
 permissions:
@@ -77,8 +82,9 @@ jobs:
             git show FETCH_HEAD:zustand.json > "$RUNNER_TEMP/alt/zustand.json" || rm -f "$RUNNER_TEMP/alt/zustand.json"
           fi
 
+      # (the lists of all pools of a DEX need room: Uniswap V3 on Base alone has more than a million)
       - name: Pools suchen und auf den Chains pruefen
-        run: npx tsx scripts/pool-verzeichnis.ts "$RUNNER_TEMP/daten" "$RUNNER_TEMP/alt"
+        run: node --max-old-space-size=6000 --import tsx scripts/pool-verzeichnis.ts "$RUNNER_TEMP/daten" "$RUNNER_TEMP/alt"
 
       - name: Auf den Branch pool-daten
         if: github.ref == 'refs/heads/main'

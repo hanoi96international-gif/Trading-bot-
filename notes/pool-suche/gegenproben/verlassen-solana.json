@@ -1,0 +1,17 @@
+[
+ [
+  "Auf Solana fällt niemand heraus",
+  "  if (isForsaken(pool.rate, usd, volumeUsd1d)) return { out: 'Kurs neben dem Markt', tvlUsd };\n",
+  ""
+ ],
+ [
+  "Der Faktor aufgeteilter Aktien fehlt",
+  "token.usd * (pool.heldAsShown ? 1 : (token.factor ?? 1))",
+  "token.usd"
+ ],
+ [
+  "… oder zählt auch bei Meteora",
+  "token.usd * (pool.heldAsShown ? 1 : (token.factor ?? 1))",
+  "token.usd * (token.factor ?? 1)"
+ ]
+]

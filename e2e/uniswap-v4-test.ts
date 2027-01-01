@@ -10,6 +10,9 @@
 // V6: pools with a hook: one without rights to change amounts is managed, one with "returns delta" rights refused
 // V8: the value in dollars where only the position's own pool, with an unusual fee, prices the token
 // V9: the pool's books of the last day (finder, "APR je Range") against what a position earned
+// V10: the ways of a swap in pools whose hook takes a share, refuses the quoter or lets nobody swap, and tokens that keep a
+//      part of a transfer or cannot be sold: what the trial at the chain says is what the swap brings, to the last digit
+// V11: what the finder's card says lies in a pool nobody is in, and in one with money beside the price only
 // Preparation: e2e/vorbereiten.sh, then: npm run e2e:uniswap-v4
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -34,12 +37,14 @@ import {
   zeroPadValue,
 } from 'ethers';
 import { ERC20_ABI, PERMIT2_ABI } from '../src/abis.ts';
-import { Trader } from '../src/app/trader.ts';
+import { NotSentError, type SwapPlan, Trader, type TraderOptions } from '../src/app/trader.ts';
 import type { WalletHome } from '../src/app/wallet-home.ts';
 import { Chain, SendLock } from '../src/chain.ts';
 import { readConfig } from '../src/config.ts';
 import { PERMIT2 } from '../src/dexes.ts';
 import { fileDocument } from '../src/files.ts';
+import { MULTICALL3 } from '../src/multicall.ts';
+import { MULTICALL3_CODE } from '../src/multicall3-code.ts';
 import type { Notifier } from '../src/notify.ts';
 import { Rebalancer } from '../src/rebalancer.ts';
 import { type BotState, StateStore } from '../src/state.ts';
@@ -303,6 +308,29 @@ async function inProcessBot(prefix: string, key: string, extraEnv: Record<string
   return bot;
 }
 
+/** The app's trader over the parts of its wallet the trades use: this chain, its keys (with the engine's send lock), WETH, token data. */
+function appTrader(user: Wallet, options: TraderOptions = {}): Trader {
+  const lock = new SendLock();
+  const wallet = {
+    provider: () => provider,
+    requireEngine: () => ({ address: user.address, sendLock: () => lock, signerOn: () => user }),
+    fees: async () => ({ tip: 1_000_000n, maxFee: 5_000_000_000n }),
+    oracle: async () => ({ gasWethAddress: wethAddress, usd: async () => undefined, elsewhere: async () => ({ silent: false }), stableAddresses: () => [usdcAddress], learnPool: () => undefined }),
+    token: async (_chain: string, address: string) => {
+      const token = new Contract(address, ERC20_ABI, provider);
+      return { symbol: (await token.symbol()) as string, decimals: Number(await token.decimals()) };
+    },
+  } as unknown as WalletHome;
+  const contracts = {
+    positionManager: ZeroAddress,
+    swapRouter: ZeroAddress,
+    quoter: ZeroAddress,
+    swapPriorityFeeGwei: 0,
+    uniswapV4: { positionManager: posmAddress, stateView: stateViewAddress, quoter: quoterAddress, swapRouter: routerAddress },
+  };
+  return new Trader(wallet, contracts, [], options);
+}
+
 /** Runs the real start command (npm start / npm run status) as a separate process. */
 async function runCli(prefix: string, args: string[], extraEnv: Record<string, string>, until?: () => boolean) {
   const child = spawn(join(BOT, 'node_modules', '.bin', 'tsx'), ['src/index.ts', ...args], {
@@ -529,25 +557,9 @@ console.log('\n=== V5: App: Tauschen und „Im Bot anlegen“ in Uniswap-V4-Pool
   const user = new Wallet(KEYS[6]!, provider);
   await (await usdcToken.mint(user.address, usdc('10000'))).wait();
   const v5Start = (await provider.getBlockNumber()) + 1;
-  // the parts of the app's wallet the trades use: this chain, its keys (with the engine's send lock), WETH, token data
-  const lock = new SendLock();
-  const wallet = {
-    provider: () => provider,
-    requireEngine: () => ({ address: user.address, sendLock: () => lock, signerOn: () => user }),
-    fees: async () => ({ tip: 1_000_000n, maxFee: 5_000_000_000n }),
-    oracle: async () => ({ gasWethAddress: wethAddress, usd: async () => undefined, stableAddresses: () => [usdcAddress], learnPool: () => undefined }),
-    token: async (_chain: string, address: string) => {
-      const token = new Contract(address, ERC20_ABI, provider);
-      return { symbol: (await token.symbol()) as string, decimals: Number(await token.decimals()) };
-    },
-  } as unknown as WalletHome;
-  const trader = new Trader(wallet, {
-    positionManager: ZeroAddress,
-    swapRouter: ZeroAddress,
-    quoter: ZeroAddress,
-    swapPriorityFeeGwei: 0,
-    uniswapV4: { positionManager: posmAddress, stateView: stateViewAddress, quoter: quoterAddress, swapRouter: routerAddress },
-  });
+  // (the trial of a swap reads the gas coin of the wallet through it)
+  await provider.send('anvil_setCode', [MULTICALL3, MULTICALL3_CODE]);
+  const trader = appTrader(user);
   const progress = (text: string) => console.log(`  [V5] ${text}`);
   const ethOf = () => provider.getBalance(user.address);
 
@@ -556,10 +568,11 @@ console.log('\n=== V5: App: Tauschen und „Im Bot anlegen“ in Uniswap-V4-Pool
   assert.equal(plan.via, 'pool');
   assert.equal(plan.dex, 'uniswap-v4');
   assert.equal(plan.v4Key?.currency0, ZeroAddress, 'der ETH-Pool');
+  assert.equal(plan.tried, 'goes', 'an der Chain geprobt');
   const usdcBefore = await balanceOf(usdcAddress, user.address);
   const swapped = await trader.swap(plan, progress);
   assert.equal((await balanceOf(usdcAddress, user.address)) - usdcBefore, swapped.received);
-  assert.ok(swapped.received >= plan.minOut, 'mindestens der angezeigte Betrag');
+  assert.equal(swapped.received, plan.quoteOut, 'genau, was die Probe sagte');
   assert.equal(await balanceOf(wethAddress, user.address), 0n, 'kein WETH bleibt liegen');
 
   // USDC -> ETH: the router wraps what the pool pays, the app unwraps it
@@ -618,7 +631,7 @@ console.log('\n=== V5: App: Tauschen und „Im Bot anlegen“ in Uniswap-V4-Pool
   const wethMid = await balanceOf(wethAddress, user.address);
   const viaUsdc = await trader.swap(twoStep, progress);
   assert.equal((await balanceOf(otherAddress, user.address)) - tknBefore, viaUsdc.received);
-  assert.ok(viaUsdc.received >= twoStep.minOut, 'mindestens der angezeigte Betrag');
+  assert.equal(viaUsdc.received, twoStep.quoteOut, 'auch über zwei Pools genau, was die Probe sagte');
   assert.equal(await balanceOf(usdcAddress, user.address), usdcMid, 'kein USDC bleibt liegen');
   assert.equal(await balanceOf(wethAddress, user.address), wethMid, 'kein WETH bleibt liegen');
   ok(`V5: ETH → USDC → TKN in zwei Schritten (${(Number(viaUsdc.received) / 1e18).toFixed(4)} TKN für 0,05 ETH)`);
@@ -834,6 +847,171 @@ console.log('\n=== V9: was der Pool über den letzten Tag weiß, gegen den Verdi
     liquidity,
   });
   ok(`V9: ${report}`);
+}
+
+// ================================================================== V10: hooks and tokens that behave differently
+console.log('\n=== V10: Wege zum Auswählen: Hooks, die nehmen, schweigen oder ablehnen, Token mit Steuer und ohne Verkauf ===');
+{
+  const user = new TestWallet(KEYS[7]!, provider);
+  await (await usdcToken.mint(user.address, usdc('10000'))).wait();
+  const v10Start = (await provider.getBlockNumber()) + 1;
+  const pools: { address: string; tokens: [string, string]; liquidityUsd: number }[] = [];
+  const trader = appTrader(user, { marketPools: async (_chain, token) => pools.filter(({ tokens }) => tokens.includes(token.toLowerCase())) });
+  const progress = (text: string) => console.log(`  [V10] ${text}`);
+  const idOf = (key: PoolKey) => `pool:uniswap-v4:${poolIdOf(key).toLowerCase()}`;
+  /** A pool of a token against USDC at a price in dollars, as deep as 400,000 $, known to the market. */
+  const open = async (token: Contract, price: number, fee: number, tickSpacing: number, hook = ZeroAddress): Promise<PoolKey> => {
+    const address = getAddress(await token.getAddress());
+    const key = pairKey(usdcAddress, address, fee, tickSpacing, hook);
+    const usdcIs0 = getAddress(key.currency0) === usdcAddress;
+    await (await poolManager.connect(deployer).getFunction('initialize')(keyTuple(key), sqrtPriceFor(usdcIs0 ? 10 ** (18 - 6) / price : price * 10 ** (6 - 18)))).wait();
+    const centre = Math.floor((await tick(key)) / tickSpacing) * tickSpacing;
+    const [dollars, tokens] = [usdc('200000'), parseUnits((200_000 / price).toFixed(6), 18)];
+    await mintPosition(lp, key, centre - 200 * tickSpacing, centre + 200 * tickSpacing, ...((usdcIs0 ? [dollars, tokens] : [tokens, dollars]) as [bigint, bigint]));
+    pools.push({ address: poolIdOf(key).toLowerCase(), tokens: [key.currency0.toLowerCase(), key.currency1.toLowerCase()], liquidityUsd: 400_000 });
+    return key;
+  };
+  /** The hook at an address whose last bits allow it to act before and after a swap and to take a share. */
+  const model = await deploy(deployer, 'MockV4', [], {}, 'MockHook');
+  const hookAt = async (address: string): Promise<Contract> => {
+    await provider.send('anvil_setCode', [address, await provider.getCode(await model.getAddress())]);
+    return model.attach(address) as Contract;
+  };
+  /** Swaps as planned: what arrives is what the trial said, to the last digit. */
+  const swapped = async (plan: SwapPlan): Promise<bigint> => {
+    const token = plan.tokenOut.address;
+    const before = await balanceOf(token, user.address);
+    const { received } = await trader.swap(plan, progress);
+    assert.equal((await balanceOf(token, user.address)) - before, received);
+    assert.equal(received, plan.quoteOut, `${plan.wayLabel}: genau, was die Probe sagte`);
+    return received;
+  };
+
+  // one token, four pools: the cheapest lets nobody swap, the next refuses the quoter only, the third takes 1 %
+  const hooked = await deploy(deployer, 'Mocks', ['Hooked', 'HOOK', 18], {}, 'TestToken');
+  const hookedAddress = getAddress(await hooked.getAddress());
+  await (await hooked.mint(lp.address, eth('100000000'))).wait();
+  const [shut, quiet, takes] = await Promise.all(['1', '2', '3'].map((digit) => hookAt(getAddress(`0x${digit}0000000000000000000000000000000000000c4`))));
+  await (await shut!.set(0, ZeroAddress, true)).wait();
+  await (await quiet!.set(0, quoterAddress, false)).wait();
+  await (await takes!.set(100, ZeroAddress, false)).wait();
+  const plainKey = await open(hooked, 2, 3000, 60);
+  const takesKey = await open(hooked, 1.9, 500, 10, await takes!.getAddress());
+  const quietKey = await open(hooked, 1.8, 3000, 60, await quiet!.getAddress());
+  const shutKey = await open(hooked, 1.7, 3000, 60, await shut!.getAddress());
+  const buy = { chainId: '8453', amount: '100', tokenIn: usdcAddress, tokenOut: hookedAddress, byHand: true };
+  const offer = await trader.prepareSwap(buy);
+  for (const { label, amountOut, hookPips, error, best } of offer.quotes) progress(`${label}: ${amountOut !== undefined ? (Number(amountOut) / 1e18).toFixed(4) : error}${hookPips !== undefined ? `, ${hookPips / 10_000} %` : ''}${best ? ' (bester)' : ''}`);
+  assert.deepEqual(offer.quotes.map((quote) => quote.id), [quietKey, takesKey, plainKey, shutKey].map(idOf), 'nach dem, was ankommt');
+  const quoteOf = (key: PoolKey) => offer.quotes.find((quote) => quote.id === idOf(key))!;
+  assert.ok(quoteOf(quietKey).best && quoteOf(quietKey).chosen && offer.quotes.slice(0, 3).every((quote) => quote.tried), 'geprobt, der beste vorgewählt');
+  assert.match(quoteOf(shutKey).error!, /^würde scheitern: .*Trading not open/);
+  assert.ok(Math.abs(quoteOf(takesKey).hookPips! - 10_500) < 100, `0,05 % Pool und 1 % Hook: ${quoteOf(takesKey).hookPips}`);
+  // (told by the pool's price, so with what the amount itself moves it)
+  assert.ok(quoteOf(quietKey).hookPips! >= 3_000 && quoteOf(quietKey).hookPips! < 3_400, `am Kurs des Pools gemessen: ${quoteOf(quietKey).hookPips}`);
+  for (const key of [quietKey, takesKey, plainKey]) {
+    const plan = await trader.prepareSwap({ ...buy, way: idOf(key) });
+    assert.equal(plan.quotes.find((quote) => quote.chosen)?.id, idOf(key));
+    await swapped(plan);
+  }
+  assert.ok((await balanceOf(hookedAddress, await takes!.getAddress())) > eth('0.5'), 'der Hook bekam sein Prozent');
+  ok('V10: vier Pools eines Tokens: Den, dessen Hook die Preisabfrage ablehnt, findet die Probe als besten; der geschlossene steht mit Grund da; in dreien getauscht, es kam auf die letzte Stelle an, was dastand');
+
+  // the operator of the best pool closes it while the question is open: nothing goes out, the next best takes over
+  const late = await trader.prepareSwap(buy);
+  assert.equal(late.quotes.find((quote) => quote.chosen)?.id, idOf(quietKey));
+  await (await quiet!.set(0, ZeroAddress, true)).wait();
+  const nonce = await provider.getTransactionCount(user.address);
+  await assert.rejects(trader.swap(late, progress), (error: Error) => error instanceof NotSentError && /Trading not open.*Die App hat nichts gesendet/.test(error.message));
+  assert.equal(await provider.getTransactionCount(user.address), nonce, 'nichts gesendet');
+  const next = await trader.besides(late, idOf(quietKey));
+  assert.equal(next.quotes.find((quote) => quote.chosen)?.id, idOf(takesKey));
+  await swapped(next);
+  // and one that suddenly wants more than a bot may pay: shown, never taken by itself
+  await (await takes!.set(800, ZeroAddress, false)).wait();
+  const dear = await trader.prepareSwap(buy);
+  assert.equal(dear.quotes.find((quote) => quote.chosen)?.id, idOf(plainKey));
+  assert.match(dear.quotes.find((quote) => quote.id === idOf(takesKey))!.caution!, /kostet 8,0?\d*\s%, das bestimmt sein Hook/);
+  assert.equal((await trader.prepareSwap({ ...buy, byHand: false })).quotes.find((quote) => quote.chosen)?.id, idOf(plainKey), 'auch nicht für einen Bot');
+  await swapped(await trader.chooseWay(dear, idOf(takesKey)));
+  ok('V10: Macht ein Hook nach dem Angebot zu, geht nichts hinaus und der nächste Weg übernimmt; nimmt er 8 %, wählt ihn die App nie von selbst, von Hand geht er');
+
+  // a token that keeps 5 % of every transfer: what arrives stands there, and it can be sold again (paid in first)
+  const taxed = await deploy(deployer, 'MockV4', ['Taxed', 'TAX', 500], {}, 'TaxToken');
+  const taxedAddress = getAddress(await taxed.getAddress());
+  await (await taxed.mint(lp.address, eth('100000000'))).wait();
+  await (await taxed.spare(lp.address)).wait();
+  const taxKey = await open(taxed, 2, 3000, 60);
+  const buyTaxed = await trader.prepareSwap({ ...buy, tokenOut: taxedAddress });
+  const wanted = (100 / 2) * 0.997 * 0.95;
+  assert.ok(Math.abs(Number(buyTaxed.quoteOut) / 1e18 / wanted - 1) < 0.002, `${Number(buyTaxed.quoteOut) / 1e18} statt ${wanted}`);
+  const { sale } = buyTaxed.quotes.find((quote) => quote.id === idOf(taxKey))!;
+  assert.ok(sale?.kind === 'sells' && Math.abs(sale.back - 0.997 ** 2 * 0.95 ** 2) < 0.005, `Verkauf gleich danach: ${JSON.stringify(sale)}`);
+  const gotTaxed = await swapped(buyTaxed);
+  const sellTaxed = await trader.prepareSwap({ chainId: '8453', amount: (Number(gotTaxed / 10n ** 12n) / 1e6 - 0.01).toFixed(6), tokenIn: taxedAddress, tokenOut: usdcAddress, byHand: true });
+  assert.equal(sellTaxed.settleFirst, true, 'erst einzahlen, dann tauschen');
+  await swapped(sellTaxed);
+  // and one that lets everybody buy and nobody sell: said before it is bought
+  const trap = await deploy(deployer, 'MockV4', ['Trap', 'TRAP', 0], {}, 'TaxToken');
+  await (await trap.mint(lp.address, eth('100000000'))).wait();
+  await (await trap.spare(lp.address)).wait();
+  await (await trap.setNoSaleTo(pmAddress)).wait();
+  await open(trap, 2, 3000, 60);
+  const buyTrap = await trader.prepareSwap({ ...buy, tokenOut: getAddress(await trap.getAddress()) });
+  assert.deepEqual(buyTrap.quotes[0]!.sale, { kind: 'fails', reason: 'der Token lehnt die Überweisung ab', sure: true });
+  assert.equal(buyTrap.mustChoose, true, 'von selbst geht die App dort nicht hinein');
+  assert.ok(buyTrap.warnings.some((line) => /nicht wieder verkaufen, auch eine Stunde später nicht/.test(line)), buyTrap.warnings.join('\n'));
+  // a pool whose hook lets everybody buy and nobody sell: the same trap, as long as it is the only one
+  const caught = await deploy(deployer, 'Mocks', ['Caught', 'CATCH', 18], {}, 'TestToken');
+  const caughtAddress = getAddress(await caught.getAddress());
+  await (await caught.mint(lp.address, eth('100000000'))).wait();
+  const oneWay = await hookAt(getAddress('0x40000000000000000000000000000000000000c4'));
+  await (await oneWay.setOnlyBuys(caughtAddress)).wait();
+  const oneWayKey = await open(caught, 1.9, 3000, 60, await oneWay.getAddress());
+  const alone = await trader.prepareSwap({ ...buy, tokenOut: caughtAddress });
+  assert.deepEqual([alone.mustChoose, alone.quotes[0]!.sale?.kind], [true, 'fails']);
+  // with a second pool that takes the token back it is none
+  await open(caught, 2, 3000, 60);
+  const free = await trader.prepareSwap({ ...buy, tokenOut: caughtAddress });
+  assert.equal(free.quotes.find((quote) => quote.chosen)?.id, idOf(oneWayKey));
+  assert.ok(free.quotes.every((quote) => quote.sale?.kind === 'sells') && !free.warnings.some((line) => /verkaufen/.test(line)), free.warnings.join('\n'));
+  await assertNoStandingAllowances(user.address, [usdcAddress, hookedAddress, taxedAddress]);
+  await assertSignedPermits(user.address, v10Start);
+  ok('V10: Token mit 5 % Steuer gekauft und verkauft (erst eingezahlt, dann getauscht), beides mit dem Betrag, der ankam; ein Token, den niemand verkaufen kann, wird vor dem Kauf genannt und nie von selbst genommen, außer ein anderer Pool nimmt ihn zurück');
+}
+
+// ================================================================== V11: a pool everybody left
+console.log('\n=== V11: was in einem Pool liegt, in dem am Kurs niemand ist ===');
+{
+  const quietToken = await deploy(deployer, 'Mocks', ['Quiet Token', 'QUIET', 18], {}, 'TestToken');
+  const address = getAddress(await quietToken.getAddress());
+  const reader = appTrader(new Wallet(KEYS[6]!, provider));
+  for (const [fee, spacing] of [[3000, 60], [100, 1]] as const) {
+    const key = pairKey(usdcAddress, address, fee, spacing);
+    const usdcIs0 = getAddress(key.currency0) === usdcAddress;
+    await (await poolManager.connect(deployer).getFunction('initialize')(keyTuple(key), sqrtPriceFor(usdcIs0 ? 10 ** (18 - 6) / 80 : 80 * 10 ** (6 - 18)))).wait();
+    await (await quietToken.mint(lp.address, eth('100000000'))).wait();
+    const look = () => reader.poolDepth({ chainId: '8453', dex: 'uniswap-v4', tokens: [key.currency0, key.currency1], fee, tickSpacing: spacing, address: poolIdOf(key) } as Parameters<Trader['poolDepth']>[0]);
+    const empty = await look();
+    assert.deepEqual([empty.liquidity, empty.held0, empty.held1], [0n, 0n, 0n], 'niemand darin');
+    // money above and below the price, none at it: one token in each
+    const centre = Math.round((await tick(key)) / spacing) * spacing;
+    const lies = async () => [await balanceOf(key.currency0, pmAddress), await balanceOf(key.currency1, pmAddress)] as const;
+    const before = await lies();
+    const [dollars, tokens] = [usdc('5000'), eth('70')];
+    const [above, below] = usdcIs0 ? [dollars, tokens] : [tokens, dollars];
+    await mintPosition(lp, key, centre + 100 * spacing, centre + 900 * spacing, above, 0n);
+    await mintPosition(lp, key, centre - 700 * spacing, centre - 50 * spacing, 0n, below);
+    const [paid0, paid1] = (await lies()).map((now, at) => now - before[at]!) as [bigint, bigint];
+    const beside = await look();
+    assert.equal(beside.liquidity, 0n);
+    for (const [said, paid] of [[beside.held0, paid0], [beside.held1, paid1]] as const) assert.ok(paid > 0n && Math.abs(Number(said) / Number(paid) - 1) < 1e-6, `${said} statt ${paid}`);
+    // with somebody at the price DexScreener tells
+    await mintPosition(lp, key, centre - 10 * spacing, centre + 10 * spacing, above, below);
+    const lively = await look();
+    assert.deepEqual([lively.liquidity > 0n, lively.held0, lively.held1], [true, undefined, undefined]);
+  }
+  ok('V11: Ein Pool ohne eine Position gilt als leer, einer mit Geld nur neben dem Kurs hat genau das darin, was eingezahlt wurde (Tick-Abstand 60 und 1)');
 }
 
 console.log(`\nAlle Uniswap-V4-Szenarien bestanden:\n${results.join('\n')}`);

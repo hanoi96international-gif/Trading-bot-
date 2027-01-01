@@ -1,0 +1,17 @@
+[
+ [
+  "Adresse von Solana als Wort gesucht",
+  ": /^[1-9A-Z]{32,44}$/.test(word)",
+  ": /^[1-9A-Z]{99}$/.test(word)"
+ ],
+ [
+  "Meteora ohne seinen Anteil",
+  "meteora: 0.9 }",
+  "meteora: 1 }"
+ ],
+ [
+  "DefiLlamas Zahlen zu Meteora gekürzt",
+  "const lpPart = onSolana && onSolana !== 'meteora' ?",
+  "const lpPart = onSolana ?"
+ ]
+]

@@ -1,0 +1,10 @@
+[
+["stumm zählt als leer", "if (why === 'stumm' || why === 'Schlüssel unbekannt') return false;", "if (why === 'Schlüssel unbekannt') return false;"],
+["unbekannter Schlüssel zählt als leer", "if (why === 'stumm' || why === 'Schlüssel unbekannt') return false;", "if (why === 'stumm') return false;"],
+["jeder unbekannte Token", "if (bare || (why && why !== 'unbekannter Token')) return true;", "if (bare || why) return true;"],
+["nichts darin zählt nicht", "if (bare || (why", "if ((why"],
+["Gründe zählen nicht", "if (bare || (why && why !== 'unbekannter Token')) return true;", "if (bare) return true;"],
+["das Gezählte der Chain vergessen", "const known = numbers?.knownUsd ?? countedUsd;", "const known = numbers?.knownUsd;"],
+["hohl zählt nicht", "known < KNOWN_POOL_USD || (numbers !== undefined && isHollow(numbers))", "known < KNOWN_POOL_USD"],
+["wenig Geld zählt nicht", "known !== undefined && (known < KNOWN_POOL_USD || (numbers !== undefined && isHollow(numbers)))", "known !== undefined && (numbers !== undefined && isHollow(numbers))"]
+]

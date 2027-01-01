@@ -1,0 +1,57 @@
+[
+ [
+  "Der Name gilt wieder",
+  "return listedDollar(chainId, address) ?? isDollarToken(symbol);",
+  "return listedDollar(chainId, address) || isDollarToken(symbol);"
+ ],
+ [
+  "Kaputte zaehlen",
+  "  if (currencyAt(chainId, address) || isNoDollar(address) || isDoubtfulDollar(chainId, address)) return false;\n  return listedDollar(chainId, address) ?? isDollarToken(symbol);",
+  "  if (currencyAt(chainId, address) || isNoDollar(address)) return false;\n  return isDoubtfulDollar(chainId, address) || (listedDollar(chainId, address) ?? isDollarToken(symbol));"
+ ],
+ [
+  "Nachahmer schwanken wie echt",
+  "  !isStranger(chainId, address, symbol) && (!isStableSymbol(symbol)",
+  "  (!isStableSymbol(symbol)"
+ ],
+ [
+  "FRAX schwankt nicht",
+  "&& (!isStableSymbol(symbol) || isDollarAt(chainId, address, symbol));",
+  ";"
+ ],
+ [
+  "Wächter: gefallene erst nach dem ersten Blick",
+  "  if (isDollarAt(chainId, address, symbol) || isBrokenDollar(chainId, address)) return 'sure';\n",
+  "  if (isDollarAt(chainId, address, symbol)) return 'sure';\n"
+ ],
+ [
+  "Wächter: ohne Bürgen gleich Alarm",
+  "|| isBrokenDollar(chainId, address)) return 'sure';",
+  "|| isDoubtfulDollar(chainId, address)) return 'sure';"
+ ],
+ [
+  "Wächter: ohne Bürgen gar nicht",
+  "  if (!isDollarToken(symbol) && !isDoubtfulDollar(chainId, address)) return undefined;\n",
+  "  if (!isDollarToken(symbol)) return undefined;\n"
+ ],
+ [
+  "Wächter: jeder Coin",
+  "  if (!isDollarToken(symbol) && !isDoubtfulDollar(chainId, address)) return undefined;\n",
+  ""
+ ],
+ [
+  "Wächter: Nachahmer",
+  "currencyAt(chainId, address) || isStranger(chainId, address, symbol) ? undefined : 'named';",
+  "currencyAt(chainId, address) ? undefined : 'named';"
+ ],
+ [
+  "Wächter: andere Währung",
+  "return isNoDollar(address) || currencyAt(chainId, address) ||",
+  "return isNoDollar(address) ||"
+ ],
+ [
+  "Wächter: FRAX",
+  "return isNoDollar(address) || currencyAt(chainId, address) ||",
+  "return currencyAt(chainId, address) ||"
+ ]
+]

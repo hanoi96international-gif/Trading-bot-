@@ -1,0 +1,12 @@
+[
+["Pools mit eigenen Rewards auch weg", "if (!pool.chainId || pool.gauge || pool.merkl || !this.fresh()) return false;", "if (!pool.chainId || !this.fresh()) return false;"],
+["Merkl zählt nicht", "pool.gauge || pool.merkl || !this.fresh()", "pool.gauge || !this.fresh()"],
+["das Gauge zählt nicht", "pool.gauge || pool.merkl || !this.fresh()", "pool.merkl || !this.fresh()"],
+["auch ein altes Verzeichnis", "pool.gauge || pool.merkl || !this.fresh()", "pool.gauge || pool.merkl"],
+["die Chain der Adresse egal", "this.blanks.has(`${pool.chainId}:${pool.address.toLowerCase()}`)", "[...this.blanks].some((key) => key.endsWith(pool.address!.toLowerCase()))"],
+["Adresse mit großen Buchstaben", "this.blanks.has(`${pool.chainId}:${pool.address.toLowerCase()}`)", "this.blanks.has(`${pool.chainId}:${pool.address}`)"],
+["DefiLlamas altes Aerodrome bleibt", "return first ? this.dexes.has(`${pool.chainId}:${first}`) : ", "return first ? false : "],
+["DefiLlamas altes Aerodrome überall weg", "return first ? this.dexes.has(`${pool.chainId}:${first}`) : ", "return first ? true : "],
+["ohne Adresse nie", "this.blanks.size > 0 && this.blanks.has(entryKey(pool) ?? '')", "false"],
+["die Liste wird nicht übernommen", "    this.blanks = new Set(directory.blanks);\n", ""]
+]

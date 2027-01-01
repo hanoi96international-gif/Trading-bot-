@@ -1,0 +1,12 @@
+[
+ [
+  "Katalog: Pool ohne Preis zaehlt",
+  "if (!pool || !chain || isUnpriced(pair)) continue;",
+  "if (!pool || !chain) continue;"
+ ],
+ [
+  "Katalog Solana: Pool ohne Preis zaehlt",
+  "if (!pool || isUnpriced(pair)) continue;",
+  "if (!pool) continue;"
+ ]
+]

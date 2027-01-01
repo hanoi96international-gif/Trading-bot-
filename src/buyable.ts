@@ -3,15 +3,17 @@
 // list (src/token-list.ts). Matched by address only, like everywhere: anyone can make a token with a fund's name.
 import { getAddress } from 'ethers';
 import { SOLANA_CHAIN } from './bots.ts';
+import { currencyAt, currencyWords, isDoubtfulDollar } from './currencies.ts';
+import { isDollarAt } from './fund-tokens.ts';
 import { RWA_ISSUERS, RWA_SOLANA, RWA_TOKENS, type RwaLive, type RwaToken, type RwaTraders, rwaKey, rwaPoolCategory, rwaSearchText } from './rwa.ts';
 import { matchesWords, searchWords } from './search.ts';
 import { stockTokens } from './stock-tokens.ts';
 import { issuerName, listedTokens } from './token-list.ts';
 
 /** Groups of the choice, in its order. */
-export type BuyKind = 'fund' | 'basket' | 'stock' | 'metal' | 'commodity' | 'crypto';
+export type BuyKind = 'fund' | 'basket' | 'stock' | 'metal' | 'commodity' | 'currency' | 'crypto';
 
-export const BUY_KINDS: readonly BuyKind[] = ['fund', 'basket', 'stock', 'metal', 'commodity', 'crypto'];
+export const BUY_KINDS: readonly BuyKind[] = ['fund', 'basket', 'stock', 'metal', 'commodity', 'currency', 'crypto'];
 
 export const BUY_KIND_NAMES: Readonly<Record<BuyKind, string>> = {
   fund: 'ETFs und Fonds',
@@ -19,6 +21,7 @@ export const BUY_KIND_NAMES: Readonly<Record<BuyKind, string>> = {
   stock: 'Aktien',
   metal: 'Edelmetalle',
   commodity: 'Rohstoffe',
+  currency: 'Währungen',
   crypto: 'Krypto',
 };
 
@@ -49,6 +52,12 @@ export interface BuyableToken {
 export const BUY_MIN_USD = 1_000;
 /** Below this liquidity the choice warns: a buy of a few hundred dollars moves the price. */
 export const BUY_THIN_USD = 10_000;
+
+/** What the choice says of a coin that is neither fund, stock nor metal: its group, and the words that find it there. */
+export function coinKind(chainId: string, address: string): { kind: BuyKind; words: string } {
+  const currency = currencyAt(chainId === SOLANA_CHAIN ? undefined : chainId, address);
+  return currency ? { kind: 'currency', words: currencyWords(currency) } : { kind: 'crypto', words: 'krypto' };
+}
 
 const KIND_OF: Record<ReturnType<typeof rwaPoolCategory>, BuyKind> = { etf: 'fund', index: 'basket', stock: 'stock', metal: 'metal', commodity: 'commodity' };
 
@@ -133,16 +142,19 @@ export function foundCoins(
     .filter((token) => token.verified && (token.liquidityUsd ?? 0) >= FOUND_MIN_USD && !seen.has(token.mint) && !isDollar(token.mint, token.symbol))
     .sort((a, b) => (b.liquidityUsd ?? 0) - (a.liquidityUsd ?? 0))
     .slice(0, FOUND_MOST)
-    .map((token) => ({
-      chainId: SOLANA_CHAIN,
-      address: token.mint,
-      symbol: token.symbol,
-      name: token.name ?? token.symbol,
-      kind: 'crypto' as const,
-      liquidityUsd: token.liquidityUsd!,
-      ...(token.logoUrl ? { logoUrl: token.logoUrl } : {}),
-      text: `${token.symbol} ${token.name ?? ''} krypto ${token.mint}`.toLowerCase(),
-    }));
+    .map((token) => {
+      const { kind, words } = coinKind(SOLANA_CHAIN, token.mint);
+      return {
+        chainId: SOLANA_CHAIN,
+        address: token.mint,
+        symbol: token.symbol,
+        name: token.name ?? token.symbol,
+        kind,
+        liquidityUsd: token.liquidityUsd!,
+        ...(token.logoUrl ? { logoUrl: token.logoUrl } : {}),
+        text: `${token.symbol} ${token.name ?? ''} ${words} ${token.mint}`.toLowerCase(),
+      };
+    });
 }
 
 /** Everything the choice offers on a chain, the most liquid first. */
@@ -168,24 +180,29 @@ export function buyableTokens(chainId: string, assets: readonly RwaToken[] = ass
     });
   }
   for (const token of chainId === SOLANA_CHAIN ? [] : listedTokens(chainId)) {
-    if (token.kind === 'stable' || token.liquidityUsd < BUY_MIN_USD || seen.has(key(token.address))) continue;
+    // (what a bot pays with is a dollar, so it buys none, nor what only calls itself one: broken, or a bridge's copy; francs
+    // or yen it can buy, and FRAX, the renamed shares)
+    const dollar = isDollarAt(chainId, token.address, token.symbol) || isDoubtfulDollar(chainId, token.address);
+    if (dollar || token.liquidityUsd < BUY_MIN_USD || seen.has(key(token.address))) continue;
     const issuer = issuerName(token.issuer);
+    const kind = token.currency || token.kind === 'stable' ? 'currency' : token.kind;
     out.push({
       chainId,
       address: token.address,
       symbol: token.symbol,
       name: token.name,
-      kind: token.kind,
+      kind,
       ...(issuer ? { issuer } : {}),
       liquidityUsd: token.liquidityUsd,
       ...(token.logoUrl ? { logoUrl: token.logoUrl } : {}),
-      text: [token.symbol, token.name, issuer ?? '', BUY_KIND_NAMES[token.kind], token.address].join(' ').toLowerCase(),
+      text: [token.symbol, token.name, issuer ?? '', BUY_KIND_NAMES[kind], token.currency ? currencyWords(token.currency) : '', token.address].join(' ').toLowerCase(),
     });
   }
   for (const coin of chainId === SOLANA_CHAIN ? solanaCoins : []) {
     if (seen.has(coin.token)) continue;
     seen.add(coin.token);
-    out.push({ chainId, address: coin.token, symbol: coin.symbol, name: coin.name ?? coin.symbol, kind: 'crypto', liquidityUsd: 0, ...(coin.unchecked ? { unchecked: true as const } : {}), text: `${coin.symbol} ${coin.name ?? ''} krypto ${coin.token}`.toLowerCase() });
+    const { kind, words } = coinKind(chainId, coin.token);
+    out.push({ chainId, address: coin.token, symbol: coin.symbol, name: coin.name ?? coin.symbol, kind, liquidityUsd: 0, ...(coin.unchecked ? { unchecked: true as const } : {}), text: `${coin.symbol} ${coin.name ?? ''} ${words} ${coin.token}`.toLowerCase() });
   }
   return out.sort((a, b) => b.liquidityUsd - a.liquidityUsd);
 }

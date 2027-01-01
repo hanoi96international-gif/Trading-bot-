@@ -22,6 +22,8 @@ zu der, von der sie kam, und dann zur Übersicht.
 **Eine Position** zeigt ohne Antippen das Wichtigste: Paar, DEX, Chain und Modus, Wert und Gewinn, die Range als Balken
 mit unterem Ende, Preis und oberem Ende, was offen ist, die APR und den Ertrag pro Tag, dazu „Abholen“ und „Erhöhen“.
 Liegt der Preis außerhalb, wird der Punkt gelb, es steht da, auf welcher Seite, und „Neu aufstellen“ ist der erste Knopf.
+Nennen andere Pools einen anderen Preis als der Pool der Position (mehr als 2 % und seine Gebühr daneben), wartet der Bot, und dort steht, warum (ab 2.3.3,
+siehe „Weggesprungener Preis“ in [Was der Bot genau macht](ablauf.md)). Auch vor „Erhöhen“ und „Neu aufstellen“ steht es da.
 Alles Weitere liegt hinter **„Mehr“**: Verringern, Auflösen, Gewinn und Verlust genauer, Range, Modus, Staken oder
 Gebühren, Auto-Compound, besserer Pool, Zusammensetzung, Verlauf, Schutz und Einstellungen.
 
@@ -48,8 +50,8 @@ gerundet.
 ## Positionen auf aero.xyz anlegen (Browser der App)
 
 Auf der Übersicht auf **Browser** tippen (ab 1.16.0; die Liste nennt alle Seiten, die die Wallet
-der App bekommen: die Seiten aller DEXe, DefiLlama und LlamaSwap, dazu ein Feld für jede andere Adresse, die dann im
-normalen Browser des Handys aufgeht) oder unter „Finden“ → „DEXe“ (Aero ausgewählt) bei aero.xyz auf „Öffnen“. Im Browser
+der App von selbst bekommen: die Seiten der DEXe, DefiLlama und LlamaSwap, dazu ein Feld für jede andere Adresse; dort fragt
+dich der Browser erst, ob die Seite die Wallet benutzen darf, siehe [Wallet](wallet.md)) oder unter „Finden“ → „DEXe“ (Aero ausgewählt) bei aero.xyz auf „Öffnen“. Im Browser
 der App wechselt das Menü ☰ zwischen diesen Seiten. Es öffnet sich aero.xyz in einem Browser innerhalb
 der App, und die Wallet der App ist dort die Wallet: Auf aero.xyz „Connect“ bzw. „Verbinden“ wählen und
 **Conan Money** (bis 1.4.0 „Aero-Bot“, oder „Browser Wallet“) nehmen. Dann geht dort alles wie mit MetaMask, auf jeder Chain, die
@@ -75,8 +77,9 @@ aero.xyz anbietet: Netzwerk wechseln, tauschen, Position anlegen, staken.
   „Automatisch“ schaltet die App den Bot im Hintergrund gleich mit ein. Ab dann läuft alles von selbst.
 - Bot und Browser senden über dieselbe Wallet nacheinander, nie gleichzeitig, damit sich ihre
   Transaktionen nicht in die Quere kommen.
-- Der Browser öffnet nur die Seiten aus der Liste (die DEXe, DefiLlama und LlamaSwap). Links zu anderen Seiten
-  (X, Discord, Docs) öffnen sich im normalen Browser des Handys, und andere Seiten bekommen die Wallet nie.
+- Von selbst bekommen die Wallet nur die Seiten aus der Liste (die DEXe, DefiLlama und LlamaSwap). Ab 2.0.0 öffnet der Browser auch
+  jede andere `https`-Seite; dort fragt er dich erst, bevor sie die Wallet sieht. So ist es auch bei communityv3.org, agni.finance,
+  aerodrome.finance und velodrome.finance (warum, steht unter [DEXe und Chains](dexe.md)).
 
 ## Mit Seiten verbinden: WalletConnect (ab 1.25.0)
 
@@ -112,9 +115,8 @@ die Nummer eintragen (sie steht auf aero.xyz bei der Position, z. B. `#12345`) u
 fragt die App wie oben, wie der Bot sie verwalten soll. Alle Positionen der Wallet findet **„Positionen der Wallet
 suchen (alle DEXe, auch gestakte)“**; ab 1.22.0 auch die in einem Gauge von Aero oder up. gestakten (deren NFT liegt
 im Gauge, nicht im Wallet). **Ab 1.25.0 sucht die App bei jedem Start** von selbst
-(und wenn sie nach mehr als einer halben Stunde wieder nach vorne kommt) alle Positionen der Wallet auf allen DEXen
-und Chains, auch die gestakten, auf Android wie auf dem iPhone, und übernimmt neue im Modus „Nur beobachten“
-(bis 1.24.2 nur beim ersten Start auf einem Gerät ohne Positionen). Eine Position, die du **von Hand entfernt**
+(**ab 2.3.3** auch bei jedem Zurückkommen und jede Minute, solange sie offen ist, siehe „Zwei Geräte, ein Stand“) alle Positionen der Wallet auf allen DEXen
+und Chains, auch die gestakten, auf Android wie auf dem iPhone, und übernimmt neue im Modus „Nur beobachten“. Eine Position, die du **von Hand entfernt**
 hast, holt die Suche nicht zurück; fügst du sie selbst wieder hinzu, gilt das nicht mehr. Ebenso die Positionen der
 Solana-Wallet (Orca, Raydium). Du kannst
 beliebig viele Positionen hinzufügen, auch auf verschiedenen Chains. Jede hat einen eigenen **Modus**:
@@ -163,13 +165,24 @@ wert ist oder beim Tausch mehr als 3 % verlöre (dünner Pool), bleibt im Wallet
 der Token ebenfalls im Wallet und du bekommst eine Meldung.
 
 **Geschlossene Positionen verschwinden von selbst (ab 1.2.4):** Schließt du eine Position auf aero.xyz, ziehst du
-ihre ganze Liquidität ab oder schickst du sie an eine andere Wallet, merkt die App das bei der nächsten Prüfung. Die
-Position bekommt den Hinweis **„Nicht mehr da“** mit dem Grund. Bestätigt sich das über mindestens 3 Minuten und
-3 Prüfungen, nimmt die App sie aus Übersicht und Positionen, und es kommt eine Benachrichtigung („🗑️ Entfernt · …“).
-So lange wartet sie, weil eine Node, die ein paar Blöcke hinterherhinkt, eine gerade erst angelegte Position noch
-nicht kennen kann. Taucht die Position in der Zeit wieder auf, bleibt alles, wie es ist. Während eines Rebalance
+ihre ganze Liquidität ab oder schickst du sie an eine andere Wallet, merkt die App das bei der nächsten Prüfung und
+nimmt sie aus Übersicht und Positionen, mit einer Benachrichtigung („🗑️ Entfernt · …“). **Ab 2.3.3** genügt dafür, dass
+zwei Knoten der Chain dasselbe sagen oder einer zweimal im Abstand von 20 Sekunden; vorher dauerte es drei Minuten.
+Ein Knoten, der nicht antwortet, zählt dabei nie als „nicht mehr da“. Eine leere Position, die der Bot verwaltet, bleibt
+noch ein paar Minuten mit dem Hinweis **„Nicht mehr da“** stehen, falls du sie wieder füllst. Während eines Rebalance
 oder Compound entfernt die App nie etwas. Auf der Chain ändert das Entfernen nichts, Tokens im Wallet bleiben, wo sie
-sind. Bis 1.2.3 blieb so eine Position mit „Angehalten“ und alten Zahlen stehen.
+sind.
+
+**Zwei Geräte, ein Stand (ab 2.3.3):** Benutzt du dieselbe Wallet auf zwei Geräten, zum Beispiel in der Android-App und in
+der Web-App auf dem iPhone, zeigen beide dieselben Positionen. Beim Start, beim Zurückkommen, beim Ziehen zum
+Neuladen und jede Minute vergleicht die App, was sie zeigt, mit den Chains (auch mit Solana). Was auf dem anderen Gerät geschlossen
+wurde, geht; was dort neu aufgestellt wurde, kommt und führt Gewinn/Verlust, Range-Einstellung, Schutz und Bots der alten
+Position fort. Unter den Positionen steht **„Mit der Wallet abgeglichen: 14:35 Uhr“**. Antwortet eine Chain gerade nicht, steht das dort in
+Gelb: Dann kann alt sein, was die App dort zeigt.
+
+- **„Automatisch“ bitte nur auf einem Gerät einschalten.** Neue Positionen kommen auf dem anderen deshalb immer in „Nur beobachten“ an.
+- **Was die Chain nicht weiß, bleibt auf jedem Gerät für sich:** der Gewinn seit Beginn der Aufzeichnung, die Bots, der Verlauf, Favoriten und
+  Einstellungen. Mitnehmen lässt sich das mit der Sicherungsdatei (Optionen → Sicherung).
 
 „Position entfernen“ nimmt sie nur aus der App, auf der Chain bleibt sie, wie sie ist. Ist bei ihr gerade
 ein Rebalance oder Compound nicht fertig, warnt die App: Wer dann „Trotzdem entfernen“ wählt, findet die schon

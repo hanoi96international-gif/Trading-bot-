@@ -3,10 +3,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Transaction, type TransactionReceipt, Wallet, makeError } from 'ethers';
-import { HalfwayError, type SwapPlan, TradeError, Trader } from '../src/app/trader.ts';
+import { silence } from '../src/app/chain-error.ts';
+import { HalfwayError, type SwapPlan, TradeError, Trader, WayRefusedError } from '../src/app/trader.ts';
 import { minedOf, neverOut, sendAndWait } from '../src/app/tx.ts';
 import { WalletHome } from '../src/app/wallet-home.ts';
 import { SendLock, broadcast } from '../src/chain.ts';
+import { NoConnectionError, isSilentService } from '../src/no-connection.ts';
 import { useDelay } from '../src/timers.ts';
 
 const TO = '0x5555555555555555555555555555555555555555';
@@ -127,6 +129,62 @@ test('sendAndWait: a swap whose answer got lost is waited for, and told before i
   }
 });
 
+test('sendAndWait: the chain\'s "no" is told apart from its silence and from a transaction nobody took', async () => {
+  useDelay(() => new Promise((resolve) => setTimeout(resolve, 1)));
+  try {
+    const reverted = makeError('execution reverted', 'CALL_EXCEPTION', { action: 'estimateGas', data: '0x', reason: null, transaction: { to: TO, data: '0x' }, invocation: null, revert: null } as never);
+    const attempt = async (estimate: () => string, taken = true, status = 1): Promise<{ error: Error; refused: boolean | undefined }> => {
+      let out = '';
+      const provider = {
+        send: async (method: string, params: unknown[]) => {
+          if (method === 'eth_estimateGas') return estimate();
+          if (method === 'eth_sendRawTransaction') {
+            if (!taken) throw makeError('replacement fee too low', 'REPLACEMENT_UNDERPRICED', { transaction: {} } as never);
+            return (out = Transaction.from(params[0] as string).hash!);
+          }
+          throw new Error(method);
+        },
+        getTransactionCount: async () => 9,
+        getBalance: async () => 10n ** 18n,
+        getTransactionReceipt: async (each: string) => (each === out ? ({ hash: each, blockNumber: 55, status, logs: [] } as unknown as TransactionReceipt) : null),
+      };
+      let refused: boolean | undefined;
+      const fail = (message: string, no?: boolean) => {
+        refused = no;
+        return new Error(message);
+      };
+      return sendAndWait(homeWith(provider), '8453', { to: TO, data: '0x' }, fail, 60_000).then(() => assert.fail('ging durch'), (error: Error) => ({ error, refused }));
+    };
+    const no = await attempt(() => { throw reverted; });
+    assert.match(no.error.message, /^Die Transaktion würde fehlschlagen/);
+    assert.deepEqual([no.refused, isSilentService(no.error)], [true, false]);
+    const failed = await attempt(() => '0x186a0', true, 0);
+    assert.match(failed.error.message, /^Transaktion fehlgeschlagen: 0x/);
+    assert.deepEqual([failed.refused, isSilentService(failed.error)], [true, false]);
+    // no answer: nobody refused anything, and a bot does not count it
+    const silent = await attempt(() => { throw lost(); });
+    assert.match(silent.error.message, /^Die Chain antwortet gerade nicht, nichts gesendet/);
+    assert.deepEqual([silent.refused, isSilentService(silent.error)], [undefined, true]);
+    // not taken for its number or its fee: that says nothing about the way of a swap
+    const untaken = await attempt(() => '0x186a0', false);
+    assert.match(untaken.error.message, /^Senden fehlgeschlagen/);
+    assert.deepEqual([untaken.refused, isSilentService(untaken.error)], [undefined, false]);
+  } finally {
+    useDelay(undefined);
+  }
+});
+
+test('silence: hung on an error only where nobody answered', () => {
+  assert.ok(silence(lost()).cause instanceof NoConnectionError);
+  assert.ok(silence(new Error('Relay ist gerade nicht erreichbar.', { cause: new NoConnectionError('HTTP 503') })).cause instanceof NoConnectionError);
+  assert.deepEqual(silence(new Error('kein Weg')), {});
+  assert.deepEqual(silence(said('nonce too low')), {});
+  assert.deepEqual(silence(undefined), {});
+  // (an error made with it can be told apart wherever it goes)
+  assert.ok(isSilentService(new TradeError('Kein Weg gefunden.', silence(lost()))));
+  assert.ok(!isSilentService(new TradeError('Kein Weg gefunden.', silence(new Error('nein')))));
+});
+
 test('a transfer by hand whose answer got lost: no failure, the user is told not to send it again', async () => {
   useDelay(() => Promise.resolve());
   try {
@@ -191,7 +249,7 @@ test('a swap that is through never ends as a failure, whatever breaks after it',
         return name;
       };
       const swap = (patch: object) => (trader as unknown as Trader).swap({ ...base, ...patch } as SwapPlan, () => undefined);
-      return { done, swap };
+      return { done, swap, trader };
     };
     // the coin bought could not be unwrapped: bought all the same, and said
     const open = world({ unwrap: 'keine Antwort' });
@@ -202,6 +260,18 @@ test('a swap that is through never ends as a failure, whatever breaks after it',
     const back = world({ 'WETH-USDC': 'Die Transaktion würde fehlschlagen.' });
     await assert.rejects(back.swap({ wrapIn: true }), /würde fehlschlagen\. Deine 1 ETH sind zurück\./);
     assert.deepEqual(back.done, ['wrap', 'unwrap']);
+    // … and what kind of failure it was stays with it: refused (another way may go), or no answer (a bot looks again later)
+    for (const [thrown, refused, silent] of [
+      [new WayRefusedError('Transaktion fehlgeschlagen: 0x3'), true, false],
+      [new TradeError('Die Chain antwortet gerade nicht, nichts gesendet.', silence(lost())), false, true],
+      [new TradeError('Der Token ist gesperrt.'), false, false],
+    ] as const) {
+      const lasting = world({});
+      lasting.trader.swapInPool = async () => Promise.reject(thrown);
+      const error = await lasting.swap({ wrapIn: true }).then(() => assert.fail('ging durch'), (each: Error) => each);
+      assert.match(error.message, /Deine 1 ETH sind zurück\.$/);
+      assert.deepEqual([error instanceof WayRefusedError, isSilentService(error)], [refused, silent], thrown.message);
+    }
     const waiting = world({ 'WETH-USDC': 'Keine Bestätigung nach 10 Minuten: 0x1' });
     await assert.rejects(waiting.swap({ wrapIn: true }), /Keine Bestätigung.*liegen dafür als WETH bereit/);
     assert.deepEqual(waiting.done, ['wrap']);

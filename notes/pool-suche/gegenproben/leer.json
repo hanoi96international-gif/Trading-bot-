@@ -1,0 +1,6 @@
+[
+["leer zählt nicht", "  if (whole && [...amounts.values()].every((amount) => amount === 0)) return { ...named, tvlUsd: 0, knownUsd: 0 };\n", ""],
+["leer auch, wo Geld woanders liegen kann", "if (whole && [...amounts.values()]", "if ([...amounts.values()]"],
+["leer, sobald eine Seite leer ist", ".every((amount) => amount === 0)", ".some((amount) => amount === 0)"],
+["leer mit altem bekannten Geld", "return { ...named, tvlUsd: 0, knownUsd: 0 };", "return { ...named, tvlUsd: 0 };"]
+]

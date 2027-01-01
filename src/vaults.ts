@@ -1,7 +1,8 @@
 // Vault finder: where a single token earns the most, safely enough. The data is the same yields list of DefiLlama
 // as the pool finder (Yields.java keeps the single-token entries with at least MIN_VAULT_TVL_USD of them); this
 // part keeps the lending markets, savings and strategy vaults of known protocols on EVM chains.
-import { type YieldPool, appChainId, assetOf, displayChain, isEvm, networkIdOf } from './pools.ts';
+import { isDoubtfulDollar, isCurrency } from './currencies.ts';
+import { type YieldPool, appChainId, assetOfToken, assetOf, displayChain, isEvm, networkIdOf } from './pools.ts';
 
 /** Vaults with less money in them are left out (Yields.java filters the same). */
 export const MIN_VAULT_TVL_USD = 100_000;
@@ -130,9 +131,13 @@ function assetSymbolOf(symbol: string, kind: VaultKind): string | undefined {
   return ASSET_ENDINGS.find((ending) => upper.endsWith(ending) && upper.length > ending.length);
 }
 
-function groupOf(pool: YieldPool, assetSymbol: string | undefined): FinderVault['group'] {
-  const asset = assetOf(assetSymbol ?? pool.symbol);
-  if (pool.stablecoin === true || asset === 'USD' || asset === 'EUR') return 'stable';
+function groupOf(pool: YieldPool, assetSymbol: string | undefined, token: string | undefined): FinderVault['group'] {
+  // (DefiLlama still calls a dollar stable that lost it: deUSD, sUSD)
+  if (isDoubtfulDollar(appChainId(pool.chain!), token)) return 'other';
+  const named = assetOf(assetSymbol ?? pool.symbol);
+  // (what the vault takes, by its contract; its name where no list knows that)
+  const asset = named === 'other' || isCurrency(named) ? assetOfToken(appChainId(pool.chain!), token, assetSymbol ?? pool.symbol) : named;
+  if (pool.stablecoin === true || isCurrency(asset)) return 'stable';
   const upper = pool.symbol.toUpperCase();
   if (asset === 'BTC' || upper.includes('BTC')) return 'btc';
   if (asset === 'ETH' || upper.includes('ETH')) return 'eth';
@@ -183,7 +188,7 @@ export function finderVaults(list: readonly YieldPool[]): FinderVault[] {
       symbol: pool.symbol.trim(),
       assetSymbol,
       asset,
-      group: groupOf(pool, assetSymbol),
+      group: groupOf(pool, assetSymbol, asset),
       tvlUsd: tvl,
       apy,
       apyBase,

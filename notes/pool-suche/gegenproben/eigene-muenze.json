@@ -1,0 +1,5 @@
+[
+ ["jede Münze gilt als einwickelbar", "isNativeCurrency(key.currency0) && chainInfo(chainId)?.gasToken !== undefined;", "false;"],
+ ["auch dort, wo es WETH gibt", "isNativeCurrency(key.currency0) && chainInfo(chainId)?.gasToken !== undefined;", "isNativeCurrency(key.currency0);"],
+ ["auch der Token USDC", "isNativeCurrency(key.currency0) && chainInfo(chainId)?.gasToken !== undefined;", "chainInfo(chainId)?.gasToken !== undefined;"]
+]

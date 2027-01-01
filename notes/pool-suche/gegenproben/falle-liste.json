@@ -1,0 +1,12 @@
+[
+ [
+  "Liste: beim Verkauf weg steht nicht dabei",
+  "      quote.sale?.kind === 'sells' && isTrap(quote.sale) ? `beim Verkauf wären ${lostPercent(quote.sale.back)} % weg` : '',\n",
+  ""
+ ],
+ [
+  "Liste: Falle erst nach dem Tippen gesagt",
+  "goes.every((quote) => isTrap(quote.sale))",
+  "goes.every((quote) => quote.sale?.kind === 'fails')"
+ ]
+]

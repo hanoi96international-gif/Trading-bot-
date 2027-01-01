@@ -49,6 +49,18 @@ test('Jupiter fällt aus: Namen bleiben (auch nach einem Neustart), der Kurs kom
   assert.deepEqual([...parseScreenerPrices('Unsinn')], []);
 });
 
+test('ein Kurs von DexScreener kommt nicht aus einem Pool, der fast nur den Token selbst hält', () => {
+  const MINT = '58QyXQ1UDgHh64EiTsCeevVM9cLPqBDNf3qZE6EdfUhZ';
+  const pool = (priceUsd: string, liquidity: object) => ({ baseToken: { address: MINT }, quoteToken: { address: USDC_MINT }, priceUsd, priceNative: priceUsd, liquidity });
+  const alone = pool('7.41', { base: 26_287, quote: 0.6, usd: 194_787 });
+  const both = pool('46.88', { base: 100, quote: 4_700, usd: 9_388 });
+  assert.deepEqual([...parseScreenerPrices([alone, both])], [[MINT, 46.88]]);
+  assert.deepEqual([...parseScreenerPrices([alone, null])], []);
+  // of two that count the one with more behind it, whichever comes first
+  const less = pool('46.1', { base: 80, quote: 3_600, usd: 7_288 });
+  for (const answer of [[both, less], [less, both]]) assert.deepEqual([...parseScreenerPrices(answer)], [[MINT, 46.88]]);
+});
+
 test('Jupiter fällt aus: Wer einen frischen Kurs will, bekommt den Fehler, und reißt niemanden mit, der auf dieselbe Antwort wartet', async () => {
   const { state, make } = world();
   await make().info([WSOL_MINT, USDC_MINT]);
@@ -128,6 +140,8 @@ test('Ungeprüfte Token in Pools: erst wenn Jupiter geantwortet hat, nie ein Fon
   // the fake and the one Jupiter does not know
   assert.deepEqual(await positions.askUnchecked(mints), { unchecked: [0, 3], silent: [] });
   assert.deepEqual(positions.uncheckedOf([USDC_MINT, fake]), [1]);
+  // the pound of Tokenised stands in the app's own list of currencies, whatever Jupiter says or does not say of it
+  assert.deepEqual(await positions.askUnchecked(['2zMqyX4AYCk6mgy5UZ2S7zUaLxwERhK5WjqDzkPPbSpW']), { unchecked: [], silent: [] });
   // what the protection may sell into: a known dollar, or one Jupiter has checked; never by the name alone
   const dollars = [USDC_MINT, fake, unknown, checked].map((mint) => positions.isDollar({ mint, symbol: 'USDC' }));
   assert.deepEqual(dollars, [true, false, false, true]);
@@ -138,9 +152,9 @@ test('Ungeprüfte Token in Pools: erst wenn Jupiter geantwortet hat, nie ein Fon
   assert.deepEqual([fake, unknown, checked].map((mint) => positions.logoOf(mint)), ['none', 'none', 'https://example.org/jup.png']);
   assert.deepEqual(tokenPicture('BTC', undefined, undefined, positions.logoOf(fake)), { url: undefined, stranger: true });
   assert.ok(tokenPicture('BTC').url?.startsWith('data:image/'));
-  assert.equal(uncheckedText(['BTC'], true), 'BTC ist bei Jupiter nicht geprüft: Fälschungen tragen oft den Namen eines bekannten Coins.');
+  assert.equal(uncheckedText(['BTC'], true), 'BTC ist bei Jupiter nicht geprüft: Fälschungen tragen oft den Namen eines bekannten Coins oder einer Aktie.');
   assert.match(uncheckedText(['BTC', 'XMR'], true), /^BTC und XMR sind bei Jupiter nicht geprüft/);
   // on the EVM chains nobody is asked: the lists of the app do not have it
-  assert.equal(uncheckedText(['USDC'], false), 'USDC steht in keiner Token-Liste der App: Fälschungen tragen oft den Namen eines bekannten Coins.');
+  assert.equal(uncheckedText(['USDC'], false), 'USDC steht in keiner Token-Liste der App: Fälschungen tragen oft den Namen eines bekannten Coins oder einer Aktie.');
   assert.match(uncheckedText(['TRX', 'XRP'], false), /^TRX und XRP stehen in keiner Token-Liste der App/);
 });

@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { ZeroAddress, getAddress } from 'ethers';
+import { isWalletOrigin } from '../src/app/browser-wallet.ts';
+import { DEXES } from '../src/dexes.ts';
 import {
+  DEXSCREENER_CHAINS,
   GECKO_PAGES,
   dexPoolUrl,
   dexscreenerPoolUrls,
@@ -10,6 +13,7 @@ import {
   feeInName,
   geckoPageUrls,
   geckoV4Entry,
+  hasTwins,
   lpShare,
   kyberListUrls,
   mergePools,
@@ -63,18 +67,28 @@ test('KyberSwap Earn: pools of the bot DEXes on app chains, native ETH as addres
   assert.equal(ethereum!.apyBase, 0.234814);
   assert.ok(Math.abs(ethereum!.apyReward! - 5.845141454291203) < 1e-9);
   assert.ok(poolTags(ethereum!).includes('farming'));
+  // the coin of the chain against itself: KyberSwap does not know the second token (31.12.2026: ETH/NOICE as "ETH/ETH")
+  const answer = fixture('kyber-earn-pools.json') as { data: { pools: any[] } };
+  const native = pools.find((pool) => pool.project === 'uniswap-v4')!;
+  const twins = structuredClone(answer);
+  for (const pool of twins.data.pools) if (pool.address?.toLowerCase() === native.address) pool.tokens[1] = pool.tokens[0];
+  assert.deepEqual(pools.filter(({ address }) => !parseKyberPools(twins).some((left) => left.address === address)).map(({ address }) => address), [native.address]);
   assert.throws(() => parseKyberPools({ code: 4000, message: 'error' }), /unerwartete Antwort/);
 });
 
 test('KyberSwap Earn: the lists read and the key of a V4 pool from its details', () => {
-  const urls = kyberListUrls();
-  assert.equal(urls.length, 7);
+  const all = kyberListUrls();
+  assert.equal(all.length, 8);
+  // the first Aerodrome has a list of its own: among the others its pools would be left out, and push some of them out
+  const [urls, apart] = [all.slice(0, 7), new URL(all[7]!).searchParams];
+  assert.deepEqual([apart.get('protocol'), apart.get('chainIds'), apart.get('sortBy'), apart.get('limit'), apart.get('page')], ['aerodromecl,aerodromecl2,aerodromecl3', '8453', 'earn_fee', '100', '1']);
   for (const url of urls) {
     const query = new URL(url).searchParams;
     assert.equal(new URL(url).host, 'earn-service.kyberswap.com');
     assert.equal(query.get('limit'), '100');
     assert.match(query.get('protocol')!, /uniswapv3,uniswap-v4,pancake-v3,sushiswap-v3/);
     assert.match(query.get('chainIds')!, /\b8453\b/);
+    assert.doesNotMatch(query.get('protocol')!, /aerodrome/);
   }
   assert.deepEqual(
     urls.map((url) => `${new URL(url).searchParams.get('sortBy') || new URL(url).searchParams.get('tag')}#${new URL(url).searchParams.get('page')}`),
@@ -138,6 +152,11 @@ test('GeckoTerminal: trending pools with the fee APR of the day, Aero and V4 onl
   assert.equal(parseGeckoPools(fixture('gecko-trending-base.json'), 'solana').pools.length, 0);
 });
 
+test('a pool of a token with itself is an empty entry of a list, however the address is written', () => {
+  const usdc = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+  assert.deepEqual([[usdc, usdc], [usdc, usdc.toLowerCase()], [usdc, ZERO], [], [usdc]].map(hasTwins), [true, true, false, false, false]);
+});
+
 test('merge: DefiLlama first, others matched by address or pair and fee, Merkl rewards on top, only pools for the bot', () => {
   const kyber = parseKyberPools(fixture('kyber-earn-pools.json'));
   const merkl = parseMerklPools(fixture('merkl-opportunities.json'));
@@ -188,8 +207,13 @@ test('merge: DefiLlama first, others matched by address or pair and fee, Merkl r
   // two tokens nobody knows, and dollars only GeckoTerminal counts (QUSD/M1: 2.9 billion $): not shown; another list's stay
   const foreign: FinderPool = { ...xdp, id: 'quoll', pair: 'QUSD/M1', address: `0x${'5b'.repeat(20)}`, tokens: [`0x${'a2'.repeat(20)}`, `0x${'af'.repeat(20)}`], tvlUsd: 2_853_067_473 };
   assert.deepEqual(mergePools([], [[foreign]]), []);
-  assert.equal(mergePools([], [[{ ...foreign, sources: ['kyberswap'] }]]).length, 1);
-  assert.equal(mergePools([], [[{ ...foreign, tokens: [foreign.tokens![0]!, xdp.tokens!.find((token) => /^0x833589/i.test(token))!] }]]).length, 1);
+  const theirs: FinderPool = { ...foreign, sources: ['kyberswap'], tvlUsd: 900_000_000 };
+  assert.equal(mergePools([], [[theirs]]).length, 1);
+  // … as long as it is no sum a pool can hold
+  assert.deepEqual(mergePools([], [[{ ...theirs, tvlUsd: 1_000_000_001 }]]), []);
+  // … and a coin that only calls itself a dollar says no more about the other one ("Lydia USAD" on Base)
+  assert.deepEqual(mergePools([], [[{ ...foreign, tokens: ['0x3d66e6fe9a3cf698db5af3d70830b299c9235151', foreign.tokens![1]!] }]]), []);
+  assert.equal(mergePools([], [[{ ...theirs, sources: ['geckoterminal'], tokens: [foreign.tokens![0]!, xdp.tokens!.find((token) => /^0x833589/i.test(token))!] }]]).length, 1);
   // the order: by APR, a visible sort of its own
   const byApr = rankPools(merged, { group: 'all', sort: 'apy' });
   assert.equal(byApr[0]!.pair, 'WETH/BASECAT');
@@ -221,6 +245,11 @@ test('earnings of 1,000 $ shrink in a small pool, fees a day, page of a pool at 
   // PancakeSwap's new domain (the old one redirects there; in the app's browser that left the app before)
   assert.equal(dexPoolUrl({ bot: 'pancake-v3', chainId: '56', address: '0xabc' }), 'https://pancake.xyz/info/v3/pairs/0xabc');
   assert.equal(dexPoolUrl({ bot: 'camelot-v3', chainId: '42161', address: '0xabc' }), undefined);
+  // a DEX whose page would have to ask for the wallet first: the pool at DexScreener, never that page
+  for (const { id, url, chains } of Object.values(DEXES)) {
+    if (isWalletOrigin(new URL(url).origin)) continue;
+    for (const chainId of Object.keys(chains)) assert.equal(dexPoolUrl({ bot: id, chainId, address: '0xabc' }), `https://dexscreener.com/${DEXSCREENER_CHAINS[chainId]}/0xabc`, `${id} ${chainId}`);
+  }
   assert.equal(dexPoolUrl({ bot: 'uniswap-v3', chainId: '8453' }), undefined);
 });
 
@@ -341,10 +370,13 @@ test('Uniswap V4 pools with a hook: the fee of now makes the APR; DefiLlama\'s e
   const known = new Map([[`4663:${address}`, { chainId: '4663', address, dex: 'uniswap-v4' as const, fee: 3_000, tokens, hook }]]);
   const answer = {
     pairs: [
-      { pairAddress: address, baseToken: { address: tokens[1], symbol: 'gAIX' }, quoteToken: { address: tokens[0], symbol: 'USDG' }, liquidity: { usd: 230_000 }, volume: { h24: 100_000 } },
+      { pairAddress: address, baseToken: { address: tokens[1], symbol: 'gAIX' }, quoteToken: { address: tokens[0], symbol: 'USDG' }, priceUsd: '1.02', liquidity: { usd: 230_000 }, volume: { h24: 100_000 } },
     ],
   };
   const [pool] = parseDexscreenerPools(answer, '4663', known);
+  // (no numbers of a pool DexScreener has no price for, nor of one with more money than any has)
+  const other = (more: object) => parseDexscreenerPools({ pairs: [{ ...answer.pairs[0], ...more }] }, '4663', known).length;
+  assert.deepEqual([other({}), other({ priceUsd: undefined }), other({ liquidity: { usd: 2.3e9 } })], [1, 0, 0]);
   assert.deepEqual([pool!.fee, pool!.hook], [3_000, hook]);
   assert.ok(Math.abs(pool!.apy - (300 / 230_000) * 36_500) < 1e-9, "the positions' part alone");
   const key = { currency0: tokens[0], currency1: tokens[1], fee: 0x800000, hooks: hook.hook };
@@ -367,7 +399,7 @@ test('a Uniswap V4 pool stands in the list once: DefiLlama\'s rounded fee, a hoo
   const pool = (digit: string, fee: number, usd: number, hook?: { hook: string; lpPips: number; hookPips: number; totalPips: number }) => {
     const address = `0x${digit.repeat(64)}`;
     const answer = {
-      pairs: [{ pairAddress: address, baseToken: { address: tokens[1], symbol: 'B' }, quoteToken: { address: tokens[0], symbol: 'A' }, liquidity: { usd }, volume: { h24: 10_000 } }],
+      pairs: [{ pairAddress: address, baseToken: { address: tokens[1], symbol: 'B' }, quoteToken: { address: tokens[0], symbol: 'A' }, priceUsd: '1', liquidity: { usd }, volume: { h24: 10_000 } }],
     };
     return parseDexscreenerPools(answer, '4663', new Map([[`4663:${address}`, { chainId: '4663', address, dex: 'uniswap-v4' as const, fee, tokens, hook }]]))[0]!;
   };
@@ -394,12 +426,13 @@ test('Solana pools of the ETF catalog: DexScreener\'s numbers, the part a token 
   assert.deepEqual(dexscreenerSolanaUrls([entry, entry]), [`https://api.dexscreener.com/latest/dex/pairs/solana/${address}`]);
   const answer = {
     pairs: [
-      { pairAddress: address, baseToken: { address: QUANTUM, symbol: 'QUANTUM' }, quoteToken: { address: SOL, symbol: 'SOL' }, liquidity: { usd: 6_000 }, volume: { h24: 4_000 } },
-      { pairAddress: 'another', baseToken: { address: QUANTUM, symbol: 'QUANTUM' }, quoteToken: { address: SOL, symbol: 'SOL' }, liquidity: { usd: 6_000 }, volume: { h24: 4_000 } },
+      { pairAddress: address, baseToken: { address: QUANTUM, symbol: 'QUANTUM' }, quoteToken: { address: SOL, symbol: 'SOL' }, priceUsd: '0.002', liquidity: { usd: 6_000 }, volume: { h24: 4_000 } },
+      { pairAddress: 'another', baseToken: { address: QUANTUM, symbol: 'QUANTUM' }, quoteToken: { address: SOL, symbol: 'SOL' }, priceUsd: '0.002', liquidity: { usd: 6_000 }, volume: { h24: 4_000 } },
     ],
   };
   const pools = parseDexscreenerSolana(answer, new Map([[address, entry]]));
   assert.equal(pools.length, 1, 'only the catalog\'s');
+  assert.deepEqual([{ priceUsd: undefined }, { liquidity: { usd: 2.3e9 } }].map((more) => parseDexscreenerSolana({ pairs: [{ ...answer.pairs[0], ...more }] }, new Map([[address, entry]])).length), [0, 0], 'ohne Preis, mehr Geld als es gibt');
   const [pool] = pools;
   assert.deepEqual([pool!.pair, pool!.solana, pool!.fee, pool!.address, pool!.transferFee], ['SOL/QUANTUM', 'raydium', 2_500, address, { symbol: 'QUANTUM', bps: 50 }]);
   assert.ok(Math.abs(pool!.apy - ((4_000 * 0.0025 * 0.84) / 6_000) * 36_500) < 0.01, `the positions' 84 % of the fee: ${pool!.apy}`);

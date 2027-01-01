@@ -70,9 +70,17 @@ function hostOk(host: string): boolean {
   return /^(?=.{4,253}$)[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(host) && !/^[\d.]+$/.test(host);
 }
 
+/**
+ * Real pages of a DEX that were in the hands of thieves before: in November 2023 and again on 22.11.2025 the names of the
+ * first Aerodrome and Velodrome led to a page that emptied wallets (theblock.co, 265104 and 380037).
+ */
+const TAKEN_BEFORE = ['aerodrome.finance', 'velodrome.finance'];
+
 /** What makes an address worth a second look, without asking anybody. */
 export function siteDoubts(host: string, known: readonly string[]): string[] {
   const doubts: string[] = [];
+  const taken = TAKEN_BEFORE.find((name) => host === name || host.endsWith(`.${name}`));
+  if (taken) doubts.push(`${taken} war schon zweimal in den Händen von Betrügern (November 2023 und November 2025). Sieh dir jede Transaktion von dort genau an.`);
   if (host.includes('xn--')) doubts.push('Der Name enthält Zeichen aus einem anderen Alphabet. So werden bekannte Seiten nachgemacht.');
   const plain = (name: string) => name.replace(/^(www|app)\./, '');
   const twin = known.map(plain).find((name) => name !== plain(host) && !plain(host).endsWith(`.${name}`) && resembles(plain(host), name));
@@ -80,9 +88,21 @@ export function siteDoubts(host: string, known: readonly string[]): string[] {
   return doubts;
 }
 
-/** One letter changed, added or left out in the name, the same name under another ending, or the known name inside it. */
+/** Letters that look like others on the screen of a phone ("aerodrorne", "un1swap"). */
+const ALIKE: readonly (readonly [RegExp, string])[] = [
+  [/rn/g, 'm'],
+  [/vv/g, 'w'],
+  [/0/g, 'o'],
+  [/1/g, 'l'],
+];
+const look = (host: string) => ALIKE.reduce((name, [letters, as]) => name.replace(letters, as), host.split('.').slice(0, -1).join('.'));
+
+/**
+ * One letter changed, added or left out in the name or two of them swapped, the same name under another ending, or the
+ * known name inside it. Letters that look the same count as the same.
+ */
 function resembles(host: string, known: string): boolean {
-  const [a, b] = [host.split('.').slice(0, -1).join('.'), known.split('.').slice(0, -1).join('.')];
+  const [a, b] = [look(host), look(known)];
   if (b.length < 4) return false;
   if (a === b || a.split(/[.-]/).includes(b)) return true;
   if (Math.abs(a.length - b.length) > 1) return false;
@@ -97,8 +117,9 @@ function resembles(host: string, known: string): boolean {
     if (a.length > b.length) i++;
     else if (a.length < b.length) j++;
     else {
-      i++;
-      j++;
+      const swapped = a[i] === b[j + 1] && a[i + 1] === b[j];
+      i += swapped ? 2 : 1;
+      j += swapped ? 2 : 1;
     }
   }
   return edits + (a.length - i) + (b.length - j) <= 1;

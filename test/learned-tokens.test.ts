@@ -4,7 +4,7 @@ import { assetsOf } from '../src/buyable.ts';
 import { coinbaseTokenAddress } from '../src/coinbase-tokens.ts';
 import { CHAINS } from '../src/chains.ts';
 import { listedToken } from '../src/token-list.ts';
-import { fundAddresses, strangers, trustedToken } from '../src/fund-tokens.ts';
+import { fundAddresses, fundNamed, isStranger, strangers, trustedToken } from '../src/fund-tokens.ts';
 import { knownTokens } from '../src/prices.ts';
 import { type LearnedToken, learnTokens, learnedTokens } from '../src/learned-tokens.ts';
 import { packDirectory, readDirectory } from '../src/pool-directory.ts';
@@ -14,7 +14,7 @@ import type { AppPlatform } from '../src/app/device.ts';
 import { classify } from '../src/pools.ts';
 import { RWA_SOLANA, RWA_TOKENS, onlyLearned, rwaTokenAt, rwaTokenOnSolana } from '../src/rwa.ts';
 import { solanaStock, stockTokenAt, stockTokens } from '../src/stock-tokens.ts';
-import { assetOf, newTokens } from '../scripts/neue-token.ts';
+import { assetOf } from '../scripts/neue-token.ts';
 import { issuerOfCoin, shortName } from '../scripts/rwa-namen.mjs';
 
 const STOCK = `0x${'a1'.repeat(20)}`;
@@ -77,7 +77,7 @@ test('Coinbase\'s tokens prove themselves by their address: the bots buy them as
   assert.equal(market.state().found.length, 0);
   assert.equal(stockTokenAt('8453', address)?.chains[0]?.learned, undefined);
   assert.equal(assetsOf(market.state().found).filter((entry) => entry.chains.some((chain) => chain.address === address)).length, 1);
-  const file = (tokens: LearnedToken[]) => readDirectory(JSON.parse(JSON.stringify(packDirectory({ at: 1, pools: [], others: [], solana: [], tokens }))));
+  const file = (tokens: LearnedToken[]) => readDirectory(JSON.parse(JSON.stringify(packDirectory({ at: 1, pools: [], others: [], onSolana: [], solana: [], tokens }))));
   assert.deepEqual(file([token]).tokens, [token]);
   assert.deepEqual(file([{ ...token, address: STOCK }]).tokens, []);
 });
@@ -90,7 +90,7 @@ test('a new stock on Solana', () => {
 });
 
 test('directory: what stands in the file about a token is checked before it counts', () => {
-  const whole = JSON.parse(JSON.stringify(packDirectory({ at: 1, pools: [], others: [], solana: [], tokens: [stock, fund] })));
+  const whole = JSON.parse(JSON.stringify(packDirectory({ at: 1, pools: [], others: [], onSolana: [], solana: [], tokens: [stock, fund] })));
   assert.deepEqual(readDirectory(whole).tokens, [fund, stock], 'nach Chain und Adresse geordnet');
   const row = whole.n[1] as unknown[];
   const broken: [string, unknown[]][] = [
@@ -117,7 +117,7 @@ test('listing: the app learns the tokens with the directory and still knows them
       storage: { get: (key: string) => kept.get(key), set: (key: string, value: string) => void kept.set(key, value), remove: (key: string) => void kept.delete(key) },
       request: async () => answer(),
     }) as unknown as AppPlatform;
-  const listing = new PoolListing(platformOf(() => ({ status: 200, body: JSON.stringify(packDirectory({ at: Date.now(), pools: [], others: [], solana: [], tokens: [stock] })) })));
+  const listing = new PoolListing(platformOf(() => ({ status: 200, body: JSON.stringify(packDirectory({ at: Date.now(), pools: [], others: [], onSolana: [], solana: [], tokens: [stock] })) })));
   assert.deepEqual(learnedTokens(), []);
   await listing.refresh();
   assert.deepEqual(learnedTokens(), [stock]);
@@ -195,47 +195,22 @@ test('ein fremder Token mit bekanntem Namen fällt auf, ein echter nicht (30.12.
   assert.deepEqual(strangers('137', ['0x553d3d295e0f695b9228246232edf400ed3560b5', '0x7ceb23fd6bc0add59e62ac25578270cff1b9f619'], ['PAXG', 'WETH']), []);
 });
 
-test('Verzeichnis, neue Token: Was ein Dienst nicht beantwortet, fragt er am Ende noch einmal; was dann fehlt, steht mit Grund im Protokoll', async (t) => {
-  const [one, two] = [`0x${'c1'.repeat(20)}`, `0x${'c2'.repeat(20)}`];
-  const list = [
-    ...Array.from({ length: 5_001 }, (_, at) => ({ id: `coin-${at}`, symbol: 'x', name: 'Coin', platforms: {} })),
-    { id: 'one-xstock', symbol: 'onex', name: 'One xStock', platforms: { 'x-layer': one } },
-    { id: 'two-xstock', symbol: 'twox', name: 'Two xStock', platforms: { base: two } },
+test('the name of a stock on its chain is a namesake there, and an ordinary coin where no stock is called so', () => {
+  // (Robinhood Chain, 30.12.2026: "MCD" is McDonald's and Meridian Capital, "MSFT" Microsoft and MemeSoft)
+  const real: [string, string, string][] = [
+    ['MCD', '0x2fdaa4604f10f4ae7f66fa48a174bcd25b1ece20', '0x378a50eac56f45fb74e4ce7f1962dbca33515c14'],
+    ['MSFT', '0xe93237c50d904957cf27e7b1133b510c669c2e74', '0x82c6fe1082dcc6e71e9411cef2846a0a107c34ab'],
   ];
-  t.mock.method(globalThis, 'fetch', async (url: unknown) => (String(url).includes('coins/list') ? Response.json(list) : Response.json({ error: { message: 'no' } }, { status: 400 })));
-  // (the other lists wait between their tries)
-  t.mock.method(globalThis, 'setTimeout', ((work: () => void) => setImmediate(work)) as never);
-  const run = async (geckoFails: number, screenerFails: number) => {
-    const said: string[] = [];
-    const asked = { gecko: 0, screener: 0 };
-    const tokens = await newTokens(
-      {
-        gecko: async (url) => {
-          if (asked.gecko++ < geckoFails) throw new Error(`HTTP 429: ${url}`);
-          return { data: [{ attributes: { address: one, symbol: 'ONEx', total_reserve_in_usd: '5000' } }] };
-        },
-        screener: async (url) => {
-          if (!url.includes('/tokens/v1/')) return { pairs: [] };
-          return asked.screener++ < screenerFails ? undefined : [];
-        },
-        node: () => ({ call: async () => Promise.reject(new Error('no node')) }) as never,
-        each: async (entries, _atOnce, work) => {
-          for (const entry of entries) await work(entry);
-        },
-        say: (...text) => void said.push(text.join(' ')),
-      },
-      0,
-    );
-    return { tokens: tokens.map(({ chainId, address, liquidityUsd }) => [chainId, address, liquidityUsd]), said: said.join('\n'), asked };
-  };
-  const found = [['196', one, 5000]];
-  const calm = await run(0, 0);
-  assert.deepEqual([calm.tokens, calm.asked], [found, { gecko: 1, screener: 1 }]);
-  assert.match(calm.said, /, 0 noch einmal gefragt, 0 ohne Antwort$/);
-  const again = await run(1, 1);
-  assert.deepEqual([again.tokens, again.asked], [found, { gecko: 2, screener: 2 }]);
-  assert.match(again.said, /, 2 noch einmal gefragt, 0 ohne Antwort$/);
-  const silent = await run(9, 9);
-  assert.deepEqual(silent.tokens, []);
-  assert.match(silent.said, /, 2 noch einmal gefragt, 2 ohne Antwort: DexScreener, 1 Token auf 8453 \(keine brauchbare Antwort\); GeckoTerminal, 1 Token auf 196 ab ONEX \(HTTP 429\)$/);
+  const usdg = knownTokens('4663')[1]!;
+  for (const [symbol, own, other] of real) {
+    assert.deepEqual([fundNamed(symbol), fundNamed(symbol, '4663')], [true, true]);
+    assert.deepEqual([isStranger('4663', own, symbol), isStranger('4663', other, symbol), isStranger('4663', other, symbol.toLowerCase())], [false, true, true]);
+    assert.deepEqual([strangers('4663', [own, usdg], [symbol, 'USDG']), strangers('4663', [other, usdg], [symbol, 'USDG']), strangers('4663', [usdg, other], [symbol, 'USDG'])], [[], [0], [0]]);
+    // both in one pool: the one the app knows keeps its name
+    assert.deepEqual(strangers('4663', [own, other], [symbol, symbol]).length, 1);
+  }
+  // "ON" is a stock on Robinhood Chain and a coin of its own on BNB Chain
+  const on = '0x0e4f6209ed984b21edea43ace6e09559ed051d48';
+  assert.deepEqual([fundNamed('ON', '4663'), fundNamed('ON', '56'), isStranger('56', on, 'ON'), strangers('56', [on, knownTokens('56')[0]!], ['ON', 'WBNB'])], [true, false, false, []]);
+  assert.equal(isStranger('4663', on, 'ON'), true);
 });

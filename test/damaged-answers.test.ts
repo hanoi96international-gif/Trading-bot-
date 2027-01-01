@@ -6,7 +6,6 @@ import { test } from 'node:test';
 import * as src from '../src/pool-sources.ts';
 import * as mp from '../src/market-price.ts';
 import * as hc from '../src/hypercore.ts';
-import * as rwa from '../src/rwa.ts';
 import * as sm from '../src/app/stock-market.ts';
 import * as lt from '../src/app/live-trading.ts';
 import * as pools from '../src/pools.ts';
@@ -28,7 +27,6 @@ const parsers: [string, (raw: any) => unknown][] = [
   ['parseKyberV4Key', (x) => src.parseKyberV4Key(x)],
   ['parseMerklPools', (x) => src.parseMerklPools(x)],
   ['parseGeckoPools', (x) => src.parseGeckoPools(x, 'base')],
-  ['parseGeckoTopPools', (x) => src.parseGeckoTopPools(x, 'base')],
   ['parseGeckoPage', (x) => src.parseGeckoPage(x, 'base')],
   ['parseDexscreenerPools', (x) => src.parseDexscreenerPools(x, '8453', new Map())],
   ['parseDexscreenerSolana', (x) => src.parseDexscreenerSolana(x, new Map())],
@@ -41,13 +39,14 @@ const parsers: [string, (raw: any) => unknown][] = [
   ['parseVaultRecord', (x) => hc.parseVaultRecord(x)],
   ['parseOrderResult', (x) => hc.parseOrderResult(x)],
   ['parseExchange', (x) => hc.parseExchange(x)],
-  ['parseRwaLive', (x) => rwa.parseRwaLive(x, '8453')],
+  ['parseGeckoTokens', (x) => sm.parseGeckoTokens(x, '8453')],
   ['parseJupiterTokens', (x) => sm.parseJupiterTokens(x)],
   ['parseLiveTrading', (x) => lt.parseLiveTrading(x)],
   ['parseGeckoTrading', (x) => lt.parseGeckoTrading(x)],
   ['finderPools', (x) => pools.finderPools(Array.isArray(x) ? x : Array.isArray(x?.data) ? x.data : [])],
   ['parseOrcaPools', (x) => (orders as any).parseOrcaPools(x)],
   ['parseRaydiumPools', (x) => (orders as any).parseRaydiumPools(x)],
+  ['parseMeteoraPools', (x) => (orders as any).parseMeteoraPools(x)],
   ['loadBots', (x) => bots.loadBots(x)],
   ['parseState', (x) => bots.parseState(JSON.stringify(x))],
   ['parseWorth', (x) => worth.parseWorth(JSON.stringify(x))],

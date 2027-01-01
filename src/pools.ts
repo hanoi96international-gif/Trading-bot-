@@ -4,9 +4,11 @@
 // pool-sources.ts). The finder shows only pools the bot can deposit into.
 import { CHAINS } from './chains.ts';
 import { COINBASE_CHAIN, coinbaseTokenNumber } from './coinbase-tokens.ts';
+import { CURRENCY_CODES, currencyAt, currencyNamed, isCurrency } from './currencies.ts';
 import { type DexId, dexContracts, dexInfo, hasFeePools, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
-import { trustedToken } from './fund-tokens.ts';
-import { knownWeth } from './prices.ts';
+import { isStranger, trustedToken } from './fund-tokens.ts';
+import { knownWeth, listedDollar } from './prices.ts';
+import { tokenName } from './readable.ts';
 import { type RwaKind, rwaPoolCategory, rwaTokenAt, rwaTokenOnSolana } from './rwa.ts';
 import { matchesWords, meaningWords } from './search.ts';
 import { reachOfRange } from './solana/meteora-dlmm.ts';
@@ -295,6 +297,12 @@ export interface TransferFeeNote {
   bps: number;
 }
 
+/** A coin that calls itself a dollar and is none (src/currencies.ts); `broken`: it was one and costs less now. */
+export interface FalseDollar {
+  symbol: string;
+  broken: boolean;
+}
+
 /** Above this transfer fee (hundredths of a percent) the app puts no money into a pool. */
 export const MAX_TRANSFER_FEE_BPS = 300;
 
@@ -303,9 +311,9 @@ export function transferFeeRefuses(pool: { solana?: SolanaClmmDex; transferFee?:
   return pool.transferFee !== undefined && (pool.transferFee.bps > MAX_TRANSFER_FEE_BPS || pool.solana === 'meteora');
 }
 
-/** The app opens no position in this pool: a token's transfer fee, or the DEX warns of the pool. */
-export function staysOut(pool: Pick<FinderPool, 'solana' | 'transferFee' | 'warnedBy'>): boolean {
-  return pool.warnedBy !== undefined || transferFeeRefuses(pool);
+/** The app opens no position in this pool: a token's transfer fee, or the pool itself (`shut`). */
+export function staysOut(pool: Pick<FinderPool, 'solana' | 'transferFee' | 'shut'>): boolean {
+  return pool.shut !== undefined || transferFeeRefuses(pool);
 }
 
 /** What a saved pool must have (src/saved.ts). */
@@ -331,7 +339,7 @@ export interface FinderPool {
   /** Thena, KittenSwap: the pair's fee pool (fees for the liquidity, no farm), not its farm pool (dexes.ts hasFeePools). */
   feePool?: boolean;
   categories: PoolCategory[];
-  /** E.g. "BTC/Stable", "ETH/ETH", "USD/EUR". */
+  /** E.g. "BTC/Stable", "ETH/ETH", "EUR/USD", "CHF/USD". */
   kind: string;
   tvlUsd: number;
   /** Total APY in percent (fees and rewards). */
@@ -366,8 +374,10 @@ export interface FinderPool {
   transferFee?: TransferFeeNote;
   /** The pool's tokens (as the pair names them) Jupiter has not checked (Solana), or that carry a famous name and are in no list (EVM), as last read for the card. */
   unchecked?: string[];
-  /** The DEX that warns of this pool of its own (Orca), as last read for the card. */
-  warnedBy?: string;
+  /** The tokens of the pool that call themselves a dollar and are none (falseDollars), as last read for the card. */
+  falseDollars?: FalseDollar[];
+  /** Why the app opens no position in it, in a sentence (it knows no range), as last read for the card. */
+  shut?: string;
   /** The sources that list the pool; the first is the one whose numbers are shown. Undefined: DefiLlama only. */
   sources?: PoolSource[];
   /** Fees of the last 24 hours in dollars (KyberSwap). */
@@ -453,7 +463,7 @@ const DEX_PREFIXES = [
   'kim-', 'syncswap', 'izumi', 'iziswap', 'dackieswap', 'spookyswap', 'zyberswap', 'hydrex', 'katana', 'woofi',
   'vvs-', 'fluxion', 'sparkdex', 'hybra', 'supernova', 'alandale', 'kittenswap', 'hercules', 'icarus', 'shapeswap', 'smardex',
   'oswap', 'zkswap', 'pangolin', 'mdex', 'kyberswap', 'nest-', 'satsuma', 'metropolis', 'sovryn', 'clipper',
-  'velocore', 'swapr', 'honeyswap', 'spiritswap', 'beamswap', 'stellaswap', 'ubeswap', 'mento', 'fables',
+  'velocore', 'swapr', 'honeyswap', 'spiritswap', 'beamswap', 'stellaswap', 'ubeswap', 'mento', 'fables', 'communityv3',
 ];
 
 const BTC = new Set([
@@ -472,21 +482,45 @@ const USD = new Set([
   'CRVUSD', 'GHO', 'LUSD', 'BOLD', 'FRAX', 'FRXUSD', 'SFRXUSD', 'PYUSD', 'USD0', 'USD0++', 'RLUSD', 'USDG', 'USDX',
   'FDUSD', 'TUSD', 'USDP', 'MIM', 'DOLA', 'MUSD', 'USDZ', 'USDA', 'USD+', 'AXLUSDC', 'BUSD', 'EUSD', 'MSUSD',
   'SCUSD', 'USDF', 'USDH', 'USDTB', 'AUSD', 'WUSDM', 'USDM', 'DEUSD', 'SDEUSD', 'RUSD', 'USR', 'USDO', 'CUSD',
-  'USDL', 'YUSD', 'APXUSD', 'USDAI', 'SUSDAI', 'USDHL', 'FEUSD', 'USOL', 'USDB', 'USDBC', 'USD1',
+  'USDL', 'YUSD', 'APXUSD', 'USDAI', 'SUSDAI', 'USDHL', 'FEUSD', 'USDB', 'USDBC', 'USD1',
 ]);
-const EUR = new Set(['EURC', 'EURE', 'EURA', 'AGEUR', 'EURS', 'EUROC', 'EURCV', 'EUROP', 'EURT', 'CEUR', 'EURR', 'EURI']);
+/** Dollars that earn interest: worth more than one by now, and no stablecoin in the list of tokens. */
+const SAVED_USD = new Set(['SUSDE', 'SUSDS', 'SFRXUSD', 'SCUSD', 'SDEUSD', 'SUSDAI', 'USD0++', 'WUSDM', 'SDAI']);
 
-export type Asset = 'BTC' | 'ETH' | 'XRP' | 'USD' | 'EUR' | 'other';
+/** BTC, ETH, XRP, a currency by its code (USD, EUR, CHF …: isCurrency) or "other". */
+export type Asset = string;
 
-/** What a token stands for (WETH, stETH -> ETH; USDC, DAI -> USD), by its symbol. */
+/** What a token stands for (WETH, stETH -> ETH; USDC, DAI -> USD; ZCHF -> CHF), by its symbol. */
 export function assetOf(symbol: string): Asset {
   const s = symbol.trim().toUpperCase();
   if (BTC.has(s)) return 'BTC';
   if (ETH.has(s)) return 'ETH';
   if (XRP.has(s)) return 'XRP';
   if (USD.has(s)) return 'USD';
-  if (EUR.has(s)) return 'EUR';
-  return 'other';
+  return currencyNamed(s) ?? 'other';
+}
+
+/**
+ * The same by its address where the app knows that, for anyone can call a token USDC or EURC: a coin of a currency and
+ * what the list of tokens says of it. A token no list has goes by its name, unless that is one everybody knows or that of
+ * a dollar.
+ */
+export function assetOfToken(chainId: string | undefined, address: string | undefined, symbol: string): Asset {
+  if (!address) return assetOf(symbol);
+  const currency = currencyAt(chainId, address);
+  if (currency) return currency;
+  const listed = listedToken(chainId, address);
+  if (listed?.kind === 'stable') return 'USD';
+  if (listed) {
+    const asset = assetOf(listed.symbol);
+    // (a dollar the list calls no stablecoin lost it, or earns interest)
+    return !isCurrency(asset) || SAVED_USD.has(listed.symbol.toUpperCase()) ? asset : 'other';
+  }
+  if (isStranger(chainId, address, symbol)) return 'other';
+  const asset = assetOf(symbol);
+  // no name makes a currency: a coin called USDM had a pool of 20 million dollars on Ethereum, 6.5 billion pieces of one
+  // wallet (on Solana every other currency is known by its mint, but the dollars are too many for a list)
+  return !isCurrency(asset) || (asset === 'USD' && listedDollar(chainId, address) === undefined) ? asset : 'other';
 }
 
 /** Tokens of a DefiLlama symbol ("WETH-USDC", sometimes with spaces or "/"). */
@@ -545,9 +579,16 @@ const DEX_NAMES: Record<string, string> = {
   'orca-dex': 'Orca',
   'meteora-dlmm': 'Meteora',
   'raydium-amm': 'Raydium',
+  'aerodrome-slipstream': dexInfo('aerodrome').name,
+  'velodrome-v3': dexInfo('velodrome').name,
 };
 
-/** DefiLlama's slugs of the DEXes the bot can manage (the older Aerodrome and Velodrome have other contracts). */
+/**
+ * DefiLlama's slugs of the DEXes the bot can manage. Not the first Aerodrome's and Velodrome's: DefiLlama names neither the
+ * address of a pool nor which of Aerodrome's three factories it is of, and its APRs are far too low (31.12.2026: 1.4 % for
+ * WETH/USDC, whose fees of a day are 13.5 % a year at KyberSwap). Their pools come from the app's own directory and from
+ * KyberSwap.
+ */
 const BOT_SLUGS: Record<string, DexId> = {
   'aero-slipstream': 'aero',
   'uniswap-v3': 'uniswap-v3',
@@ -570,6 +611,8 @@ const BOT_SLUGS: Record<string, DexId> = {
   'hybra-v4': 'hybra',
   'supernova-cl': 'supernova-cl',
   'alandale-v3': 'alandale',
+  communityv3: 'community-v3',
+  'agni-finance': 'agni',
   up: 'up',
   fables: 'fables',
 };
@@ -616,7 +659,7 @@ const CHAIN_SEARCH_WORDS: Record<string, string> = {
 
 /**
  * The DEX adapter of the bot that can manage a position in this pool: the concentrated pools of the new Aero
- * (Metadex Slipstream, "aero-slipstream"; the older Aerodrome and Velodrome deployments have other contracts),
+ * (Metadex Slipstream, "aero-slipstream"; not those of the first Aerodrome and Velodrome, see BOT_SLUGS),
  * Uniswap V3 and V4, PancakeSwap V3, SushiSwap V3, Camelot V3 (Algebra), Pharaoh V3, Blackhole CLMM and Thena Integral
  * (Algebra Integral), each on the chains the app has its contracts for. Uniswap V4 pools whose hook sets the fee
  * (DefiLlama: "Dynamic fee (hook)", "… (hook)") are not for the bot from this source: it names neither the pool's
@@ -722,13 +765,13 @@ export function classify(
   const funds = inOrder ? found : tokens.map(() => undefined);
   const stocks = (addresses ?? []).map((address, index) => !found[index] && isStock(address));
   const stockAt = (index: number) => inOrder && stocks[index] === true;
-  const assets = tokens.map((token, index) => (funds[index] || stockAt(index) ? 'other' : assetOf(token)));
+  const assets = tokens.map((token, index) => (funds[index] || stockAt(index) ? 'other' : inOrder ? assetOfToken(chainId, addresses[index], token) : assetOf(token)));
   const categories: PoolCategory[] = [];
   // crypto: a coin that is no stablecoin, fund or stock (also when the addresses are missing or out of order)
   // (addresses out of order with a fund or stock among them: only the coins the symbol names surely)
   const unsure = !inOrder && (found.some(Boolean) || stocks.some(Boolean));
-  if (assets.some((asset, index) => asset !== 'USD' && asset !== 'EUR' && !funds[index] && !stockAt(index) && !(unsure && asset === 'other'))) categories.push('crypto');
-  if (assets.every((asset) => asset === 'USD' || asset === 'EUR')) categories.push('stable');
+  if (assets.some((asset, index) => !isCurrency(asset) && !funds[index] && !stockAt(index) && !(unsure && asset === 'other'))) categories.push('crypto');
+  if (assets.every(isCurrency)) categories.push('stable');
   if (stocks.some(Boolean)) categories.push('stock');
   for (const fund of found) {
     const category = fund && rwaPoolCategory(fund.kind);
@@ -738,7 +781,7 @@ export function classify(
     const fund = funds[index];
     if (fund) return RWA_LABELS[fund.kind];
     if (stockAt(index)) return 'Aktie';
-    if (asset === 'USD' || asset === 'EUR') return categories.includes('stable') ? asset : 'Stable';
+    if (asset === 'USD') return categories.includes('stable') ? asset : 'Stable';
     return asset === 'other' ? 'Andere' : asset;
   };
   const labels = [...new Set(assets.map(label))].sort(kindOrder);
@@ -756,9 +799,14 @@ export function classifySolana(symbol: string, mints: readonly string[]): { cate
   return classify(symbol, undefined, mints, rwaTokenOnSolana, (mint) => solanaStock(mint) !== undefined);
 }
 
+/** "WETH/USDC": the names two tokens give themselves, which can be anything (a line of advertising, a slash). */
+export function pairName(symbols: readonly string[]): string {
+  return symbols.map((symbol) => tokenName(symbol).replaceAll('/', '-')).join('/');
+}
+
 /** SOL is wrapped in every pool of Solana; the sources write "WSOL" or "SOL", the app one of them. */
 export function solanaPairName(symbols: readonly string[]): string {
-  return symbols.map((symbol) => (symbol === 'WSOL' ? 'SOL' : symbol)).join('/');
+  return pairName(symbols.map((symbol) => (symbol === 'WSOL' ? 'SOL' : symbol)));
 }
 
 /** Names, categories and kind of a pool again, with the rules of now (a list or favourite saved by an older app). */
@@ -769,7 +817,7 @@ export function reclassify(saved: FinderPool): FinderPool {
   return kind ? { ...pool, ...kind } : pool;
 }
 
-const KIND_ORDER = ['BTC', 'ETH', 'XRP', 'Aktie', 'Gold', 'Silber', 'Platin', 'Öl', 'Rohstoff', 'Index', 'ETF', 'EUR', 'USD', 'Stable', 'Andere'];
+const KIND_ORDER = ['BTC', 'ETH', 'XRP', 'Aktie', 'Gold', 'Silber', 'Platin', 'Öl', 'Rohstoff', 'Index', 'ETF', ...CURRENCY_CODES.filter((code) => code !== 'USD'), 'USD', 'Stable', 'Andere'];
 function kindOrder(a: string, b: string): number {
   return KIND_ORDER.indexOf(a) - KIND_ORDER.indexOf(b);
 }
@@ -788,8 +836,8 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
     if (!onSolana && (!isEvm(pool) || !isDex(pool.project))) continue;
     const tvl = finite(pool.tvlUsd);
     if (tvl === undefined || tvl < MIN_TVL_USD) continue;
-    // Orca, Raydium: DefiLlama counts the whole swap fee, the liquidity gets a part of it (SOLANA_LP_SHARE)
-    const lpPart = onSolana ? SOLANA_LP_SHARE[onSolana] : 1;
+    // Orca, Raydium: DefiLlama counts the whole swap fee, the liquidity gets a part of it (Meteora's are that part)
+    const lpPart = onSolana && onSolana !== 'meteora' ? SOLANA_LP_SHARE[onSolana] : 1;
     const apyBase = scaled(finite(pool.apyBase), lpPart);
     // Hybra: the rewards at what redeeming the rHYBR gives (HYBRA_REDEEM_SHARE)
     const hybra = pool.project.toLowerCase() === 'hybra-v4';
@@ -817,7 +865,7 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
       chainId: appChainId(pool.chain),
       project: pool.project,
       dex: dexName(pool.project),
-      pair: onSolana ? solanaPairName(tokensOf(pool.symbol)) : tokensOf(pool.symbol).join('/'),
+      pair: (onSolana ? solanaPairName : pairName)(tokensOf(pool.symbol)),
       tokens,
       poolMeta: pool.poolMeta ?? undefined,
       ...poolKeyOf(pool.poolMeta),
@@ -852,10 +900,11 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
 
 /**
  * What the liquidity gets of the swap fee on Solana, read from the DEXes' APIs on 23.12.2026: Orca keeps 13 %, Raydium
- * 16 % (12 % protocol, 4 % fund). DefiLlama's fee APRs there are the whole fee over the TVL (volume times fee gives them
- * exactly in the median of 200 and 523 pools); Meteora's are already without its protocol's part.
+ * 16 % (12 % protocol, 4 % fund), Meteora a tenth (31.12.2026). DefiLlama's fee APRs are the whole fee over the TVL at
+ * the first two (volume times fee gives them exactly in the median of 200 and 523 pools); Meteora's are already without
+ * its part.
  */
-export const SOLANA_LP_SHARE: Record<SolanaClmmDex, number> = { orca: 0.87, raydium: 0.84, meteora: 1 };
+export const SOLANA_LP_SHARE: Record<SolanaClmmDex, number> = { orca: 0.87, raydium: 0.84, meteora: 0.9 };
 
 /**
  * Hybra pays rHYBR, which the bot redeems for HYBR at rHYBR's conversion rate (fixedConversionRate, 80 % since the
@@ -1047,6 +1096,8 @@ export interface PoolFilter {
   chain?: string;
   /** Name of the DEX (FinderPool.dex); undefined: all. */
   dex?: string;
+  /** Only pools of stablecoins with a coin of this currency ("CHF"); of dollars alone for "USD", nearly every pool has one. */
+  currency?: string;
   minTvlUsd?: number;
   /** Only pools the bot can manage. */
   botOnly?: boolean;
@@ -1087,11 +1138,32 @@ function matches(pool: FinderPool, words: readonly string[], also: string): bool
   const text = `${pool.dex} ${pool.project} ${pool.chain} ${CHAIN_SEARCH_WORDS[pool.chainId ?? ''] ?? ''} ${pool.kind} ${pool.poolMeta ?? ''}`.toUpperCase();
   const addresses = [...(pool.tokens ?? []), pool.address ?? ''].map((address) => address.toUpperCase());
   return words.every((word) =>
-    // the address of a token or of the pool (or its start, at least 0x and 6 characters)
+    // the address of a token or of the pool (or its start, at least 0x and 6 characters; on Solana the whole one)
     /^0X[0-9A-F]{6,64}$/.test(word)
       ? addresses.some((address) => address.startsWith(word))
-      : tokens.some((token) => token.includes(word)) || text.includes(word) || (also !== '' && matchesWords(also, [word.toLowerCase()])),
+      : /^[1-9A-Z]{32,44}$/.test(word)
+        ? addresses.includes(word)
+        : tokens.some((token) => token.includes(word)) || text.includes(word) || (also !== '' && matchesWords(also, [word.toLowerCase()])),
   );
+}
+
+/** The currencies of a pool of stablecoins, by their codes ("CHF/USD"); none for any other pool. */
+export function currenciesOf(pool: Pick<FinderPool, 'categories' | 'kind'>): string[] {
+  return pool.categories.includes('stable') ? [...new Set(pool.kind.split('/'))].filter(isCurrency) : [];
+}
+
+const inCurrency = (pool: FinderPool, currency: string): boolean => {
+  const own = currenciesOf(pool);
+  return currency === 'USD' ? own.length === 1 && own[0] === 'USD' : own.includes(currency);
+};
+
+/** The currencies pools of stablecoins are in and how many pools each has (as PoolFilter.currency finds them), in the order of the app. */
+export function currencyCounts(pools: readonly FinderPool[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const code of CURRENCY_CODES) counts.set(code, 0);
+  for (const pool of pools) for (const code of currenciesOf(pool)) if (inCurrency(pool, code)) counts.set(code, counts.get(code)! + 1);
+  for (const [code, count] of counts) if (!count) counts.delete(code);
+  return counts;
 }
 
 /** The pools of a group, best first. Sorting by the 30-day mean puts steady pools before short spikes. */
@@ -1112,6 +1184,7 @@ export function rankPools(pools: readonly FinderPool[], filter: PoolFilter): Fin
         (!filter.holding || holds(pool, filter.holding)) &&
         (!filter.chain || pool.chain === filter.chain) &&
         (!filter.dex || pool.dex === filter.dex) &&
+        (!filter.currency || inCurrency(pool, filter.currency)) &&
         pool.tvlUsd >= (filter.minTvlUsd ?? 0) &&
         (!filter.botOnly || pool.bot !== undefined || pool.solana !== undefined) &&
         matches(pool, words, (words.length && filter.wordsOf?.(pool)) || ''),
@@ -1145,6 +1218,10 @@ export function keepBest(pools: readonly FinderPool[], perGroup = 100): FinderPo
   }
   for (const tag of Object.keys(TAG_NAMES) as PoolTag[]) {
     for (const pool of rankPools(pools, { group: 'all', tag, sort: 'score' }).slice(0, perGroup)) kept.set(pool.id, pool);
+  }
+  // (few pools are in francs or pounds: among all stablecoins they would not be the best of any order)
+  for (const currency of currencyCounts(pools).keys()) {
+    for (const pool of rankPools(pools, { group: 'stable', currency, sort: 'tvl' }).slice(0, perGroup)) kept.set(pool.id, pool);
   }
   return [...kept.values()];
 }
@@ -1197,10 +1274,7 @@ export function earningPools(pools: readonly FinderPool[]): EarningPool[] {
     .map((pool) => ({
       pool,
       apr: comparableApy(pool),
-      stable: tokensOf(pool.pair).some((symbol) => {
-        const asset = assetOf(symbol);
-        return asset === 'USD' || asset === 'EUR';
-      }),
+      stable: tokensOf(pool.pair).some((symbol, index) => ['USD', 'EUR'].includes(assetOfToken(pool.solana ? undefined : pool.chainId, pool.tokens?.[index], symbol))),
     }))
     .filter((entry) => entry.apr > 0)
     .sort((a, b) => b.apr - a.apr || b.pool.tvlUsd - a.pool.tvlUsd);
@@ -1351,6 +1425,8 @@ export function betterPool(
 export interface SolanaPoolRef {
   dex: SolanaClmmDex;
   mints: readonly [string, string];
+  /** The pool itself: an entry with this address is surely the position's. */
+  address?: string;
   /** Fee in millionths (Orca, Raydium). */
   feeRate?: number;
   /** Meteora: the step between two bins. */
@@ -1361,8 +1437,8 @@ export interface SolanaPoolRef {
 
 /**
  * Like `betterPool` on Solana: another pool of the pair on Orca, Raydium or Meteora that paid clearly more (30-day
- * mean). DefiLlama names no fee for Orca's pools: with several of the pair the position's own is not known, and there
- * is nothing to compare with.
+ * mean). DefiLlama names neither address nor fee of Orca's pools: with several of the pair and no directory of pools the
+ * position's own is not known, and there is nothing to compare with.
  */
 export function betterSolanaPool(pools: readonly FinderPool[], ref: SolanaPoolRef, minTvlUsd = 250_000, minPoints = 5): { current: FinderPool; better: FinderPool } | undefined {
   const current = findSolanaPool(pools, ref);
@@ -1387,7 +1463,11 @@ function solanaPairPools(pools: readonly FinderPool[], ref: SolanaPoolRef): Find
 
 /** The finder's entry of a position's pool on Solana, if it can be told from the others of the pair. */
 export function findSolanaPool(pools: readonly FinderPool[], ref: SolanaPoolRef): FinderPool | undefined {
-  const same = solanaPairPools(pools, ref).filter((pool) => pool.solana === ref.dex);
+  const all = solanaPairPools(pools, ref).filter((pool) => pool.solana === ref.dex);
+  const named = ref.address ? all.find((pool) => pool.address === ref.address) : undefined;
+  if (named) return named;
+  // (one with another address is another pool)
+  const same = ref.address ? all.filter((pool) => !pool.address) : all;
   const own = same.filter((pool) =>
     ref.dex === 'meteora' ? ref.binStep !== undefined && meteoraBinStep(pool) === ref.binStep : pool.fee !== undefined && ref.feeRate !== undefined && pool.fee === ref.feeRate,
   );

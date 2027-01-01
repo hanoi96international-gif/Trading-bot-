@@ -56,11 +56,14 @@ await build({
   logLevel: 'warning',
 });
 // esbuild lowers new syntax to the target, but not new built-in functions: older WebViews do not have these
+// (src/app/old-webview.ts adds the two the app uses that are newer than its target, in the app's own page only)
+const TOO_NEW = [
+  'structuredClone(', '.at(', '.findLast(', '.findLastIndex(', 'Object.hasOwn(', 'Object.groupBy(', 'Map.groupBy(', 'Array.fromAsync(', 'Promise.any(',
+  'Promise.withResolvers(', '.toSorted(', '.toReversed(', '.toSpliced(', 'new WeakRef(', 'AbortSignal.any(', '.checkVisibility(', '.isWellFormed(', 'Intl.Segmenter',
+];
 for (const file of ['app.js', 'inpage.js', 'guard.js']) {
   const code = readFileSync(join(out, file), 'utf8');
-  const tooNew = ['structuredClone(', '.at(', '.findLast(', '.findLastIndex(', 'Object.hasOwn(', 'Array.fromAsync('].filter((api) =>
-    code.includes(api),
-  );
+  const tooNew = [...TOO_NEW, ...(file === 'app.js' ? [] : ['.replaceAll(', '.replaceChildren('])].filter((api) => code.includes(api));
   if (tooNew.length) throw new Error(`${file} nutzt Funktionen, die ältere WebViews nicht kennen: ${tooNew.join(', ')}`);
 }
 for (const file of ['index.html', 'style.css', 'check.js']) cpSync(join(root, 'web', file), join(out, file));

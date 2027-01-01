@@ -66,7 +66,10 @@ test('only aero.xyz and its subdomains over https get the wallet', async () => {
   assert.equal(answer.result, undefined);
 });
 
-test('the pages with the wallet are the same in the app and in the browser (BrowserPane.java), and every DEX is one', () => {
+/** DEXes whose page has to ask first: nobody says who runs it (CommunityV3), nobody has looked at it (Agni), or thieves had it twice. */
+const ASK_FIRST: readonly string[] = ['community-v3', 'agni', 'aerodrome', 'aerodrome-2', 'aerodrome-3', 'velodrome'];
+
+test('the pages with the wallet are the same in the app and in the browser (BrowserPane.java), and every DEX has one of them but those whose page asks first', () => {
   const java = readFileSync(new URL('../android/app/src/main/java/de/aerobot/rebalancer/BrowserPane.java', import.meta.url), 'utf8');
   const origins = [...java.slice(java.indexOf('ORIGINS ='), java.indexOf('EVERYWHERE')).matchAll(/"(https:[^"]+)"/g)].map((match) => match[1]!.replace('*.', 'app.'));
   assert.ok(origins.length >= 40, String(origins.length));
@@ -74,7 +77,10 @@ test('the pages with the wallet are the same in the app and in the browser (Brow
   const hosts = [...java.slice(java.indexOf('static boolean isWalletSite'), java.indexOf('private boolean hasWallet')).matchAll(/host\.equals\("([^"]+)"\)/g)].map((match) => `https://${match[1]}`);
   for (const host of hosts) assert.ok(isWalletOrigin(host) && origins.includes(host), host);
   assert.equal(new Set(hosts).size + 1, new Set(origins).size, 'und die Seiten unter aero.xyz');
-  for (const dex of Object.values(DEXES)) assert.ok(origins.includes(new URL(dex.url).origin), dex.name);
+  for (const dex of Object.values(DEXES)) {
+    const { origin } = new URL(dex.url);
+    assert.deepEqual([origins.includes(origin), isWalletOrigin(origin)], Array(2).fill(!ASK_FIRST.includes(dex.id)), dex.id);
+  }
 });
 
 test('accounts: the wallet of the app, none before it is set up', async () => {

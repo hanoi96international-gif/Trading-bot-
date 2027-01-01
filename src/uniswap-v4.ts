@@ -19,6 +19,7 @@ import {
   V4_QUOTER_ABI,
   V4_STATE_VIEW_ABI,
 } from './abis.ts';
+import { chainInfo } from './chains.ts';
 import { PERMIT2 } from './dexes.ts';
 
 const coder = AbiCoder.defaultAbiCoder();
@@ -72,6 +73,22 @@ function listedKey(poolId: string): PoolKey | undefined {
   return poolIdOf(key) === poolId ? key : undefined;
 }
 
+/**
+ * The key of a pool from its parts and its two tokens, of which a list may name the wrapped coin (`weth`) where the pool
+ * has the native one; undefined where neither hashes to its id.
+ */
+export function keyOfParts(poolId: string, [a, b]: readonly [string, string], { fee, tickSpacing, hooks }: { fee: number; tickSpacing: number; hooks: string }, weth?: string): PoolKey | undefined {
+  return nativePairs(a, b, weth)
+    .map(([x, y]) => pairKey(x, y, fee, tickSpacing, hooks))
+    .find((key) => poolIdOf(key).toLowerCase() === poolId);
+}
+
+/** Two tokens as a list names them, and with the native coin where it names the wrapped one. */
+export function nativePairs(a: string, b: string, weth?: string): [string, string][] {
+  const native = (token: string) => (weth && token.toLowerCase() === weth.toLowerCase() ? ZeroAddress : token);
+  return [[a, b], [native(a), native(b)]];
+}
+
 export function keyFromResult(value: { currency0: string; currency1: string; fee: bigint | number; tickSpacing: bigint | number; hooks: string }): PoolKey {
   return {
     currency0: getAddress(value.currency0),
@@ -123,6 +140,12 @@ export function hookProblem(hooks: string): string | undefined {
     'Auszahlungen mitredet. Solche Pools verwaltet der Bot nicht: der Hook könnte Token einbehalten oder eine Auszahlung sperren.'
   );
 }
+
+/**
+ * True for a pool with the chain's own coin where nothing wraps that (Arc): the wallet holds the same dollars as the
+ * token USDC, and the position manager cannot turn one into the other. Its pools with the token are ordinary ones.
+ */
+export const isUnwrappable = (chainId: string, key: Pick<PoolKey, 'currency0'>): boolean => isNativeCurrency(key.currency0) && chainInfo(chainId)?.gasToken !== undefined;
 
 /** A swap in a pool whose hook takes a part may cost this much in all (fee and hook, in millionths), else the bot does not swap there. */
 export const MAX_HOOK_SWAP_COST_PIPS = 30_000;
@@ -474,6 +497,11 @@ export interface V4SwapInput {
   hopPrice?: boolean;
   /** A signed Permit2 allowance for the router (PERMIT2_PERMIT before the swap) instead of an approval transaction. */
   permit?: SignedPermit;
+  /**
+   * Pays first and swaps what arrived: a token that keeps part of every transfer (a tax) brings the pool less than the
+   * amount, and the usual order (swap, then pay what is owed) ends with a debt nobody pays (CurrencyNotSettled).
+   */
+  settleFirst?: boolean;
 }
 
 const SWAP_SINGLE_TYPE = `tuple(${KEY_TYPE} poolKey, bool zeroForOne, uint128 amountIn, uint128 amountOutMinimum, bytes hookData)`;
@@ -500,13 +528,19 @@ export function swapData(input: V4SwapInput): string {
   const { key, zeroForOne } = input;
   const native = isNativeCurrency(key.currency0);
   const [currencyIn, currencyOut] = zeroForOne ? [key.currency0, key.currency1] : [key.currency1, key.currency0];
-  const swap = new ActionList().add(
+  // (the gas coin itself has no tax)
+  const settleFirst = input.settleFirst === true && !(native && zeroForOne);
+  const swap = new ActionList();
+  if (settleFirst) swap.add(ACTIONS.SETTLE, ['address', 'uint256', 'bool'], [currencyIn, input.amountIn, true]);
+  // an amount of 0 (OPEN_DELTA) is all that was paid in
+  const amountIn = settleFirst ? OPEN_DELTA : input.amountIn;
+  swap.add(
     ACTIONS.SWAP_EXACT_IN_SINGLE,
     [input.hopPrice ? SWAP_SINGLE_HOP_PRICE_TYPE : SWAP_SINGLE_TYPE],
     [
       input.hopPrice
-        ? [keyTuple(key), zeroForOne, input.amountIn, input.amountOutMinimum, 0n, '0x']
-        : [keyTuple(key), zeroForOne, input.amountIn, input.amountOutMinimum, '0x'],
+        ? [keyTuple(key), zeroForOne, amountIn, input.amountOutMinimum, 0n, '0x']
+        : [keyTuple(key), zeroForOne, amountIn, input.amountOutMinimum, '0x'],
     ],
   );
   const commands: number[] = [];
@@ -523,15 +557,13 @@ export function swapData(input: V4SwapInput): string {
     commands.push(COMMANDS.V4_SWAP);
     inputs.push(swap.encode());
   } else if (native) {
-    swap
-      .add(ACTIONS.SETTLE_ALL, ['address', 'uint256'], [currencyIn, input.amountIn])
-      .add(ACTIONS.TAKE, ['address', 'address', 'uint256'], [ZeroAddress, ADDRESS_THIS, OPEN_DELTA]);
+    if (!settleFirst) swap.add(ACTIONS.SETTLE_ALL, ['address', 'uint256'], [currencyIn, input.amountIn]);
+    swap.add(ACTIONS.TAKE, ['address', 'address', 'uint256'], [ZeroAddress, ADDRESS_THIS, OPEN_DELTA]);
     commands.push(COMMANDS.V4_SWAP, COMMANDS.WRAP_ETH);
     inputs.push(swap.encode(), coder.encode(['address', 'uint256'], [MSG_SENDER, CONTRACT_BALANCE]));
   } else {
-    swap
-      .add(ACTIONS.SETTLE_ALL, ['address', 'uint256'], [currencyIn, input.amountIn])
-      .add(ACTIONS.TAKE_ALL, ['address', 'uint256'], [currencyOut, input.amountOutMinimum]);
+    if (!settleFirst) swap.add(ACTIONS.SETTLE_ALL, ['address', 'uint256'], [currencyIn, input.amountIn]);
+    swap.add(ACTIONS.TAKE_ALL, ['address', 'uint256'], [currencyOut, input.amountOutMinimum]);
     commands.push(COMMANDS.V4_SWAP);
     inputs.push(swap.encode());
   }
@@ -614,6 +646,15 @@ export class UniswapV4 {
     return undefined;
   }
 
+  /** The contract that holds the money of all pools; asked again where it was not answered. */
+  poolManager(): Promise<string> {
+    this.manager ??= (this.npm.poolManager() as Promise<string>).catch((error: unknown) => {
+      this.manager = undefined;
+      throw error;
+    });
+    return this.manager;
+  }
+
   /** The token the wallet holds for a currency of a pool: WETH for the native coin. */
   bookToken(currency: string): string {
     return isNativeCurrency(currency) ? this.weth : getAddress(currency);
@@ -692,13 +733,11 @@ export class UniswapV4 {
   }
 
   /**
-   * Quote of a swap. V4Quoter tells no price after the swap: it is estimated from the active liquidity (exact
-   * while the swap stays in the current tick range; the swap planning quotes again anyway).
-   */
-  /**
    * Output of a swap and the price after it. The V4 quoter does not tell the price after: it comes from the marginal
    * rate of a second quote for 0.1 % more (exact across initialized ticks, which the price of one quote with the
-   * liquidity in range is not), else from the liquidity in range. `withPriceAfter` false: one quote only.
+   * liquidity in range is not), else from the liquidity in range. `withPriceAfter` false: one quote only. Where a hook
+   * takes more than MAX_HOOK_SWAP_COST_PIPS it throws a HookCostError; with `anyCost` the answer says so instead
+   * (`tooDear`: what the swap costs there), for somebody who chooses the way himself.
    */
   async quote(
     key: PoolKey,
@@ -706,7 +745,8 @@ export class UniswapV4 {
     amountIn: bigint,
     from: string,
     withPriceAfter = true,
-  ): Promise<{ amountOut: bigint; sqrtPriceX96After: bigint; hookCostPips?: number }> {
+    anyCost = false,
+  ): Promise<{ amountOut: bigint; sqrtPriceX96After: bigint; hookCostPips?: number; tooDear?: number }> {
     const poolId = poolIdOf(key);
     const quoteOf = (amount: bigint) =>
       this.quoter.quoteExactInputSingle
@@ -737,13 +777,18 @@ export class UniswapV4 {
     const hookCostPips = (probe === undefined ? undefined : spotLossPips(sqrtPriceX96, zeroForOne, small, probe)) ?? spotLossPips(sqrtPriceX96, zeroForOne, amountIn, amountOut);
     const worst = zeroForOne ? (sqrtPriceX96After < sqrtPriceX96 ? sqrtPriceX96After : sqrtPriceX96) : sqrtPriceX96After > sqrtPriceX96 ? sqrtPriceX96After : sqrtPriceX96;
     const cost = Math.max(hookCostPips ?? 0, spotLossPips(worst, zeroForOne, amountIn, amountOut) ?? 0);
-    if (cost > MAX_HOOK_SWAP_COST_PIPS) {
+    if (cost > MAX_HOOK_SWAP_COST_PIPS && !anyCost) {
       throw new HookCostError(
         `Der Hook des Pools nimmt gerade zu viel: Ein Tausch dort kostet ${(cost / 10_000).toLocaleString('de-DE', { maximumFractionDigits: 1 })} %. ` +
           `Über ${MAX_HOOK_SWAP_COST_PIPS / 10_000} % tauscht der Bot in diesem Pool nicht.`,
       );
     }
-    return { amountOut, sqrtPriceX96After, ...(hookCostPips !== undefined ? { hookCostPips } : {}) };
+    return { amountOut, sqrtPriceX96After, ...(hookCostPips !== undefined ? { hookCostPips } : {}), ...(cost > MAX_HOOK_SWAP_COST_PIPS ? { tooDear: cost } : {}) };
+  }
+
+  /** What a swap brings less than the price of the pool now promises, in pips (undefined: too small to tell). */
+  async spotLoss(key: PoolKey, zeroForOne: boolean, amountIn: bigint, amountOut: bigint): Promise<number | undefined> {
+    return spotLossPips((await this.stateView.getSlot0(poolIdOf(key))).sqrtPriceX96 as bigint, zeroForOne, amountIn, amountOut);
   }
 
   /**
@@ -756,8 +801,7 @@ export class UniswapV4 {
     const stored = Number(slot0.lpFee);
     if ((BigInt(key.hooks) & HOOK_BEFORE_SWAP_FLAG) === 0n) return stored;
     try {
-      this.manager ??= this.npm.poolManager() as Promise<string>;
-      const manager = await this.manager;
+      const manager = await this.poolManager();
       const data = BEFORE_SWAP_ABI.encodeFunctionData('beforeSwap', [manager, keyTuple(key), [true, -1_000_000n, MIN_SQRT_PRICE + 1n], '0x']);
       const answer = await this.provider.call({ to: key.hooks, from: manager, data });
       const fee = Number(BEFORE_SWAP_ABI.decodeFunctionResult('beforeSwap', answer)[2]);

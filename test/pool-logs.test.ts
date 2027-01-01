@@ -2,7 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { type Provider, id, zeroPadValue } from 'ethers';
-import { INITIALIZE, type Reach, poolsFromLogs, widestSpan } from '../scripts/pool-logs.ts';
+import { type Reach, logNodeOf, poolsFromLogs, widestSpan } from '../scripts/pool-logs.ts';
+import { INITIALIZE } from '../src/pool-birth.ts';
 
 const TOKEN = '0xe7e553cd128f0011777323a0b44a7b96ea1cb540';
 const USDG = '0xe343167631d89b6ffc58b88d6b7fb0228795491d';
@@ -139,7 +140,7 @@ test('logs: a node that lets hardly anything through does not hold up the run', 
 });
 
 test('logs: how much a node lets one search, in the words of each', async () => {
-  for (const words of ['requested range too large', 'query exceeds max block range 1000', 'exceed maximum block range: 1000', 'eth_getLogs is limited to a 1,000 range']) {
+  for (const words of ['requested range too large', 'query exceeds max block range 1000', 'exceed maximum block range: 1000', 'eth_getLogs is limited to a 1,000 range', 'ranges over 1000 blocks are not supported on free plan']) {
     const provider = { getBlockNumber: async () => 500_000, getLogs: async ({ fromBlock, toBlock }: { fromBlock: number; toBlock: number }) => {
       if (toBlock - fromBlock + 1 > 1_000) throw new Error(words);
       return [];
@@ -158,6 +159,33 @@ test('logs: a node that refuses to be asked does not make the search ten times a
   } } as unknown as Provider;
   await assert.rejects(widestSpan(provider, MANAGER, 1), /rate limited/);
   assert.equal(asked, 3);
+});
+
+test('logs: each node of a chain is asked by itself, and the one that lets the widest search is searched', async () => {
+  // Base on 31.12.2026: one node counts the requests, one gives a hundred blocks, one fifty thousand, one has a daily limit
+  const counts = new Map<Provider, number>();
+  const answers = (span: number, words = 'exceed maximum block range') => {
+    const provider = { getBlockNumber: async () => 500_000, getLogs: async ({ fromBlock, toBlock }: { fromBlock: number; toBlock: number }) => {
+      counts.set(provider, (counts.get(provider) ?? 0) + 1);
+      if (toBlock - fromBlock + 1 > span) throw new Error(words);
+      return [];
+    } } as unknown as Provider;
+    return provider;
+  };
+  const busy = answers(0, 'request limit reached');
+  const [narrow, wide, twin, spent, none] = [answers(100, 'ranges over 100 blocks are not supported on free plan'), answers(50_000), answers(50_000), answers(0, "You've reached the usage limit for your current plan."), answers(0, 'limit exceeded')];
+  assert.deepEqual(await logNodeOf(busy, [busy, narrow, wide, twin, spent, none], MANAGER, 1), { provider: wide, span: 50_000 });
+  // (nobody is asked for longer than it takes to know: the others wait for it)
+  assert.deepEqual([busy, narrow, wide, twin, spent, none].map((provider) => counts.get(provider)), [3, 5, 2, 2, 3, 5]);
+  // none answers at once: the usual one, asked again after a while
+  let asked = 0;
+  const later = { ...busy, getLogs: async () => {
+    if (++asked < 9) throw new Error('limit exceeded');
+    return [];
+  } } as unknown as Provider;
+  const patient = await logNodeOf(later, [busy, spent], MANAGER, 1);
+  assert.deepEqual([patient.provider === later, patient.span], [true, 1_000]);
+  await assert.rejects(logNodeOf(busy, [busy], MANAGER, 1), /request limit reached/);
 });
 
 test('logs: a node standing in that gives no logs at all is not the end of the chain', async () => {

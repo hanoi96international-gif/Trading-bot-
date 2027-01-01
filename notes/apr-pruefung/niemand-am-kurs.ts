@@ -34,6 +34,9 @@ for (const pool of pools) {
   const gauge = reader.gauge(pool);
   const aprs = gauge && FINDER_RANGES.map((width) => rangeApr(gauge, width, RANGE_APR_USD, false)?.toFixed(0) ?? '–').join(' / ');
   const state = gauge ? (emptyAtPrice(gauge) ? 'niemand am Kurs' : gauge.ranges[0]!.bookedApr !== undefined ? 'nach den Büchern' : `am Kurs ${gauge.ranges.at(-1)!.activeUsd} $`) : (errors.get(pool.id) ?? 'nicht gelesen');
-  console.log(`${pool.dex} ${pool.chain} ${pool.pair}`.padEnd(48), `TVL ${Math.round(pool.tvlUsd)} $`.padEnd(16), (aprs ?? '–').padEnd(30), state);
+  // (what the card says lies in it, and what the directory does)
+  const card = reader.checked(pool);
+  const money = `TVL ${Math.round(pool.tvlUsd)} $, Karte ${Math.round(card.tvlUsd)} $${card.check?.emptied ? ' (leer)' : ''}`;
+  console.log(`${pool.dex} ${pool.chain} ${pool.pair}`.padEnd(48), money.padEnd(44), (aprs ?? '–').padEnd(30), state);
 }
 process.exit(0);

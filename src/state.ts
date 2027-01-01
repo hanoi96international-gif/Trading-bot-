@@ -1,5 +1,6 @@
 import type { Earnings } from './earnings.ts';
 import type { KeptStreamLeaf } from './fables.ts';
+import type { KeptDoubt, TrustedPrices } from './price-trust.ts';
 
 export type Step = 'unstake' | 'withdraw' | 'collect' | 'swapReward' | 'swap' | 'mint' | 'increase' | 'stake' | 'claim';
 /**
@@ -98,6 +99,14 @@ export interface RebalanceState {
   budget1: string;
   tickLower?: number;
   tickUpper?: number;
+  /**
+   * Rebalance: the pool's prices (token1 per token0, whole tokens) it may put money around: the one it began at, or one
+   * further off that somebody else confirmed, up to where its own swaps moved it (src/price-trust.ts). Unset: the next
+   * one it looks at.
+   */
+  prices?: TrustedPrices;
+  /** The pool has a price others do not confirm: the rebalance waits. */
+  doubt?: KeptDoubt;
   /** How often the range had to be planned again because the price moved between swap and mint. */
   replans?: number;
   /** Times the planned range was placed again around a price that had moved next to its bound before the mint. */
@@ -114,6 +123,8 @@ export interface RebalanceState {
   failurePauses?: number;
   /** Price of the pool (token1 per token0, whole tokens) right before the swap that is out: what it cost (see Earnings.swaps). */
   swapPrice?: number;
+  /** Where that swap leaves the pool's price by its quote (a swap in the own pool). */
+  swapTo?: number;
   /** An aggregator was tried for the swap into the ratio (one try per swap): the next try goes through the own pool. */
   routeTried?: boolean;
   /** The swap did not get in with the minimal priority fee, use the node's suggestion. */
@@ -169,6 +180,19 @@ export interface HistoryEntry {
   priceUpper?: number;
   /** The position was opened anew outside this app (another device, the DEX's page); the record goes on with it. */
   elsewhere?: boolean;
+}
+
+/**
+ * When the bot put earnings back into the position for the last time: a compound, a rebalance or an increase (both take
+ * them along). Undefined where it never did, and where the position was opened anew elsewhere since: nobody knows when.
+ */
+export function lastReinvested(history: readonly Pick<HistoryEntry, 'kind' | 'at' | 'elsewhere'>[]): number | undefined {
+  for (let index = history.length - 1; index >= 0; index--) {
+    const { kind, at, elsewhere } = history[index]!;
+    if (kind === 'exit' || kind === 'decrease' || kind === 'claim') continue;
+    return elsewhere ? undefined : at;
+  }
+  return undefined;
 }
 
 /** The position the bot took over. Rebalances keep its ±percent unless a manual range is set. */
@@ -250,6 +274,7 @@ export interface BotState {
   /** Its tokens as last read. */
   pair?: KnownPair;
   start?: StartRange;
+  /** The clock of the next compound. It also starts when the app sees a position for the first time: see `lastReinvested`. */
   lastCompoundAt?: number;
   /** Reward token of the gauge (AERO), known after the first payout. */
   rewardToken?: string;
@@ -269,6 +294,8 @@ export interface BotState {
   leftover0: string;
   leftover1: string;
   outOfRangeSince?: number;
+  /** The pool's price is far beyond the range and others do not confirm it: the bot leaves the position as it is. */
+  doubt?: KeptDoubt;
   rebalance?: RebalanceState;
   /**
    * The position was closed by the bot (exit): it stays empty, the app takes it out of its list. `paid`: the tokens the

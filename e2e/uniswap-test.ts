@@ -281,7 +281,7 @@ async function inProcessBot(prefix: string, key: string, extraEnv: Record<string
 async function runCli(prefix: string, args: string[], extraEnv: Record<string, string>, until?: () => boolean) {
   const child = spawn(join(BOT, 'node_modules', '.bin', 'tsx'), ['src/index.ts', ...args], {
     cwd: BOT,
-    env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...env(extraEnv) },
+    env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', NODE_OPTIONS: `--import=${new URL('./unbekannter-markt.mjs', import.meta.url)}`, ...env(extraEnv) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
@@ -438,7 +438,7 @@ if (wanted('U3')) {
 
 // ================================================================== U4: thin pool
 if (wanted('U4')) {
-  console.log(`\n=== U4: Rebalance in einem dünnen Pool (0,05 %), der ganze Tausch schöbe den Preis aus der Range ===`);
+  console.log(`\n=== U4: dünner Pool (0,05 %): jemand schiebt nur ihn weg; dann schöbe der ganze Tausch den Preis aus der Range ===`);
   const THIN_FEE = 500;
   const THIN_SPACING = 10;
   {
@@ -476,6 +476,17 @@ if (wanted('U4')) {
   const file = join(WORK, 'u4.json');
   const lines: string[] = [];
   const bot = await inProcessBot('U4', KEYS[4]!, { ZUSTAND_DATEI: file, POSITION_ID: id.toString() }, lines);
+  // (SushiSwap's run knows no dollar: nobody names another price there, and the pool's is taken)
+  if (!SUSHI_DEX) {
+    // the pair's other pool still names the old price: the position stays as it is
+    await bot.tick();
+    await bot.tick();
+    assert.match(bot.status().priceDoubt ?? '', /^Der Preis im Pool liegt etwa \d+(,\d)? % (über|unter) dem Marktpreis$/);
+    assert.deepEqual([readState(file).rebalance, readState(file).history.length], [undefined, 0], 'der Bot wartet, bis der Preis passt');
+    assert.ok((await positionOf(id)).liquidity > 0n);
+  }
+  // that one goes there, too: on with it
+  await moveTo(market);
   for (let round = 0; round < 6; round++) {
     await bot.tick();
     const state = readState(file);
@@ -484,6 +495,7 @@ if (wanted('U4')) {
   const state = readState(file);
   assert.equal(state.history.length, 1, 'Rebalance muss fertig werden');
   assert.equal(state.rebalance, undefined);
+  assert.equal(bot.status().priceDoubt, undefined);
   assert.ok(lines.some((line) => /an die Liquidität des Pools angepasst|Der Pool ist zu dünn/.test(line)), 'Tausch angepasst');
   assert.ok(!lines.some((line) => line.includes('schon wieder verlassen')), 'kein Neuplanen nach dem eigenen Tausch');
   const next = BigInt(state.tokenId!);
@@ -499,7 +511,7 @@ if (wanted('U4')) {
   );
   assert.ok(after.total / before.total > 0.97, 'weniger als 3 % Verlust durch den dünnen Pool');
   assert.ok(after.inPosition / before.inPosition > 0.9, 'mehr als 90 % wieder in der Position');
-  ok(`U4: dünner Pool: Tausch begrenzt, Preis bleibt in der neuen Range, Rest im Wallet gemeldet (#${id} -> #${next})`);
+  ok(`U4: dünner Pool: ${SUSHI_DEX ? '' : 'nur er weggeschoben: der Bot wartet; mit dem Markt: '}Tausch begrenzt, Preis bleibt in der neuen Range, Rest im Wallet gemeldet (#${id} -> #${next})`);
 }
 
 // ================================================================== U5: claim, decrease, increase

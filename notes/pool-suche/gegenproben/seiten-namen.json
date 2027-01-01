@@ -1,0 +1,11 @@
+[
+["nichts zu Aerodrome", "if (taken) doubts.push(", "if (false) doubts.push("],
+["Unterseiten nicht", "host === name || host.endsWith(`.${name}`)", "host === name"],
+["auch fremde Endungen", "host === name || host.endsWith(`.${name}`)", "host.includes(name)"],
+["rn ist nicht m", "  [/rn/g, 'm'],\n", ""],
+["vv ist nicht w", "  [/vv/g, 'w'],\n", ""],
+["1 ist nicht l", "  [/1/g, 'l'],\n", ""],
+["vertauschte Buchstaben", "const swapped = a[i] === b[j + 1] && a[i + 1] === b[j];", "const swapped = false;"],
+["vertauscht mit irgendwas", "const swapped = a[i] === b[j + 1] && a[i + 1] === b[j];", "const swapped = true;"],
+["0 ist nicht o", "  [/0/g, 'o'],\n", ""]
+]

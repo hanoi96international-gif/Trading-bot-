@@ -10,7 +10,7 @@ import { anchorDiscriminator } from '../../src/solana/layout.ts';
 import { NATIVE_SOL, TOKEN_2022_PROGRAM, TOKEN_PROGRAM, USDC_MINT, WSOL_MINT, associatedTokenAddress } from '../../src/solana/programs.ts';
 import type { RawAccount } from '../../src/solana/rpc.ts';
 import type { Instruction } from '../../src/solana/tx.ts';
-import { WHIRLPOOL_PROGRAM, parseOrcaPool, parseOrcaPosition } from '../../src/solana/whirlpool.ts';
+import { WHIRLPOOL_PROGRAM, orcaPositionAddress, parseOrcaPool, parseOrcaPosition } from '../../src/solana/whirlpool.ts';
 import { SolanaPositions, type SolanaPositionsHooks } from '../../src/app/solana-positions.ts';
 
 export interface Fixture {
@@ -49,10 +49,13 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
   const position = parseOrcaPosition(orcaPosition.address, positionData);
   // the price falls 150 ticks below the position: all of it is token A now (or it sits in the middle of the range)
   const tick = options.inRange ? Math.floor((position.tickLower + position.tickUpper) / 2) : position.tickLower - 150;
-  const sqrt = sqrtPriceAtTick(tick, 'orca');
-  const poolView = new DataView(poolData.buffer);
-  for (let i = 0; i < 16; i++) poolData[65 + i] = Number((sqrt >> BigInt(8 * i)) & 0xffn);
-  poolView.setInt32(81, tickAtSqrtPrice(sqrt, 'orca'), true);
+  /** Somebody trades: the pool's price is at this tick from now on. */
+  const moveTo = (to: number) => {
+    const sqrt = sqrtPriceAtTick(to, 'orca');
+    for (let i = 0; i < 16; i++) poolData[65 + i] = Number((sqrt >> BigInt(8 * i)) & 0xffn);
+    new DataView(poolData.buffer).setInt32(81, tickAtSqrtPrice(sqrt, 'orca'), true);
+  };
+  moveTo(tick);
   const pool = parseOrcaPool(orcaPool.address, poolData);
   /** Position accounts by address (the fixture's and the ones the bot opens) and the NFTs in the wallet. */
   const positions = new Map<string, Uint8Array>([[orcaPosition.address, positionData]]);
@@ -76,6 +79,14 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
     crashAfter: '',
     crashed: false,
     signers: [] as (string | undefined)[],
+    /** The wallet's transactions, newest first (the search for its positions reads them). */
+    signatures: ['tx-1'],
+    /** The node gives none of them, nor the token accounts (or only the accounts not). */
+    silent: false as boolean | 'accounts',
+    /** How often the token accounts were listed: one search each. */
+    searches: 0,
+    /** Mints Jupiter has not checked. */
+    unchecked: new Set<string>(),
   };
   /** Dollar prices Jupiter names (a token without one has none). */
   const prices = new Map([[USDC_MINT, 1]]);
@@ -113,12 +124,25 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
     status: async () => ({ confirmed: true, err: null }),
     blockHeight: async () => 1,
     rentExempt: async (bytes: number) => BigInt(bytes + 128) * 2575n,
+    signatures: async (_address: string, { until, limit }: { until?: string; limit?: number }) => {
+      if (state.silent === true) throw new Error('solana-rpc.publicnode.com antwortet mit HTTP 429');
+      const to = until === undefined ? -1 : state.signatures.indexOf(until);
+      return state.signatures.slice(0, to < 0 ? limit : Math.min(to, limit ?? to)).map((signature) => ({ signature, slot: 1 }));
+    },
+    transactionAccounts: async () => [owner.address],
+    accountHeads: async (addresses: string[]) => addresses.map(() => undefined),
   };
   const wallet = {
     address: owner.address,
     rpc,
+    tokenAccounts: async () => {
+      state.searches++;
+      if (state.silent) throw new Error('solana-rpc.publicnode.com antwortet mit HTTP 429');
+      return [...nfts].filter((mint) => !sentAway.has(mint)).map((mint) => ({ mint, amount: 1n, decimals: 0, account: associatedTokenAddress(owner.address, mint, TOKEN_2022_PROGRAM) }));
+    },
     tokens: {
       known: () => undefined,
+      unchecked: (mint: string) => state.unchecked.has(mint),
       info: async () =>
         new Map([...prices].map(([mint, usdPrice]) => [mint, { mint, symbol: mint === USDC_MINT ? 'USDC' : mint.slice(0, 4), decimals: decimals(mint), program: TOKEN_PROGRAM, usdPrice, verified: true }])),
     },
@@ -253,7 +277,20 @@ export function fakeOrca(options: { inRange?: boolean } = {}) {
       }
     }
   };
-  return { owner, pool, position, state, wallet, trader, effects, positionData, positions, sentAway, priceRaw, priceUsd, prices };
+  /** On another device: the position is closed, and one with the same liquidity and range opened in the pool. */
+  const openedElsewhere = (from = position.mint): string => {
+    const [address, data] = [...positions].find(([, each]) => parseOrcaPosition('', each).mint === from)!;
+    const { address: mint } = newSolanaKeypair();
+    const opened = new Uint8Array(data);
+    opened.set(decodeBase58(mint), 40);
+    positions.delete(address);
+    nfts.delete(from);
+    positions.set(orcaPositionAddress(mint), opened);
+    nfts.add(mint);
+    state.signatures.unshift(`tx-${state.signatures.length + 1}`);
+    return mint;
+  };
+  return { owner, pool, position, state, wallet, trader, effects, positionData, positions, nfts, sentAway, openedElsewhere, moveTo, priceRaw, priceUsd, prices };
 }
 
 /** The transactions in order: `first`, then at most two top-ups (swap the rest into the ratio, put it in). */
@@ -272,7 +309,7 @@ export function botOn(
   fake: ReturnType<typeof fakeOrca>,
   storage: ReturnType<typeof memoryStorage>,
   clock: { now: number },
-  hooks: Partial<Pick<SolanaPositionsHooks, 'requester' | 'dailyLimit' | 'volatility'>> = {},
+  hooks: Partial<Pick<SolanaPositionsHooks, 'requester' | 'dailyLimit' | 'volatility' | 'succeeded' | 'market'>> = {},
 ) {
   const logs: string[] = [];
   const notes: string[] = [];

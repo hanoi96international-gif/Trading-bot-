@@ -1,5 +1,6 @@
 // Start of the app page: loads settings and key, shows the setup or the overview and runs the bot.
 // On Android the page lives in a background service, so the bot keeps running when the app is closed.
+import './old-webview.ts';
 import { positionLabel } from '../fables.ts';
 import { Questions } from './questions.ts';
 import { SolanaDappWallet } from './solana-dapp-wallet.ts';
@@ -33,8 +34,9 @@ import { PoolFinder } from './pool-finder.ts';
 import { DexPages } from './dex-pages.ts';
 import { PoolListing } from './pool-listing.ts';
 import { PoolLookup } from './pool-lookup.ts';
+import { V4Keys } from './v4-keys.ts';
 import { PoolVerifier } from '../pool-verify.ts';
-import { RwaMarket } from './rwa-market.ts';
+import { CatalogPools } from './catalog-pools.ts';
 import { StockMarket } from './stock-market.ts';
 import { JupiterAccess } from './jupiter.ts';
 import { HlFunds } from './hl-funds.ts';
@@ -227,6 +229,9 @@ function run(root: HTMLElement, platform: AppPlatform): void {
       onPayout: (payout) => ui.takePayout(payout),
       // a protection that has reached its limit: no rebalance any more, it closes the position
       guarded: (slotId) => ui.guarded(slotId),
+      // rebalanced on another device: the bots of the position follow it
+      onSuccessor: (before, now) => ui.succeeded(before, now.id, `${now.pair ? `${now.pair.symbols.join('/')} ` : ''}${now.label}`),
+      sending: (chainId) => ui.sendingOn(chainId),
       // every transaction the chain took, for the history as a table
       onTransaction: (chainId, hash, name) => ui.tracked(chainId, hash, name),
       // HyperEVM: the wallet moves to the big blocks for a transaction larger than a small block holds
@@ -270,13 +275,13 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     return hook && hook.totalPips <= MAX_HOOK_SWAP_COST_PIPS ? { ...key, hook } : key;
   };
   // the pool finder reads its list at every start of the app (and when the app comes back after a while)
-  // the live prices of the tokenized ETFs and metals (tab "Pools", switch "ETF"); their pools join the pool finder
-  // the app's own directory of pools: what was found of all sources, with the numbers of the last 24 hours
+  // the app's own directory of pools: what was found of all sources, with the numbers of the last 24 hours; without one of
+  // the day the pools the app was made with are read one by one
   const poolListing = new PoolListing(platform);
-  const rwaMarket = new RwaMarket(platform, () => ui.update(), undefined, undefined, undefined, v4Pool, poolListing);
-  // the tokenized stocks, and everything of the tab on Solana (read when the tab "ETF" is shown, kept an hour); Base
-  // itself tells what the pools there hold and, once a day, how many tokens Coinbase has made (not in the tests, whose
-  // chains have none of these tokens)
+  const catalogPools = new CatalogPools(platform, undefined, undefined, v4Pool, poolListing);
+  // the prices of the tokenized funds, metals and stocks (read when the tab "ETF" is shown, kept an hour); Base itself
+  // tells what the pools there hold and, once a day, how many tokens Coinbase has made (not in the tests, whose chains
+  // have none of these tokens)
   const baseCall = async (to: string, data: string): Promise<string> => {
     const base = new PostRpcProvider(rpcUrlOf(settings, COINBASE_CHAIN), platform.post, BigInt(COINBASE_CHAIN), { fallbacks: rpcFallbacksOf(settings, COINBASE_CHAIN), timeoutMs: 10_000 });
     try {
@@ -287,7 +292,13 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   };
   // one door to Jupiter for the whole app: it knows whether the free one is closed and how much it takes
   const jupiter = platform.request ? new JupiterAccess((request, timeoutMs) => platform.request!(request, timeoutMs), () => settings.jupiterApiKey) : undefined;
-  const stockMarket = new StockMarket({ storage: platform.storage, request: jupiter?.request }, () => ui.update(), contracts.pagePauseMs, contracts.rewardToken ? undefined : baseCall);
+  const stockMarket = new StockMarket(
+    { storage: platform.storage, request: jupiter?.request },
+    (inTurn) => (inTurn ? ui.updateInTurn() : ui.update()),
+    contracts.pagePauseMs,
+    contracts.rewardToken ? undefined : baseCall,
+    () => poolListing.counted(),
+  );
   // Hyperliquid's stock, index, ETF, commodity, currency and interest-rate markets (read when the tab "ETF" is shown,
   // kept 15 minutes)
   const hlFunds = new HlFunds(platform, () => ui.update(), contracts.pagePauseMs);
@@ -314,18 +325,22 @@ function run(root: HTMLElement, platform: AppPlatform): void {
     (provider) => new FablesLedger(provider).pools(),
     knownWeth(FABLES_CHAIN_ID),
   );
-  const poolFinder = new PoolFinder(platform, (inTurn) => (inTurn ? ui.updateInTurn() : ui.update()), rwaMarket, chainPools, v4Pool, dexPages, fablesPools, undefined, poolListing);
+  const poolFinder = new PoolFinder(platform, (inTurn) => (inTurn ? ui.updateInTurn() : ui.update()), catalogPools, chainPools, v4Pool, dexPages, fablesPools, undefined, poolListing);
   // the pools of a token or an address the user searches for, looked up and checked by the app itself
-  const poolLookup = new PoolLookup(platform, new PoolVerifier(chainReader), poolFinder, () => ui.update(), {
+  const verifier = new PoolVerifier(chainReader, (chainId, poolId, tokens, createdAt) => v4Keys.of(chainId, poolId, tokens, createdAt));
+  const v4Keys: V4Keys = new V4Keys(platform.request && ((request, timeoutMs) => platform.request!(request, timeoutMs)), (chainId) => verifier.v4On(chainId));
+  const poolLookup = new PoolLookup(platform, verifier, poolFinder, () => ui.update(), {
     provider: chainReader,
     usd: (chainId, token) => ui.tokenUsd(chainId, token),
     listed: () => poolListing.fresh(),
+    solana: (address) => ui.solanaPlace(address),
   });
   const ui: AppUi = new AppUi(root, {
     poolFinder,
     poolLookup,
     poolListing,
-    rwaMarket,
+    v4Keys,
+    catalogPools,
     hlFunds,
     stockMarket,
     jupiter,
@@ -372,7 +387,8 @@ function run(root: HTMLElement, platform: AppPlatform): void {
   const adoptMinted = async (chainId: string, tokenId: string, dex: DexId) => {
     for (let attempt = 1; ; attempt++) {
       const current = engine;
-      if (!current || current.manages(chainId, tokenId, dex)) return;
+      // (the search for the wallet's positions may have been faster: then it is taken over from there)
+      if (!current || (current.manages(chainId, tokenId, dex) && !current.cameBySearch(chainId, tokenId, dex))) return;
       try {
         const slot = await current.addPosition(chainId, tokenId, dex);
         platform.toast(`Position #${positionLabel(tokenId)} (${slot.chainName}) ist jetzt in der App. Lege dort fest, wie sie rebalanced wird.`);

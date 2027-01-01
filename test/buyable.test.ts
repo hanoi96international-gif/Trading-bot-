@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SOLANA_CHAIN } from '../src/bots.ts';
 import { BUY_KINDS, BUY_MIN_USD, type BuyableToken, assetAt, assetsOf, buyableTokens, foundCoins, nextUsMarketOpen, placeOn, placesOf, planPlace, sameCoinIn, searchBuyable, symbolOn, usMarketDay, usMarketOpen } from '../src/buyable.ts';
+import { CHAINS } from '../src/chains.ts';
+import { isStableSymbol } from '../src/prices.ts';
 import { type RwaLive, type RwaToken, rwaKey } from '../src/rwa.ts';
 
 const at = (n: number) => `0x${n.toString(16).padStart(40, 'a')}`;
@@ -17,6 +19,9 @@ test('buyable: everything of the tab "ETF" and the coins of the token list, no s
     assert.ok(tokens.every((entry, index) => index === 0 || tokens[index - 1]!.liquidityUsd >= entry.liquidityUsd), 'die größte Liquidität zuerst');
     assert.ok(!tokens.some((entry) => ['USDC', 'USDT', 'USDG'].includes(entry.symbol)), 'kein Stablecoin');
   }
+  // (Wormhole's copy of USDT on BNB Chain is no dollar of the app's lists, and still nothing to save in; FRAX is the
+  // renamed shares of the project, its dollar is called frxUSD since)
+  for (const { id } of CHAINS) assert.deepEqual(buyableTokens(id).filter(({ symbol }) => isStableSymbol(symbol)).map(({ address }) => address), id === '1' ? ['0x3432B6A60D23Ca0dFCa7761B7ab56459D9C964D0'] : [], id);
 });
 
 test('buyable: the search takes every word, the ticker itself first, and the kind', () => {

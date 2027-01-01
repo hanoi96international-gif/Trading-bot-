@@ -32,7 +32,7 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
   Stablecoins stehen jetzt selbst darin, und HyperEVM ist dabei. Eine eigene Adresse geht weiter über die Suche. Gekaufte Token zeigt die Wallet danach im Guthaben. Schon beim Tippen fragt die App den Kurs ab und zeigt, was
   herauskommt (ab 1.15.1 auch in Dollar, dahinter der Unterschied zum Einsatz in Prozent: Poolgebühr und
   Preiswirkung), was mindestens herauskommt (auch in Dollar), den Kurs, das geschätzte Gas, den besten Weg und alle
-  verglichenen Wege mit ihrem Gas. Gewählt wird der Weg, der **nach Abzug des Gases** am meisten bringt; bringt ein
+  verglichenen Wege mit ihrem Gas (**ab 2.3.3** zum Antippen, siehe unten). Von selbst nimmt sie den Weg, der **nach Abzug des Gases** am meisten bringt; bringt ein
   anderer Weg vor Gas etwas mehr, sagt eine Zeile darunter, warum er trotzdem nicht gewählt ist (sein Gas kostet mehr,
   als er mehr bringt). Die Dollarwerte kommen aus den Kursen der Wallet. Der runde Knopf dazwischen dreht die Richtung
   um. „Tauschen“ zeigt dann die Zusammenfassung zum Bestätigen. Unter dem Formular stehen die
@@ -62,6 +62,28 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
   Token ohne Logo bekommt ein Zeichen (Ξ, $, ₮, ◈, €, ₿) oder seinen Anfangsbuchstaben.
 - **Letzte Transaktionen** (ab 1.7.0): Überweisungen, Tausche, Bridges und neue Positionen aus der App mit Status;
   antippen öffnet den Block-Explorer. Sie liegen nur auf dem Handy (höchstens 50).
+
+## Tauschen: den Weg selbst wählen, und warum ein Tausch scheitert (ab 2.3.3)
+
+- **Alle Wege stehen zur Auswahl.** Unter dem Betrag steht „Weg wählen“ mit bis zu fünf direkten Pools, Wegen über einen Zwischen-Token,
+  KyberSwap und Velora. Der beste ist wie bisher vorgewählt und trägt „bester Weg“. Tippst du einen anderen an, rechnet das ganze Formular mit
+  ihm weiter. In jeder Zeile steht, was ankommt, wie viel das weniger ist als beim besten Weg (in Dollar und Prozent, nach Gas) und was das
+  Gas kostet. Deine Wahl bleibt, wenn du den Betrag änderst; mit einem anderen Token fängt sie neu an.
+- **„Geprobt“** heißt: Die App hat den Tausch mit deiner Wallet an der Chain durchgespielt, ohne etwas zu senden und ohne Kosten. Der Betrag ist
+  also der, der wirklich ankommt, auch bei Pools mit Hook und bei Token, die bei jeder Überweisung einen Teil einbehalten. Bei zwei bekannten
+  Token über KyberSwap oder Velora steht das Wort nicht da: Dort rechnen deren Angebote genau genug, geprobt wird erst vor dem Senden.
+- **Wege, die nicht gehen,** stehen zugeklappt darunter, mit dem Grund („der Hook des Pools lehnt ab“, „kein Weg“, „antwortet gerade nicht“).
+- **Pools mit Hook:** Was ein Tausch dort kostet, steht in der Zeile. Über 3 % ist es gelb, und die App nimmt so einen Weg nie von selbst; von Hand
+  geht er, zum Beispiel um einen solchen Token wieder loszuwerden. Bisher zeigte die App dort gar keinen Weg. Ebenso neu: Pools, deren Hook nur
+  die Preisabfrage ablehnt, und Token mit Steuer in Pools von Uniswap V4. Die Bots bleiben bei ihren Grenzen.
+- **Vor jedem Senden probt die App noch einmal,** auch vor der Freigabe. Ginge der Tausch schief, sendet sie nichts und bezahlt nichts. Dann öffnet sich
+  „Der Tausch ging nicht“ mit dem Grund und den übrigen Wegen, der nächstbeste ist vorgewählt. Vorher kostete ein solcher Versuch oft schon das
+  Gas der Freigabe.
+- **Lässt sich der Token wieder verkaufen?** Bei Token, die keine Liste der App kennt, spielt sie auch den Rückweg durch. Geht er nicht, oder
+  brächte er weniger als die Hälfte zurück, steht das groß da, und die App nimmt keinen Weg von selbst: Das ist sehr wahrscheinlich eine Falle.
+- **Schneller:** Ein Angebot auf Base steht nach etwa 1,5 Sekunden da, vorher waren es 5 bis 7. Nur das erste nach dem Öffnen der App dauert noch einige Sekunden.
+- **Dieselbe Auswahl** hast du bei „Mit einem anderen Token bezahlen“ und auf [Solana](solana.md). Auf HyperCore gibt es nur einen Weg
+  (das Orderbuch) und bei der Bridge nur Relay.
 
 ## Mehrere Konten, neue Wallet, Adressbuch, Scanner (ab 2.0.0)
 

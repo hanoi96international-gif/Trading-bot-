@@ -1,0 +1,6 @@
+[
+["Gauge gefragt", ", gaugeOf: async () => ZeroAddress };", "};"],
+["klassisches Gauge mitgenommen", "return { ...rest, id, name, gauges: false,", "return { ...UP_ADAPTER, id, name, gauges: false,"],
+["feste Gebühr", "gauges: false, dynamicFee: true, gaugeOf", "gauges: false, gaugeOf"],
+["Staken an", "return { ...rest, id, name, gauges: false,", "return { ...rest, id, name, gauges: true,"]
+]

@@ -1,0 +1,7 @@
+[
+ [
+  "Pool mit 0 $",
+  "    if (isUnpriced(pair)) continue;\n",
+  ""
+ ]
+]

@@ -1,0 +1,5 @@
+[
+ ["Auszahlungen zählen", "    if (kind === 'exit' || kind === 'decrease' || kind === 'claim') continue;\n", ""],
+ ["anderswo zählt", "    return elsewhere ? undefined : at;", "    return at;"],
+ ["der erste statt der letzte", "for (let index = history.length - 1; index >= 0; index--) {", "for (let index = 0; index < history.length; index++) {"]
+]

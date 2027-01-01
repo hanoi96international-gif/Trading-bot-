@@ -1,0 +1,7 @@
+[
+ [
+  "Pools von Solana unbekannt",
+  "if (chainId === RWA_SOLANA) return this.pools.some((pool) => pool.solana && pool.address === address);",
+  ""
+ ]
+]

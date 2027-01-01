@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type ListedToken, LISTED_KINDS, LISTED_KIND_NAMES, issuerName, listedToken, listedTokens, searchListed } from '../src/token-list.ts';
+import { CURRENCIES } from '../src/currencies.ts';
+import { type ListedToken, LISTED_GROUPS, LISTED_GROUP_NAMES, issuerName, listedGroup, listedToken, listedTokens, searchListed } from '../src/token-list.ts';
 import { TOKEN_LIST } from '../src/token-list-data.ts';
 
 const token = (symbol: string, name: string, overrides: Partial<ListedToken> = {}): ListedToken => ({
@@ -40,7 +41,7 @@ test('search of the token list: the symbol first, then its beginning, then the n
 test('the generated token list: real addresses, every kind named, the most liquid first', () => {
   assert.equal(issuerName('xstocks'), 'xStocks');
   assert.equal(issuerName(''), undefined);
-  for (const kind of LISTED_KINDS) assert.ok(LISTED_KIND_NAMES[kind]);
+  for (const group of LISTED_GROUPS) assert.ok(LISTED_GROUP_NAMES[group]);
   for (const [chainId, rows] of Object.entries(TOKEN_LIST)) {
     const tokens = listedTokens(chainId);
     assert.equal(tokens.length, rows.length);
@@ -50,7 +51,10 @@ test('the generated token list: real addresses, every kind named, the most liqui
       assert.ok(!seen.has(entry.address), `${entry.symbol} doppelt auf ${chainId}`);
       seen.add(entry.address);
       assert.ok(entry.decimals === undefined || (Number.isInteger(entry.decimals) && entry.decimals >= 0 && entry.decimals <= 36));
-      assert.ok(LISTED_KINDS.includes(entry.kind));
+      assert.ok(LISTED_GROUPS.includes(listedGroup(entry)));
+      // (a coin of another currency is a stablecoin, but never one of dollars)
+      assert.equal(listedGroup(entry), entry.currency ? 'currency' : entry.kind);
+      if (entry.currency) assert.ok(entry.kind === 'stable' && CURRENCIES[entry.currency] && entry.currency !== 'USD', `${entry.symbol} auf ${chainId}`);
       if (index) assert.ok(tokens[index - 1]!.liquidityUsd >= entry.liquidityUsd);
       assert.equal(listedToken(chainId, entry.address.toLowerCase()), entry);
     });

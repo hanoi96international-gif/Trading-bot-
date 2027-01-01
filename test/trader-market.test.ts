@@ -2,9 +2,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ZeroAddress, getAddress, makeError } from 'ethers';
-import { Trader } from '../src/app/trader.ts';
+import { type CreatePlan, type PoolInfo, TradeError, Trader, poolDoubt } from '../src/app/trader.ts';
 import type { WalletHome } from '../src/app/wallet-home.ts';
 import type { MarketPool } from '../src/market-price.ts';
+import { SOLD_OUT } from '../src/pool-health.ts';
 import { knownStables, knownWeth } from '../src/prices.ts';
 import { type HookFee, type PoolKey, type UniswapV4, pairKey, poolIdOf } from '../src/uniswap-v4.ts';
 
@@ -22,7 +23,7 @@ interface Inner {
   v4(chainId: string): Promise<UniswapV4 | undefined>;
 }
 
-function makeTrader(pools: Record<string, MarketPool[]>, unknown: ReadonlySet<string> = new Set(), lookup?: PoolKey) {
+function makeTrader(pools: Record<string, MarketPool[]>, unknown: ReadonlySet<string> = new Set(), lookup?: PoolKey | ((...asked: unknown[]) => Promise<PoolKey | undefined>)) {
   const asked: string[] = [];
   const keys = new Map<string, PoolKey>();
   const trader = new Trader({} as WalletHome, {} as never, [], {
@@ -32,7 +33,7 @@ function makeTrader(pools: Record<string, MarketPool[]>, unknown: ReadonlySet<st
       if (!found) throw new Error('DexScreener antwortet nicht');
       return found;
     },
-    v4KeyLookup: async () => lookup && { fee: lookup.fee, tickSpacing: lookup.tickSpacing, hooks: lookup.hooks },
+    v4KeyLookup: typeof lookup === 'function' ? lookup : async () => lookup,
   }) as unknown as Inner;
   const v4 = {
     // the native coin is booked as WETH
@@ -86,6 +87,37 @@ test('market keys: a pool the PositionManager does not know comes from its creat
   assert.deepEqual(await wrong.trader.marketKeys(CHAIN, wrong.v4, WETH, NBIS, []), []);
 });
 
+test('market keys: the lookup hears what the market says of the pool, and an offer does not wait for it for long', async () => {
+  const waited: number[] = [];
+  const { useDelay } = await import('../src/timers.ts');
+  useDelay(async (ms) => void waited.push(ms));
+  try {
+    const native = pairKey(ZeroAddress, NBIS, 7500, 75, HOOK);
+    const pool = { ...poolOf(poolIdOf(native).toLowerCase(), NBIS, ZeroAddress, 50_000), createdAt: 1_798_387_239_000 };
+    const told: unknown[][] = [];
+    const slow = makeTrader({ [NBIS]: [pool] }, new Set(), (...asked) => (told.push(asked), new Promise(() => undefined)));
+    assert.deepEqual(await slow.trader.marketKeys(CHAIN, slow.v4, WETH, NBIS, []), [], 'das Angebot wartet ohne Ende');
+    assert.deepEqual([told, waited], [[[CHAIN, pool.address, pool.tokens, pool.createdAt]], [4_000]]);
+  } finally {
+    useDelay(undefined);
+  }
+});
+
+test('market keys: a usual pool nobody knows the key of is worked out, also where the list writes the wrapped coin', async () => {
+  // (Arc, X Layer, Ink: KyberSwap has no Uniswap V4 there, and the PositionManager none made by others)
+  const native = pairKey(ZeroAddress, NBIS, 500, 10, ZeroAddress);
+  const plain = pairKey(NBIS, USDG, 10_000, 200, ZeroAddress);
+  const ids = [native, plain].map((key) => poolIdOf(key).toLowerCase());
+  const world = makeTrader({ [NBIS]: [poolOf(ids[0]!, NBIS, WETH, 50_000), poolOf(ids[1]!, NBIS, USDG, 40_000)] });
+  const v4 = Object.assign(world.v4, { weth: WETH });
+  assert.deepEqual(await world.trader.marketKeys(CHAIN, v4, WETH, NBIS, []), [native]);
+  assert.deepEqual(await world.trader.marketKeys(CHAIN, v4, USDG, NBIS, []), [plain]);
+  // KyberSwap names the parts of an unusual one; the pool has the native coin, the list the wrapped one
+  const odd = pairKey(ZeroAddress, NBIS, 7500, 75, ZeroAddress);
+  const other = makeTrader({ [NBIS]: [poolOf(poolIdOf(odd).toLowerCase(), NBIS, WETH, 50_000)] }, new Set(), odd);
+  assert.deepEqual(await other.trader.marketKeys(CHAIN, Object.assign(other.v4, { weth: WETH }), WETH, NBIS, []), [odd]);
+});
+
 test('between two pools: what the largest pools of the token trade against; the hook of a way is the dearest', async () => {
   const world = makeTrader({ [NBIS]: [poolOf(`0x${'44'.repeat(20)}`, NBIS, USDG, 2_000), poolOf(`0x${'45'.repeat(20)}`, SPY, NBIS, 60_000), poolOf(`0x${'46'.repeat(20)}`, NBIS, HOOK, 10), poolOf(`0x${'47'.repeat(20)}`, NBIS, ZeroAddress, 9_000)] });
   assert.deepEqual(await world.trader.marketBetween(CHAIN, USDG, NBIS), [SPY, USDG]);
@@ -124,4 +156,57 @@ test('a node that refuses is asked again; still silent, it is not taken for "no 
   refused = 2;
   assert.equal(await trader.bestQuote(CHAIN, USDG, NBIS, 100n, missed), undefined);
   assert.equal(missed.length, 1);
+});
+
+test('a pool somebody bought out takes no position, and the plan of one says what is wrong with its price', async () => {
+  const wallet = { requireEngine: () => ({ address: WETH }), provider: () => ({}) } as unknown as WalletHome;
+  const trader = new Trader(wallet, {} as never) as unknown as { poolInfo(target: unknown): Promise<PoolInfo>; locate(): Promise<unknown>; tokenRef(): Promise<never> };
+  const target = { chainId: '8453', dex: 'uniswap-v3', tokens: [WETH, USDG], fee: 500 };
+  trader.tokenRef = async () => {
+    throw new Error('weiter gelesen');
+  };
+  // sUSDS/USDC on Base (31.12.2026): 3,526 USDC that belong to no range, the price at the end of the scale
+  trader.locate = async () => ({ pool: WETH, sqrtPriceX96: 1_461_446_703_485_210_103_287_273_052_203_988_822_378_723_970_341n, address0: WETH, address1: USDG });
+  await assert.rejects(trader.poolInfo(target), (error: Error) => error instanceof TradeError && error.message === SOLD_OUT);
+  trader.locate = async () => ({ pool: WETH, sqrtPriceX96: 2n ** 96n, address0: WETH, address1: USDG });
+  await assert.rejects(trader.poolInfo(target), /weiter gelesen/);
+  const info = (more: Partial<PoolInfo>) => ({ price: 3_000, fee: 500, token0: { symbol: 'WETH' }, token1: { symbol: 'USDG' }, usd0: 3_000, usd1: 1, elsewhere: { usd0: 3_000, usd1: 1, silent: false }, ...more }) as PoolInfo;
+  assert.equal(poolDoubt(info({})), undefined);
+  assert.match(poolDoubt(info({ price: 3_600 }))!.text, /^Der Preis im Pool liegt etwa 20 % über dem Marktpreis$/);
+  // against what the others say, not against the app's own price, which may be the one of this very pool
+  assert.match(poolDoubt(info({ usd0: 3_600, price: 3_600 }))!.text, /^Der Preis im Pool liegt etwa 20 % über dem Marktpreis$/);
+  assert.match(poolDoubt(info({ usd0: undefined, elsewhere: { usd1: 1, silent: false } }))!.text, /^Den Marktkurs von WETH kennt die App gerade nicht: /);
+  const alone = poolDoubt(info({ elsewhere: { usd1: 1, silent: false } }))!;
+  assert.deepEqual([alone.alone, alone.text.slice(0, 63)], [true, 'Außer diesem Pool nennt niemand einen brauchbaren Kurs von WETH']);
+  // no answer is not "nobody else has a price"
+  const mute = poolDoubt(info({ elsewhere: { usd1: 1, silent: true } }))!;
+  assert.deepEqual([mute.alone, mute.text.slice(0, 49)], [undefined, 'Den Marktkurs von WETH kennt die App gerade nicht']);
+  // what a hook takes of a swap counts like the fee: no arbitrage pays below that
+  assert.equal(poolDoubt(info({ price: 3_200, hook: { hook: HOOK, lpPips: 3_000, hookPips: 57_000, totalPips: 60_000 } })), undefined);
+});
+
+test('the plan of a new position says it to a person and to a bot: the price is off the market, or nobody can tell', async () => {
+  const engine = { address: WETH };
+  const wallet = { requireEngine: () => engine, provider: () => ({ getBalance: async () => 10n ** 18n }), fees: async () => ({ maxFee: 1n }) } as unknown as WalletHome;
+  const trader = new Trader(wallet, {} as never) as unknown as { planCreate(request: unknown): Promise<CreatePlan>; poolInfo(): Promise<PoolInfo>; heldBalance(): Promise<bigint>; planRatio(): Promise<undefined> };
+  trader.heldBalance = async () => 10n ** 24n;
+  trader.planRatio = async () => undefined;
+  const plan = async (usd0: number | undefined, usd1: number | undefined, elsewhere: object = { usd0, usd1, silent: false }) => {
+    const token = (symbol: string, address: string) => ({ symbol, address, decimals: 18 });
+    const info = { chainId: '8453', dex: 'uniswap-v3', pool: HOOK, key: 500, fee: 500, tickSpacing: 10, tick: 0, sqrtPriceX96: 2n ** 96n, price: 1, balance0: 10n ** 24n, balance1: 10n ** 24n, token0: token('AAA', NBIS), token1: token('BBB', SPY), usd0, usd1, elsewhere } as unknown as PoolInfo;
+    trader.poolInfo = async () => info;
+    return await trader.planCreate({ info, amount0: '1', amount1: '1', rangePercent: 5, stake: false });
+  };
+  const fine = await plan(2, 2);
+  assert.deepEqual([fine.priceDoubt, fine.warnings], [undefined, []]);
+  const off = await plan(2, 3);
+  assert.equal(off.priceDoubt, 'Der Preis im Pool liegt etwa 50 % über dem Marktpreis');
+  assert.match(off.warnings[0]!, /^Der Preis im Pool liegt etwa 50 % über dem Marktpreis\. Was du hier einzahlst, tauschen andere /);
+  const blind = await plan(2, undefined);
+  assert.equal(blind.priceDoubt, 'Den Marktkurs von BBB kennt die App gerade nicht: Ob der Preis im Pool stimmt, kann sie nicht prüfen');
+  assert.equal(blind.warnings.length, 1);
+  // the only market of BBB: a bot reads it in the plan and leaves the pool alone, a person sees a line and no alarm
+  const alone = await plan(2, 2, { usd0: 2, silent: false });
+  assert.equal(alone.priceDoubt, 'Außer diesem Pool nennt niemand einen brauchbaren Kurs von BBB: Ob sein Preis stimmt, kann die App nicht prüfen');
+  assert.deepEqual([alone.warnings, alone.lines.at(-1)], [[], `${alone.priceDoubt}.`]);
 });

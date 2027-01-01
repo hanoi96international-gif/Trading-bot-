@@ -295,12 +295,12 @@ export class ZapQueue {
  * would.
  */
 export function zapProblem(plan: SwapPlan, amount: bigint, decimals: number): string | undefined {
-  const best = plan.quotes.find((quote) => quote.best);
+  const taken = plan.quotes.find((quote) => quote.chosen);
   const valueIn = plan.usdIn === undefined ? undefined : Number(formatUnits(amount, decimals)) * plan.usdIn;
   const decimalsOut = plan.nativeOut ? 18 : plan.tokenOut.decimals;
   const valueOut = plan.usdOut === undefined ? undefined : Number(formatUnits(plan.quoteOut, decimalsOut)) * plan.usdOut;
-  if (valueIn !== undefined && best?.gasUsd !== undefined && valueIn < GAS_FACTOR * best.gasUsd) {
-    return `weniger wert (${dollarText(valueIn)}) als das Doppelte des Gases (${dollarText(best.gasUsd)})`;
+  if (valueIn !== undefined && taken?.gasUsd !== undefined && valueIn < GAS_FACTOR * taken.gasUsd) {
+    return `weniger wert (${dollarText(valueIn)}) als das Doppelte des Gases (${dollarText(taken.gasUsd)})`;
   }
   if (valueIn !== undefined && valueOut !== undefined && valueIn > 0 && valueOut < valueIn * (1 - ZAP_MAX_LOSS_PERCENT / 100)) {
     const loss = ((valueIn - valueOut) / valueIn) * 100;

@@ -1,0 +1,52 @@
+[
+ [
+  "Der erste beste Kurs von DexScreener gilt",
+  "side.priceUsd && side.provenUsd >= LEAST_POOL_USD",
+  "side.priceUsd && side.liquidityUsd >= LEAST_POOL_USD"
+ ],
+ [
+  "Pools von Algebra fehlen",
+  "const PRICE_CALLS = ['slot0()', 'globalState()']",
+  "const PRICE_CALLS = ['slot0()']"
+ ],
+ [
+  "Pools von Uniswap V4 fehlen",
+  "address.length === 66 ? (view ? [{ address, to: view, data: `${V4_PRICE_CALL}${address.slice(2)}` }] : [])",
+  "address.length === 66 ? []"
+ ],
+ [
+  "Eine Ablehnung zählt als Kurs",
+  "answer?.success && answer.returnData.length >= 66 ?",
+  "answer && answer.returnData.length >= 66 ?"
+ ],
+ [
+  "Kurs null zählt",
+  "if (first > 0n && !slots.has(address))",
+  "if (!slots.has(address))"
+ ],
+ [
+  "Schweigt DexScreener bei einem Paket, hat die ganze Chain keine Kurse",
+  "    if (!Array.isArray(raw)) return silent(part.length);\n",
+  ""
+ ],
+ [
+  "… und niemand erfährt davon",
+  "return silent(part.length);",
+  "return;"
+ ],
+ [
+  "Ein Dollar, der keiner ist, zählt in den Listen der DEXe als Geld",
+  "...(isMoney(chainId, token) ? {} : { hollow: true })",
+  "...{}"
+ ],
+ [
+  "… wird vermerkt, zählt aber doch",
+  "    if (!coin?.usd || coin.hollow) return undefined;",
+  "    if (!coin?.usd) return undefined;"
+ ],
+ [
+  "… und der Vertrag sucht nach ihm",
+  "    if (hollow || (token === NATIVE && !native)) continue;",
+  "    void hollow;\n    if (token === NATIVE && !native) continue;"
+ ]
+]

@@ -1,0 +1,32 @@
+[
+ [
+  "Gruendung: sucht bis zum neuesten Block, den der zweite Server nicht hat",
+  "export const LAG = 5;",
+  "export const LAG = 0;"
+ ],
+ [
+  "Gruendung: X Layer mit 900 Bloecken je Suche",
+  "{ '196': 100 }",
+  "{}"
+ ],
+ [
+  "Gruendung: der Knoten hat die Bloecke nicht mehr, und die App sucht trotzdem",
+  "  if (forgotten) throw new Error('der Knoten hat die Blöcke jener Zeit nicht mehr (history)');\n",
+  ""
+ ],
+ [
+  "Gruendung: Eintrag eines anderen Vertrags zaehlt",
+  "address.toLowerCase() === manager.toLowerCase() && ",
+  ""
+ ],
+ [
+  "Gruendung: Schluessel ohne Probe an der Nummer",
+  "return key && poolIdOf(key) === poolId ? key : undefined;",
+  "return key;"
+ ],
+ [
+  "Gruendung: nur um den ersten Handel gesucht",
+  "const TURNS = [0, -1, -2, 1];",
+  "const TURNS = [0];"
+ ]
+]

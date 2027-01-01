@@ -18,6 +18,7 @@ import type { WalletToken } from './wallet-home.ts';
 export interface TraderViewHooks {
   runner: BotRunner;
   walletTokens(): WalletToken[];
+  isDollar(chainId: string, address: string, symbol: string): boolean;
   folded(key: string, summary: string, ...content: Child[]): HTMLDetailsElement;
   openDialog(title: string, content: Child[], action: string, onAction: () => boolean): void;
   closeDialog(): void;

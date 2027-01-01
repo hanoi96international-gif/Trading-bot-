@@ -84,7 +84,7 @@ function depositFor(pool: ClmmPool, lower: number, upper: number, a: bigint, b: 
   return { ...depositAmounts(pool.dex, pool.sqrtPrice, lower, upper, ...arrives), maxA: a, maxB: b };
 }
 
-async function scenario(name: string, dex: 'orca' | 'raydium', address: string): Promise<void> {
+async function scenario(name: string, dex: 'orca' | 'raydium', address: string, feesIn?: 'A' | 'B'): Promise<void> {
   if (dex === 'raydium') reviveRaydiumRewards(address);
   const owner = newSolanaKeypair();
   chain.airdrop(owner.address, 20_000_000_000n);
@@ -165,7 +165,7 @@ async function scenario(name: string, dex: 'orca' | 'raydium', address: string):
   pool = readPool(address, dex);
   position = readPosition(opened.position, dex);
   const pending = pendingEarnings(pool, position, tickGrowth(pool, position.tickLower), tickGrowth(pool, position.tickUpper), BigInt(chain.time));
-  assert.ok(pending.feeA > 0n && pending.feeB > 0n, 'Gebühren in beiden Token');
+  assert.deepEqual([pending.feeA > 0n, pending.feeB > 0n], [feesIn !== 'B', feesIn !== 'A'], `Gebühren in ${feesIn ? `Token ${feesIn} allein` : 'beiden Token'}`);
   for (const reward of pending.rewards) assert.ok(reward.amount > 0n || !pool.rewards.some((r) => r.mint === reward.mint && r.emissionsPerSecondX64 > 0n), `Reward ${reward.mint} offen`);
   before = vault();
   const rewardsBefore = pool.rewards.map((reward) => chain.tokenAmount(reward.vault));
@@ -288,5 +288,6 @@ async function scenario(name: string, dex: 'orca' | 'raydium', address: string):
   ok(`${label}: beide Positionen aufgelöst und geschlossen, Miete zurück (Preis jetzt ${price.toPrecision(5)})`);
 }
 
-for (const [name, { dex, address }] of Object.entries(TEST_POOLS)) await scenario(name, dex, address);
+const pools: Record<string, { dex: 'orca' | 'raydium'; address: string; feesIn?: 'A' | 'B' }> = TEST_POOLS;
+for (const [name, { dex, address, feesIn }] of Object.entries(pools)) if (!process.env.ONLY || process.env.ONLY.split(',').includes(name)) await scenario(name, dex, address, feesIn);
 console.log(`${passed} Prüfungen grün`);

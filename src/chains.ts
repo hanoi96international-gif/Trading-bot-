@@ -20,6 +20,8 @@ export interface ChainInfo {
   explorer: string;
   /** Token the chain pays gas in. */
   gasSymbol: string;
+  /** Where the coin the chain pays gas in is itself an ERC-20 token at this address (Arc's USDC): there is nothing to wrap. */
+  gasToken?: string;
   /** Below this balance (whole gas tokens) the wallet may soon not pay the gas of a rebalance. */
   lowBalance: string;
   /** Highest base fee in gwei for a rebalance by default (0: no limit). */
@@ -195,6 +197,7 @@ export const CHAINS: readonly ChainInfo[] = [
     rpcUrl: 'https://rpc.mainnet.arc.io',
     explorer: 'https://explorer.arc.io',
     gasSymbol: 'USDC',
+    gasToken: '0x3600000000000000000000000000000000000000',
     lowBalance: '0.5',
     maxGasGwei: 0,
   },
@@ -216,7 +219,8 @@ export const HYPERCORE_ID = '1337';
 
 export function chainLabel(id: bigint | string): string {
   const key = String(id);
-  return chainInfo(id)?.name ?? (key === SOLANA_RELAY_ID ? 'Solana' : key === HYPERCORE_ID ? 'HyperCore' : `Chain ${id}`);
+  // ('solana': as the lists of funds and pools write it, RWA_SOLANA)
+  return chainInfo(id)?.name ?? (key === SOLANA_RELAY_ID || key === 'solana' ? 'Solana' : key === HYPERCORE_ID ? 'HyperCore' : `Chain ${id}`);
 }
 
 /** Block explorer of a chain of the app, or Solscan for Solana. */

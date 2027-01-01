@@ -667,6 +667,8 @@ export interface BotState {
   orderTotal?: string;
   /** The order is done (or the alarm was given): the bot stays for its history but does nothing more. */
   done?: boolean;
+  /** Protection, pool switcher: since then its position is not in the app any more (it may come back as a new one). */
+  lostAt?: number;
   /** Yield: the vault the bot parks in, and since when another one is clearly better. */
   vault?: ParkedVault;
   /**

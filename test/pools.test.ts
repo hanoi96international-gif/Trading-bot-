@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { dexInfo } from '../src/dexes.ts';
 import { FINDER_RANGES, type GaugeAprs, bestRangeAprs, emptyAtPrice, hourApr, rangeApr, reclassify } from '../src/pools.ts';
 import {
+  type FinderPool,
+  type SolanaPoolRef,
   type YieldPool,
   assetPair,
   betterPool,
@@ -14,10 +16,12 @@ import {
   dailyPer1000,
   dexName,
   findPool,
+  findSolanaPool,
   finderPools,
   isSpike,
   meanDistorted,
   keepBest,
+  pairName,
   poolKeyOf,
   poolTags,
   poolVenue,
@@ -377,6 +381,9 @@ test('Solana in the finder: Orca whirlpools and Raydium concentrated pools, fund
   ]);
   assert.equal(meteora?.solana, 'meteora');
   assert.equal(orca?.solana, 'orca');
+  // DefiLlama counts Orca's whole fee, but at Meteora what the positions get already
+  assert.ok(Math.abs(orca!.apyBase! / meteora!.apyBase! - 0.87) < 1e-9, `${orca!.apyBase} ${meteora!.apyBase}`);
+  assert.equal(meteora!.apyBase, base({}).apyBase);
   assert.equal(orca?.chain, 'Solana');
   assert.equal(orca?.chainId, undefined);
   assert.equal(orca?.bot, undefined);
@@ -421,6 +428,35 @@ test('a better pool on Solana: the same pair on another DEX, only against a pool
   assert.equal(betterSolanaPool(wide, { dex: 'orca', mints, feeRate: 400, rangePercent: 3 })?.better.id, 'm20');
 });
 
+test('the position\'s own pool on Solana: by its address, else only where fee or bin step leave no doubt', () => {
+  const mints = ['So11111111111111111111111111111111111111112', 'cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij'] as const;
+  const at = (id: string, solana: FinderPool['solana'], more: Partial<FinderPool> = {}) => ({ id, solana, tokens: [...mints], tvlUsd: 1, ...more }) as FinderPool;
+  const of = (pools: FinderPool[], ref: Omit<SolanaPoolRef, 'mints'>) => findSolanaPool(pools, { mints, ...ref })?.id;
+  // the directory names the addresses: that one is it, whatever else fits
+  const pools = [at('a', 'orca', { address: 'A', fee: 400 }), at('b', 'orca', { address: 'B', fee: 400 }), at('c', 'orca', { fee: 400 })];
+  assert.equal(of(pools, { dex: 'orca', address: 'B', feeRate: 400 }), 'b');
+  // the position's own is missing: one with another address is another pool, one without may be it
+  assert.equal(of(pools, { dex: 'orca', address: 'X', feeRate: 400 }), 'c');
+  assert.equal(of(pools.slice(0, 1), { dex: 'orca', address: 'X', feeRate: 400 }), undefined);
+  // two that fit are none
+  assert.equal(of(pools, { dex: 'orca', feeRate: 400 }), undefined);
+  assert.equal(of([at('a', 'raydium', { fee: 500 }), at('b', 'raydium', { fee: 2_500 })], { dex: 'raydium', feeRate: 2_500 }), 'b');
+  // Meteora by the bin step alone: neither another one nor one that says none is taken for it
+  const meteora = (step?: number) => at(`m${step ?? ''}`, 'meteora', { poolMeta: step ? `0.1% - binStep ${step}` : undefined });
+  assert.equal(of([meteora(4), meteora(10)], { dex: 'meteora', binStep: 10 }), 'm10');
+  assert.equal(of([meteora(4)], { dex: 'meteora', binStep: 10 }), undefined);
+  assert.equal(of([meteora()], { dex: 'meteora', binStep: 10 }), undefined);
+  assert.equal(of([meteora(10)], { dex: 'meteora' }), undefined);
+});
+
+test('the name of a pair: two names, one slash, whatever the tokens call themselves', () => {
+  assert.equal(pairName(['WETH', 'USDC']), 'WETH/USDC');
+  // (a token named "A/B" would look like a pair of its own, a line of advertising like a text of the app)
+  assert.equal(pairName(['A/B', 'USDC']), 'A-B/USDC');
+  assert.equal(pairName(['claim your reward at example.com now', 'USDC']).length <= 'claim your reward at exa…/USDC'.length, true);
+  assert.equal(pairName(['X\n<b>Y</b>', 'USDC']).includes('\n'), false);
+});
+
 test('HyperEVM: DefiLlama\'s "Hyperliquid L1" shows by the app\'s name, the search finds it as Hyperliquid', () => {
   const whype = '0x5555555555555555555555555555555555555555';
   const usdc = '0xb88339CB7199b77E23DB6E890353E22632Ba630f';
@@ -441,9 +477,13 @@ test('HyperEVM: DefiLlama\'s "Hyperliquid L1" shows by the app\'s name, the sear
 
 test('tokenized stocks by their address: group "Aktien"', () => {
   const NVDA = '0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec';
-  const USDG = '0x5fc5b4a3b9c1a2f4b6cad5e1f0bde24fc2b1d168';
+  const USDG = '0x5fc5360d0400a0fd4f2af552add042d716f1d168';
   assert.deepEqual(classify('NVDA-USDG', '4663', [NVDA, USDG]), { categories: ['stock'], kind: 'Aktie/Stable' });
-  assert.deepEqual(classify('NVDA-WETH', '4663', [NVDA, '0x0000000000000000000000000000000000000001']), { categories: ['crypto', 'stock'], kind: 'ETH/Aktie' });
+  // (nor does a dollar's name make a dollar, on a chain whose tokens the app has a list of)
+  for (const symbol of ['USDG', 'CASH', 'USDM']) assert.deepEqual(classify(`NVDA-${symbol}`, '4663', [NVDA, '0x0000000000000000000000000000000000000001']), { categories: ['crypto', 'stock'], kind: 'Aktie/Andere' });
+  assert.deepEqual(classify('NVDA-WETH', '4663', [NVDA, '0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73']), { categories: ['crypto', 'stock'], kind: 'ETH/Aktie' });
+  // (nor is a "WETH" at any other address ether)
+  assert.deepEqual(classify('NVDA-WETH', '4663', [NVDA, '0x0000000000000000000000000000000000000001']), { categories: ['crypto', 'stock'], kind: 'Aktie/Andere' });
   // the name alone is no stock (fakes)
   assert.deepEqual(classify('NVDA-USDG', '4663', ['0x0000000000000000000000000000000000000002', USDG]), { categories: ['crypto'], kind: 'Stable/Andere' });
 });

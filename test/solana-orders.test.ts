@@ -7,12 +7,14 @@ import { SOLANA_RELAY_ID } from '../src/chains.ts';
 import { NATIVE_SOL, USDC_MINT, WSOL_MINT } from '../src/solana/programs.ts';
 import { SolanaSendError } from '../src/solana/rpc.ts';
 import { BotRunner, type BotRunnerHooks, botStateKey } from '../src/app/bot-runner.ts';
+import { silence } from '../src/app/chain-error.ts';
 import { LogBuffer } from '../src/app/engine.ts';
 import { memoryStorage } from '../src/app/platform.ts';
 import type { AppSettings } from '../src/app/settings.ts';
 import { SolanaBotWallet } from '../src/app/solana-bot.ts';
-import { OWN_SIGNATURE, SolanaSwapError, type SolanaSwapPlan, type SolanaTrader } from '../src/app/solana-swap.ts';
+import { OWN_SIGNATURE, SolanaRefusedError, SolanaSwapError, type SolanaSwapPlan, type SolanaTrader } from '../src/app/solana-swap.ts';
 import type { SolanaWallet } from '../src/app/solana-wallet.ts';
+import { NoConnectionError } from '../src/no-connection.ts';
 
 const SPYX = 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W';
 const JLUSDC = '9BEcn9aPEmhSPbPQeFGjidRiEKki46fVQDyPpSQXPA2D';
@@ -69,6 +71,8 @@ function makeWorld(bots: BotSettings[], storage = memoryStorage()) {
     /** What the offer says it moves the price by (percent), and the sources that gave no offer. */
     impact: undefined as number | undefined,
     failed: [] as { source: string; error: string; silent?: true }[],
+    /** What the services that trade answer: nothing, or that there is no way; for the offer or for the transaction of it. */
+    services: undefined as { silent: boolean; at: 'offer' | 'check' } | undefined,
     /** Tokens only traders sell that are closed now. */
     closed: new Set<string>(),
     /** What the chain knows of trades with a trader, by the wallet's own signature. */
@@ -101,6 +105,7 @@ function makeWorld(bots: BotSettings[], storage = memoryStorage()) {
     prepare: async (holding: { mint: string }, outMint: string, amount: bigint, slippageBps: number): Promise<SolanaSwapPlan> => {
       const [a, b] = [COINS[holding.mint]!, COINS[outMint]!];
       if (world.busyFor?.(outMint)) throw new SolanaSwapError('Kein Angebot: Jupiter HTTP 429; Raydium HTTP 429');
+      if (world.services?.at === 'offer') throw new SolanaSwapError('Kein Angebot: Jupiter …', world.services.silent ? silence(new NoConnectionError('Jupiter antwortet gerade nicht')) : {});
       if (world.traders === 'closed' || world.closed.has(outMint)) throw Object.assign(new SolanaSwapError('Nur Händler, und die handeln gerade nicht.'), { closed: true });
       const out = BigInt(Math.floor(((Number(amount) / 10 ** a.decimals) * priceOf(holding.mint) * 10 ** b.decimals * 0.999) / priceOf(outMint)));
       const plan = { input: { mint: holding.mint, ...a, amount }, output: { mint: outMint, ...b, program: 'p' }, slippageBps, quotes: [{ source: 'jupiter', outAmount: out, minOut: (out * 995n) / 1000n, route: 'Orca', data: 0, ...(world.impact === undefined ? {} : { priceImpactPct: world.impact }) }], failed: world.failed, at: now } as unknown as SolanaSwapPlan;
@@ -110,6 +115,7 @@ function makeWorld(bots: BotSettings[], storage = memoryStorage()) {
       return plan;
     },
     swap: async (plan: SolanaSwapPlan, _status: unknown, onSigned?: (sent: { signature: string; lastValidBlockHeight: number; received: bigint }) => void) => {
+      if (world.services?.at === 'check') throw new SolanaRefusedError('Der Weg …, getauscht ist nichts.', ['jupiter'], world.services.silent ? silence(new NoConnectionError('Jupiter antwortet gerade nicht')) : {});
       const signature = `${plan.quotes[0]!.source === 'traders' ? OWN_SIGNATURE : ''}sig${++world.swaps}`;
       const received = plan.quotes[0]!.outAmount;
       onSigned?.({ signature, lastValidBlockHeight: world.height + 150, received });
@@ -478,6 +484,33 @@ test('without an answer of Solana a bot stays on; while a position is at work it
   world.working = false;
   await world.runner.run();
   assert.equal(world.swaps, 1);
+});
+
+test('without an answer of Jupiter, Raydium and Relay a bot stays on, a real no counts', async () => {
+  for (const at of ['offer', 'check'] as const) {
+    now = START;
+    const world = makeWorld([dca()]);
+    world.services = { silent: true, at };
+    for (let i = 0; i < 8; i++) {
+      await world.runner.run();
+      now += 11 * 60_000;
+    }
+    const state = world.runner.state('dca');
+    assert.equal(state.failures, 0, `${at}: ${state.lastError}`);
+    assert.ok(state.offlineSince, at);
+    assert.equal(world.runner.list()[0]!.enabled, true);
+    assert.deepEqual([state.spent, state.inFlight, state.history.length], [undefined, undefined, 0], 'nichts gebucht');
+    world.services = undefined;
+    await world.runner.run();
+    assert.equal(world.swaps, 1, 'danach gekauft');
+    assert.equal(world.runner.state('dca').spent, 50);
+    // there is no way: that is an answer
+    now = START;
+    const refused = makeWorld([dca()]);
+    refused.services = { silent: false, at };
+    await refused.runner.run();
+    assert.equal(refused.runner.state('dca').failures, 1, at);
+  }
 });
 
 test('gas guard on Solana: buys SOL with the largest dollar token, tells what is missing', async () => {

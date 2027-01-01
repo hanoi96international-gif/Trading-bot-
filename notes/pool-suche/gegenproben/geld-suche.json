@@ -1,0 +1,32 @@
+[
+ [
+  "GeckoTerminals Geld geht vor",
+  "const both = own && gecko ? { ...own, volumeUsd1d: gecko.volumeUsd1d, createdAt: gecko.createdAt } : (own ?? gecko);",
+  "const both = gecko ?? own;"
+ ],
+ [
+  "GeckoTerminals Handel fällt weg",
+  "const both = own && gecko ? { ...own, volumeUsd1d: gecko.volumeUsd1d, createdAt: gecko.createdAt } : (own ?? gecko);",
+  "const both = own ?? gecko;"
+ ],
+ [
+  "Was die Chain nicht zählen kann, fällt weg",
+  ": (own ?? gecko);",
+  ": own;"
+ ],
+ [
+  "Auch leere Pools stehen da",
+  "return both && both.tvlUsd >= LEAST_POOL_USD ? [[chainId,",
+  "return both ? [[chainId,"
+ ],
+ [
+  "Nur was GeckoTerminal nicht kennt, wird gezählt",
+  "asked.filter(({ numbers }) => !numbers).map(",
+  "asked.filter(({ address, numbers }) => !numbers && !traded.has(address)).map("
+ ],
+ [
+  "Schweigt die Chain, ist es immer ein Schweigen",
+  ".catch(() => (traded.has(address) ? undefined : silent()))",
+  ".catch(() => silent())"
+ ]
+]

@@ -1,0 +1,999 @@
+{
+ "42161:0x82af49447d8a07e3bd95bd0d56f35241523fbab1": [
+  {
+   "dexId": "uniswap",
+   "pairAddress": "0x641C00A822e8b671738d32a431a4Fb6074E5c79d",
+   "baseToken": {
+    "address": "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1",
+    "symbol": "WETH"
+   },
+   "quoteToken": {
+    "address": "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9",
+    "symbol": "USD₮0"
+   },
+   "priceNative": "1589.1074",
+   "priceUsd": "1589.10",
+   "txns": {
+    "h1": {
+     "buys": 121,
+     "sells": 83
+    },
+    "h6": {
+     "buys": 1877,
+     "sells": 1962
+    }
+   },
+   "liquidity": {
+    "base": 2040.35,
+    "quote": 463628,
+    "usd": 3705964.42
+   }
+  },
+  {
+   "dexId": "pancakeswap",
+   "pairAddress": "0x4bfc22A4dA7f31F8a912a79A7e44a822398b4390",
+   "baseToken": {
+    "address": "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1",
+    "symbol": "WETH"
+   },
+   "quoteToken": {
+    "address": "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f",
+    "symbol": "WBTC"
+   },
+   "priceNative": "0.03221",
+   "priceUsd": "1657.082",
+   "txns": {
+    "h1": {
+     "buys": 87,
+     "sells": 71
+    },
+    "h6": {
+     "buys": 960,
+     "sells": 943
+    }
+   },
+   "liquidity": {
+    "base": 157.9426,
+    "quote": 6.2035,
+    "usd": 580793.15
+   }
+  },
+  {
+   "dexId": "uniswap",
+   "pairAddress": "0xC31E54c7a869B9FcBEcc14363CF510d1c41fa443",
+   "baseToken": {
+    "address": "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1",
+    "symbol": "WETH"
+   },
+   "quoteToken": {
+    "address": "0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8",
+    "symbol": "USDC"
+   },
+   "priceNative": "1586.6865",
+   "priceUsd": "1586.68",
+   "txns": {
+    "h1": {
+     "buys": 21,
+     "sells": 22
+    },
+    "h6": {
+     "buys": 651,
+     "sells": 535
+    }
+   },
+   "liquidity": {
+    "base": 254.573,
+    "quote": 139042,
+    "usd": 542969.93
+   }
+  }
+ ],
+ "42161:0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f": [
+  {
+   "dexId": "uniswap",
+   "pairAddress": "0x2f5e87C9312fa29aed5c179E456625D79015299c",
+   "baseToken": {
+    "address": "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f",
+    "symbol": "WBTC"
+   },
+   "quoteToken": {
+    "address": "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1",
+    "symbol": "WETH"
+   },
+   "priceNative": "31.03597",
+   "priceUsd": "49319.49",
+   "txns": {
+    "h1": {
+     "buys": 35,
+     "sells": 78
+    },
+    "h6": {
+     "buys": 690,
+     "sells": 643
+    }
+   },
+   "liquidity": {
+    "base": 159.007899,
+    "quote": 3445.9507,
+    "usd": 13318175.34
+   }
+  },
+  {
+   "dexId": "uniswap",
+   "pairAddress": "0x0E4831319A50228B9e450861297aB92dee15B44F",
+   "baseToken": {
+    "address": "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f",
+    "symbol": "WBTC"
+   },
+   "quoteToken": {
+    "address": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+    "symbol": "USDC"
+   },
+   "priceNative": "49244.9633",
+   "priceUsd": "49304.45",
+   "txns": {
+    "h1": {
+     "buys": 69,
+     "sells": 85
+    },
+    "h6": {
+     "buys": 1574,
+     "sells": 1818
+    }
+   },
+   "liquidity": {
+    "base": 49.1997,
+    "quote": 1257079,
+    "usd": 3684366.14
+   }
+  },
+  {
+   "dexId": "uniswap",
+   "pairAddress": "0x5969EFddE3cF5C0D9a88aE51E47d721096A97203",
+   "baseToken": {
+    "address": "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f",
+    "symbol": "WBTC"
+   },
+   "quoteToken": {
+    "address": "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9",
+    "symbol": "USD₮0"
+   },
+   "priceNative": "49302.1963",
+   "priceUsd": "49302.19",
+   "txns": {
+    "h1": {
+     "buys": 63,
+     "sells": 87
+    },
+    "h6": {
+     "buys": 1480,
+     "sells": 1636
+    }
+   },
+   "liquidity": {
+    "base": 33.8067,
+    "quote": 317253,
+    "usd": 1984002.54
+   }
+  }
+ ],
+ "8453:0xb200000000000000000000fd2f87532b90095211": [
+  {
+   "dexId": "uniswap",
+   "labels": [
+    "v4"
+   ],
+   "pairAddress": "0xf08dfdfcb0b6c994aa2fca83577611e68f2b98b84988b09a25e8c50444932e67",
+   "baseToken": {
+    "address": "0xb200000000000000000000Fd2f87532B90095211",
+    "symbol": "MUc"
+   },
+   "quoteToken": {
+    "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "symbol": "USDC"
+   },
+   "priceNative": "682.3719",
+   "priceUsd": "682.37",
+   "txns": {
+    "h1": {
+     "buys": 12,
+     "sells": 2
+    },
+    "h6": {
+     "buys": 27,
+     "sells": 30
+    }
+   },
+   "liquidity": {
+    "base": 16.9901,
+    "quote": 12784,
+    "usd": 24378.14
+   }
+  },
+  {
+   "dexId": "uniswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0x8fAc72F692B6fA8ebc54806563883fB3265130aA",
+   "baseToken": {
+    "address": "0xb200000000000000000000Fd2f87532B90095211",
+    "symbol": "MUc"
+   },
+   "quoteToken": {
+    "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "symbol": "USDC"
+   },
+   "priceNative": "684.009130",
+   "priceUsd": "684.0091",
+   "txns": {
+    "h1": {
+     "buys": 0,
+     "sells": 0
+    },
+    "h6": {
+     "buys": 0,
+     "sells": 8
+    }
+   },
+   "liquidity": {
+    "base": 5.5413,
+    "quote": 1201.3096,
+    "usd": 4991.62
+   }
+  },
+  {
+   "dexId": "aero",
+   "pairAddress": "0x41e21950362B1014bC629252ecFFF8fcA5F1646C",
+   "baseToken": {
+    "address": "0xb200000000000000000000Fd2f87532B90095211",
+    "symbol": "MUc"
+   },
+   "quoteToken": {
+    "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "symbol": "USDC"
+   },
+   "priceNative": "681.8425",
+   "priceUsd": "681.84",
+   "txns": {
+    "h1": {
+     "buys": 270,
+     "sells": 208
+    },
+    "h6": {
+     "buys": 1459,
+     "sells": 1674
+    }
+   },
+   "liquidity": {
+    "base": 566.9506,
+    "quote": 94941,
+    "usd": 481512.92
+   }
+  },
+  {
+   "dexId": "aerodrome",
+   "pairAddress": "0x17e1bEB2cD65493Da73ed4BbbC7BEcAAa0F91C73",
+   "baseToken": {
+    "address": "0xb200000000000000000000Fd2f87532B90095211",
+    "symbol": "MUc"
+   },
+   "quoteToken": {
+    "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "symbol": "USDC"
+   },
+   "priceNative": "704.9702",
+   "priceUsd": "704.97",
+   "txns": {
+    "h1": {
+     "buys": 0,
+     "sells": 0
+    },
+    "h6": {
+     "buys": 0,
+     "sells": 0
+    }
+   },
+   "liquidity": {
+    "base": 80.5323,
+    "quote": 8053.8305,
+    "usd": 64826.76
+   }
+  },
+  {
+   "dexId": "aero",
+   "pairAddress": "0xFDFEF7ED3202D12D2313240B9d73DB3D03EAf33A",
+   "baseToken": {
+    "address": "0xb200000000000000000000Fd2f87532B90095211",
+    "symbol": "MUc"
+   },
+   "quoteToken": {
+    "address": "0xb200000000000000000000EdD89A22DAA6Fc7810",
+    "symbol": "IVVc"
+   },
+   "priceNative": "0.9452",
+   "priceUsd": "685.17",
+   "txns": {
+    "h1": {
+     "buys": 0,
+     "sells": 0
+    },
+    "h6": {
+     "buys": 14,
+     "sells": 25
+    }
+   },
+   "liquidity": {
+    "base": 2.417,
+    "quote": 0.001405,
+    "usd": 1657.09
+   }
+  }
+ ],
+ "8453:0xb20000000000000000000016e38fd364d271ba28": [
+  {
+   "dexId": "uniswap",
+   "labels": [
+    "v4"
+   ],
+   "pairAddress": "0x90054b8465f201fa4e1d462c5205359b2e978eb3e71fb248094fc0f812546027",
+   "baseToken": {
+    "address": "0xb20000000000000000000016e38FD364d271Ba28",
+    "symbol": "ANTc"
+   },
+   "quoteToken": {
+    "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "symbol": "USDC"
+   },
+   "priceNative": "143.3489",
+   "priceUsd": "143.34",
+   "txns": {
+    "h1": {
+     "buys": 15,
+     "sells": 26
+    },
+    "h6": {
+     "buys": 91,
+     "sells": 165
+    }
+   },
+   "liquidity": {
+    "base": 236.7919,
+    "quote": 43734,
+    "usd": 77678.84
+   }
+  },
+  {
+   "dexId": "uniswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0x04ECF751338812F20A9412CE51D40321ace7e7A1",
+   "baseToken": {
+    "address": "0xb20000000000000000000016e38FD364d271Ba28",
+    "symbol": "ANTc"
+   },
+   "quoteToken": {
+    "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "symbol": "USDC"
+   },
+   "priceNative": "143.4492",
+   "priceUsd": "143.44",
+   "txns": {
+    "h1": {
+     "buys": 0,
+     "sells": 0
+    },
+    "h6": {
+     "buys": 3,
+     "sells": 147
+    }
+   },
+   "liquidity": {
+    "base": 178.9182,
+    "quote": 30342,
+    "usd": 56008.37
+   }
+  },
+  {
+   "dexId": "aero",
+   "pairAddress": "0x599C4225FE90214795a0be228D20d7680f8CED15",
+   "baseToken": {
+    "address": "0xb20000000000000000000016e38FD364d271Ba28",
+    "symbol": "ANTc"
+   },
+   "quoteToken": {
+    "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "symbol": "USDC"
+   },
+   "priceNative": "143.2328",
+   "priceUsd": "143.23",
+   "txns": {
+    "h1": {
+     "buys": 303,
+     "sells": 352
+    },
+    "h6": {
+     "buys": 2514,
+     "sells": 2563
+    }
+   },
+   "liquidity": {
+    "base": 4197.7059,
+    "quote": 400246,
+    "usd": 1001495.81
+   }
+  },
+  {
+   "dexId": "uniswap",
+   "labels": [
+    "v4"
+   ],
+   "pairAddress": "0x657de242556b9e11e9a25a98d71b73227bf1c44ea9601c50ec012f449e59dc36",
+   "baseToken": {
+    "address": "0xb2000000000000000000002D0BA3164cc74f58B7",
+    "symbol": "GOOGLc"
+   },
+   "quoteToken": {
+    "address": "0xb20000000000000000000016e38FD364d271Ba28",
+    "symbol": "ANTc"
+   },
+   "priceNative": "1.9599",
+   "priceUsd": "302.45",
+   "txns": {
+    "h1": {
+     "buys": 34,
+     "sells": 0
+    },
+    "h6": {
+     "buys": 201,
+     "sells": 56
+    }
+   },
+   "liquidity": {
+    "base": 174.5579,
+    "quote": 549.4714,
+    "usd": 137590.32
+   }
+  }
+ ],
+ "8453:0xb2000000000000000000002d0ba3164cc74f58b7": [
+  {
+   "dexId": "aero",
+   "pairAddress": "0x16c70F04C3080a127486Cdf5a4C33c066bBF47C3",
+   "baseToken": {
+    "address": "0xb2000000000000000000002D0BA3164cc74f58B7",
+    "symbol": "GOOGLc"
+   },
+   "quoteToken": {
+    "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "symbol": "USDC"
+   },
+   "priceNative": "281.03661",
+   "priceUsd": "281.036",
+   "txns": {
+    "h1": {
+     "buys": 214,
+     "sells": 124
+    },
+    "h6": {
+     "buys": 911,
+     "sells": 1023
+    }
+   },
+   "liquidity": {
+    "base": 4532.1038,
+    "quote": 565258,
+    "usd": 1838945.48
+   }
+  },
+  {
+   "dexId": "aero",
+   "pairAddress": "0x0cABC1f570FC7E80aF454b5bC839b4014B4AcFd1",
+   "baseToken": {
+    "address": "0xb2000000000000000000002D0BA3164cc74f58B7",
+    "symbol": "GOOGLc"
+   },
+   "quoteToken": {
+    "address": "0x4200000000000000000000000000000000000006",
+    "symbol": "WETH"
+   },
+   "priceNative": "0.1770",
+   "priceUsd": "280.93",
+   "txns": {
+    "h1": {
+     "buys": 75,
+     "sells": 51
+    },
+    "h6": {
+     "buys": 842,
+     "sells": 781
+    }
+   },
+   "liquidity": {
+    "base": 155.0225,
+    "quote": 26.3211,
+    "usd": 85310.49
+   }
+  },
+  {
+   "dexId": "uniswap",
+   "labels": [
+    "v4"
+   ],
+   "pairAddress": "0x657de242556b9e11e9a25a98d71b73227bf1c44ea9601c50ec012f449e59dc36",
+   "baseToken": {
+    "address": "0xb2000000000000000000002D0BA3164cc74f58B7",
+    "symbol": "GOOGLc"
+   },
+   "quoteToken": {
+    "address": "0xb20000000000000000000016e38FD364d271Ba28",
+    "symbol": "ANTc"
+   },
+   "priceNative": "1.9599",
+   "priceUsd": "302.45",
+   "txns": {
+    "h1": {
+     "buys": 34,
+     "sells": 0
+    },
+    "h6": {
+     "buys": 201,
+     "sells": 56
+    }
+   },
+   "liquidity": {
+    "base": 174.5579,
+    "quote": 549.4714,
+    "usd": 137590.32
+   }
+  },
+  {
+   "dexId": "uniswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0xC52c7836439E61975cb4445ab3581AfA3Fe9188B",
+   "baseToken": {
+    "address": "0xb2000000000000000000002D0BA3164cc74f58B7",
+    "symbol": "GOOGLc"
+   },
+   "quoteToken": {
+    "address": "0x4200000000000000000000000000000000000006",
+    "symbol": "WETH"
+   },
+   "priceNative": "0.1747",
+   "priceUsd": "276.98",
+   "txns": {
+    "h1": {
+     "buys": 0,
+     "sells": 0
+    },
+    "h6": {
+     "buys": 2,
+     "sells": 0
+    }
+   },
+   "liquidity": {
+    "base": 773.5178,
+    "quote": 0.01577,
+    "usd": 214277.74
+   }
+  }
+ ],
+ "8453:0x37f0c2915cecc7e977183b8543fc0864d03e064c": [
+  {
+   "dexId": "aero",
+   "pairAddress": "0xc55ec4890b34d74b0cc5C2a1bee5b5EB71585990",
+   "baseToken": {
+    "address": "0x37f0c2915CeCC7e977183B8543Fc0864d03E064C",
+    "symbol": "HUNT"
+   },
+   "quoteToken": {
+    "address": "0x4200000000000000000000000000000000000006",
+    "symbol": "WETH"
+   },
+   "priceNative": "0.00004020",
+   "priceUsd": "0.06370",
+   "txns": {
+    "h1": {
+     "buys": 0,
+     "sells": 0
+    },
+    "h6": {
+     "buys": 7,
+     "sells": 7
+    }
+   },
+   "liquidity": {
+    "base": 862542,
+    "quote": 34.6717,
+    "usd": 109894.52
+   }
+  },
+  {
+   "dexId": "uniswap",
+   "labels": [
+    "v4"
+   ],
+   "pairAddress": "0xaa40332cae5935d55d805c503c2dccacafb444278a089048f4ddaad23aa868a6",
+   "baseToken": {
+    "address": "0x37f0c2915CeCC7e977183B8543Fc0864d03E064C",
+    "symbol": "HUNT"
+   },
+   "quoteToken": {
+    "address": "0x0000000000000000000000000000000000000000",
+    "symbol": "ETH"
+   },
+   "priceNative": "0.00004029",
+   "priceUsd": "0.06621",
+   "txns": {
+    "h1": {
+     "buys": 0,
+     "sells": 0
+    },
+    "h6": {
+     "buys": 0,
+     "sells": 0
+    }
+   },
+   "liquidity": {
+    "base": 3137341,
+    "quote": 51.6482,
+    "usd": 292620.59
+   }
+  },
+  {
+   "dexId": "uniswap",
+   "labels": [
+    "v4"
+   ],
+   "pairAddress": "0x06552c97731929940e01e99635312d7a2efe17e71ec0763cf0dddf0d095554c2",
+   "baseToken": {
+    "address": "0x37f0c2915CeCC7e977183B8543Fc0864d03E064C",
+    "symbol": "HUNT"
+   },
+   "quoteToken": {
+    "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "symbol": "USDC"
+   },
+   "priceNative": "0.06367",
+   "priceUsd": "0.06367",
+   "txns": {
+    "h1": {
+     "buys": 1,
+     "sells": 0
+    },
+    "h6": {
+     "buys": 1,
+     "sells": 8
+    }
+   },
+   "liquidity": {
+    "base": 34192,
+    "quote": 2177.3573,
+    "usd": 4354.72
+   }
+  }
+ ],
+ "8453:0x4200000000000000000000000000000000000006": [
+  {
+   "dexId": "aero",
+   "pairAddress": "0x4A7af46bC8aBc00048c6c7920a1488DAF568366c",
+   "baseToken": {
+    "address": "0x4200000000000000000000000000000000000006",
+    "symbol": "WETH"
+   },
+   "quoteToken": {
+    "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "symbol": "USDC"
+   },
+   "priceNative": "1586.8031",
+   "priceUsd": "1586.80",
+   "txns": {
+    "h1": {
+     "buys": 380,
+     "sells": 381
+    },
+    "h6": {
+     "buys": 3824,
+     "sells": 4235
+    }
+   },
+   "liquidity": {
+    "base": 2496.1507,
+    "quote": 4334679,
+    "usd": 8295579.4
+   }
+  },
+  {
+   "dexId": "uniswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0x6c561B446416E1A00E8E93E221854d6eA4171372",
+   "baseToken": {
+    "address": "0x4200000000000000000000000000000000000006",
+    "symbol": "WETH"
+   },
+   "quoteToken": {
+    "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "symbol": "USDC"
+   },
+   "priceNative": "1585.6759",
+   "priceUsd": "1585.67",
+   "txns": {
+    "h1": {
+     "buys": 64,
+     "sells": 12
+    },
+    "h6": {
+     "buys": 608,
+     "sells": 834
+    }
+   },
+   "liquidity": {
+    "base": 31828,
+    "quote": 22683269,
+    "usd": 73152517.64
+   }
+  }
+ ],
+ "1:0x8be3460a480c80728a8c4d7a5d5303c85ba7b3b9": [
+  {
+   "dexId": "uniswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0x6bBB0289DFDa178555dD1ce4AaA8f1BdbFB1bcdE",
+   "baseToken": {
+    "address": "0x8bE3460A480c80728a8C4D7a5D5303c85ba7B3b9",
+    "symbol": "sENA"
+   },
+   "quoteToken": {
+    "address": "0x57e114B691Db790C35207b2e685D4A43181e6061",
+    "symbol": "ENA"
+   },
+   "priceNative": "1.01622",
+   "priceUsd": "0.1335",
+   "txns": {
+    "h1": {
+     "buys": 1,
+     "sells": 4
+    },
+    "h6": {
+     "buys": 1,
+     "sells": 6
+    }
+   },
+   "liquidity": {
+    "base": 1540894,
+    "quote": 1938830,
+    "usd": 460468.57
+   }
+  },
+  {
+   "dexId": "uniswap",
+   "labels": [
+    "v4"
+   ],
+   "pairAddress": "0x56c61aa0c2a29173817994434a70fb59ee1bfb068c7e08724e44ae08e27ecaf6",
+   "baseToken": {
+    "address": "0x8bE3460A480c80728a8C4D7a5D5303c85ba7B3b9",
+    "symbol": "sENA"
+   },
+   "quoteToken": {
+    "address": "0x57e114B691Db790C35207b2e685D4A43181e6061",
+    "symbol": "ENA"
+   },
+   "priceNative": "1.01617",
+   "priceUsd": "0.1238",
+   "txns": {
+    "h1": {
+     "buys": 0,
+     "sells": 1
+    },
+    "h6": {
+     "buys": 0,
+     "sells": 2
+    }
+   },
+   "liquidity": {
+    "base": 1204128,
+    "quote": 1269128,
+    "usd": 303912.08
+   }
+  },
+  {
+   "dexId": "uniswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0x34De7e9B6FA749d75D360fea328930F32D0Be823",
+   "baseToken": {
+    "address": "0x8bE3460A480c80728a8C4D7a5D5303c85ba7B3b9",
+    "symbol": "sENA"
+   },
+   "quoteToken": {
+    "address": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+    "symbol": "USDC"
+   },
+   "priceNative": "0.1251",
+   "priceUsd": "0.1251",
+   "txns": {
+    "h1": {
+     "buys": 0,
+     "sells": 1
+    },
+    "h6": {
+     "buys": 0,
+     "sells": 1
+    }
+   },
+   "liquidity": {
+    "base": 1917.4177,
+    "quote": 126.819,
+    "usd": 366.87
+   }
+  }
+ ],
+ "1:0x57e114b691db790c35207b2e685d4a43181e6061": [
+  {
+   "dexId": "uniswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0xc3Db44ADC1fCdFd5671f555236eae49f4A8EEa18",
+   "baseToken": {
+    "address": "0x57e114B691Db790C35207b2e685D4A43181e6061",
+    "symbol": "ENA"
+   },
+   "quoteToken": {
+    "address": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+    "symbol": "WETH"
+   },
+   "priceNative": "0.00007686",
+   "priceUsd": "0.1220",
+   "txns": {
+    "h1": {
+     "buys": 5,
+     "sells": 6
+    },
+    "h6": {
+     "buys": 68,
+     "sells": 73
+    }
+   },
+   "liquidity": {
+    "base": 8721983,
+    "quote": 429.5542,
+    "usd": 1746965.05
+   }
+  },
+  {
+   "dexId": "metric",
+   "pairAddress": "0xc445B096f37cd1de304C61d8C368521974695f80",
+   "baseToken": {
+    "address": "0x57e114B691Db790C35207b2e685D4A43181e6061",
+    "symbol": "ENA"
+   },
+   "quoteToken": {
+    "address": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+    "symbol": "USDC"
+   },
+   "priceNative": "0.1221",
+   "priceUsd": "0.1221",
+   "txns": {
+    "h1": {
+     "buys": 2,
+     "sells": 0
+    },
+    "h6": {
+     "buys": 15,
+     "sells": 8
+    }
+   },
+   "liquidity": {
+    "base": 478603,
+    "quote": 101210,
+    "usd": 159685.89
+   }
+  },
+  {
+   "dexId": "uniswap",
+   "labels": [
+    "v4"
+   ],
+   "pairAddress": "0xfee12a01d70088fc224e2ba0ecc5f44ab15ab718a0864dd0548f298e0734e6a6",
+   "baseToken": {
+    "address": "0x57e114B691Db790C35207b2e685D4A43181e6061",
+    "symbol": "ENA"
+   },
+   "quoteToken": {
+    "address": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+    "symbol": "USDC"
+   },
+   "priceNative": "0.1218",
+   "priceUsd": "0.1218",
+   "txns": {
+    "h1": {
+     "buys": 2,
+     "sells": 0
+    },
+    "h6": {
+     "buys": 5,
+     "sells": 11
+    }
+   },
+   "liquidity": {
+    "base": 238492,
+    "quote": 121.5816,
+    "usd": 29193.24
+   }
+  },
+  {
+   "dexId": "uniswap",
+   "labels": [
+    "v3"
+   ],
+   "pairAddress": "0x6bBB0289DFDa178555dD1ce4AaA8f1BdbFB1bcdE",
+   "baseToken": {
+    "address": "0x8bE3460A480c80728a8C4D7a5D5303c85ba7B3b9",
+    "symbol": "sENA"
+   },
+   "quoteToken": {
+    "address": "0x57e114B691Db790C35207b2e685D4A43181e6061",
+    "symbol": "ENA"
+   },
+   "priceNative": "1.01622",
+   "priceUsd": "0.1335",
+   "txns": {
+    "h1": {
+     "buys": 1,
+     "sells": 4
+    },
+    "h6": {
+     "buys": 1,
+     "sells": 6
+    }
+   },
+   "liquidity": {
+    "base": 1540894,
+    "quote": 1938830,
+    "usd": 460468.57
+   }
+  },
+  {
+   "dexId": "uniswap",
+   "labels": [
+    "v4"
+   ],
+   "pairAddress": "0x56c61aa0c2a29173817994434a70fb59ee1bfb068c7e08724e44ae08e27ecaf6",
+   "baseToken": {
+    "address": "0x8bE3460A480c80728a8C4D7a5D5303c85ba7B3b9",
+    "symbol": "sENA"
+   },
+   "quoteToken": {
+    "address": "0x57e114B691Db790C35207b2e685D4A43181e6061",
+    "symbol": "ENA"
+   },
+   "priceNative": "1.01617",
+   "priceUsd": "0.1238",
+   "txns": {
+    "h1": {
+     "buys": 0,
+     "sells": 1
+    },
+    "h6": {
+     "buys": 0,
+     "sells": 2
+    }
+   },
+   "liquidity": {
+    "base": 1204128,
+    "quote": 1269128,
+    "usd": 303912.08
+   }
+  }
+ ]
+}

@@ -66,6 +66,9 @@ interface World {
   changed?: () => void;
   /** The token balances get no answer. */
   balancesFail?: boolean;
+  /** The price oracle ends with this; who kept silent about the prices that are missing in it. */
+  pricesFail?: Error;
+  pricesOpen?: Error;
   /** The trader played by the test. */
   hooksTrader: Trader;
   hooksBridge: NonNullable<BotRunnerHooks['bridge']>;
@@ -112,6 +115,10 @@ interface World {
   quotes: BridgeRequest[];
   /** Relay refuses the next bridges with this; `relayHolds`: deposits are taken but nothing arrives; the state Relay tells. */
   relayRefuse?: string | Error;
+  /** Relay's quote for a plan ends with this. */
+  quoteFails?: Error;
+  /** A swap that was planned ends with this, before anything goes out. */
+  swapFails?: Error;
   relayHolds?: boolean;
   /** Share of the value Relay's offer loses beside its fee (0.2: a fifth). */
   relayLoses?: number;
@@ -158,11 +165,15 @@ interface World {
   depositLost?: boolean;
   /** The same for the next withdrawal; and a vault that pays nothing out (its sentence). */
   withdrawLost?: boolean;
-  vaultShut?: string;
+  vaultShut?: string | Error;
+  /** Looking at a vault ends with this error. */
+  vaultFails?: Error;
   /** "Meine Vaults". */
   saved: SavedVault[];
   /** What the pool a switcher wants to move to holds and what its first token costs; an error: no answer. */
-  targetPool?: { heldUsd?: number; usd0?: number } | Error;
+  targetPool?: { heldUsd?: number; usd0?: number | undefined; elsewhere?: [number | undefined, number | undefined] } | Error;
+  /** What the plan of a new position has against its pool's price. */
+  priceDoubt?: string;
   /** What DexScreener says was traded in it. */
   live?: LiveTrading;
 }
@@ -263,7 +274,11 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
   };
   const oracle = {
     gasWethAddress: WETH,
-    usd: async (address: string) => world.prices.get(address.toLowerCase()),
+    usd: async (address: string) => {
+      if (world.pricesFail) throw world.pricesFail;
+      return world.prices.get(address.toLowerCase());
+    },
+    unanswered: (address: string) => (world.prices.has(address.toLowerCase()) ? undefined : world.pricesOpen),
     isStable: (address: string) => address.toLowerCase() === USDC.toLowerCase() || address.toLowerCase() === ARB_USDC.toLowerCase(),
     isMain: (address: string) => world.mainTokens.has(address.toLowerCase()),
     learn: () => undefined,
@@ -316,10 +331,12 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
       };
     },
     // the look at the pool before a move: 2 million $ at 3.000 $, what the finder says (a test may change it)
-    poolDepth: async () => {
+    poolDepth: async (_target: unknown, doubted?: boolean) => {
+      assert.equal(doubted, true, 'was kosten die Token bei allen anderen als diesem Pool');
       if (world.targetPool instanceof Error) throw world.targetPool;
-      const { heldUsd, usd0 } = { heldUsd: 2_000_000, usd0: 3000, ...world.targetPool };
+      const { heldUsd, usd0, elsewhere } = { heldUsd: 2_000_000, usd0: 3000, elsewhere: undefined, ...world.targetPool };
       return {
+        ...(elsewhere ? { elsewhere } : {}),
         tick: 0,
         tickSpacing: 10,
         liquidity: 1n,
@@ -335,7 +352,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     openedIn: () => '99',
     planCreate: async (request: { info: unknown; amount0: string; amount1: string; rangePercent: number; stake: boolean }) => {
       world.planned.push({ amount0: request.amount0, amount1: request.amount1, rangePercent: request.rangePercent, stake: request.stake });
-      return { ...request, budget0: request.amount0 ? parseUnits(request.amount0, 18) : 0n, budget1: request.amount1 ? parseUnits(request.amount1, 6) : 0n };
+      return { ...request, budget0: request.amount0 ? parseUnits(request.amount0, 18) : 0n, budget1: request.amount1 ? parseUnits(request.amount1, 6) : 0n, ...(world.priceDoubt ? { priceDoubt: world.priceDoubt } : {}) };
     },
     create: async (plan: { budget0: bigint; budget1: bigint; stake: boolean; info: { token0: { address: string }; token1: { address: string } } }, _progress?: unknown, watch?: TxWatch) => {
       if (world.createFails) {
@@ -387,6 +404,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
       };
     },
     swap: async (plan: SwapPlan, _progress: unknown, watch?: SwapWatch) => {
+      if (world.swapFails) throw world.swapFails;
       world.sent.push(plan);
       const how = world.noConfirm;
       const hash = `0x${String(world.sent.length).padStart(64, '4')}`;
@@ -416,19 +434,22 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     trader,
     liveTrading: async () => world.live,
     vaults: {
-      inspect: async (chainId: string, address: string) => ({
-        chainId,
-        address,
-        name: 'Steak USDC',
-        symbol: 'sUSDC',
-        decimals: 6,
-        asset: { address: USDC, symbol: 'USDC', decimals: 6 },
-        totalAssets: parseUnits('20000000', 6),
-        shares: world.vault.shares,
-        assets: world.vault.assets,
-        balance: world.balances.get(USDC.toLowerCase()) ?? 0n,
-        cost: world.vaultCost,
-      }),
+      inspect: async (chainId: string, address: string) => {
+        if (world.vaultFails) throw world.vaultFails;
+        return {
+          chainId,
+          address,
+          name: 'Steak USDC',
+          symbol: 'sUSDC',
+          decimals: 6,
+          asset: { address: USDC, symbol: 'USDC', decimals: 6 },
+          totalAssets: parseUnits('20000000', 6),
+          shares: world.vault.shares,
+          assets: world.vault.assets,
+          balance: world.balances.get(USDC.toLowerCase()) ?? 0n,
+          cost: world.vaultCost,
+        };
+      },
       planDeposit: async (info: VaultInfo, amountText: string) => {
         const amount = parseUnits(amountText, 6);
         return { info, amount, wrap: 0n, shares: amount, lines: ['In den Vault'], warnings: [] };
@@ -451,7 +472,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
       // like the vault trader: "all" is all of the caller's own shares (ownShares), never more than the wallet holds
       planWithdraw: async (info: VaultInfo, all: boolean, amountText: string, _unwrap: boolean, ownShares?: bigint) => {
         const mine = ownShares !== undefined && ownShares < world.vault.shares ? ownShares : world.vault.shares;
-        if (world.vaultShut) throw new TradeError(world.vaultShut);
+        if (world.vaultShut) throw world.vaultShut instanceof Error ? world.vaultShut : new TradeError(world.vaultShut);
         world.withdrawals.push({ all, own: ownShares });
         return {
           info,
@@ -590,6 +611,7 @@ function makeWorld(bots: BotSettings[], options: { maxGasGwei?: number } = {}): 
     relay: {
       quote: async (request) => {
         world.quotes.push(request);
+        if (world.quoteFails) throw world.quoteFails;
         const fromToken = TOKENS[request.fromToken.toLowerCase()]!;
         const usdIn = Number(formatUnits(request.amount, fromToken.decimals)) * (world.prices.get(request.fromToken.toLowerCase()) ?? 1);
         return { request, amountIn: request.amount, amountOut: relayOut(request.amount, fromToken.decimals, TOKENS[request.toToken.toLowerCase()]!.decimals), usdIn, usdOut: usdIn * 0.999, seconds: 2 } as unknown as BridgePlan['quote'];
@@ -1856,6 +1878,207 @@ test('bot runner: a silent service after a real failure keeps the text of that f
   assert.equal(isFailing(state()), true);
 });
 
+/** An error of the trader or of a vault behind which nobody answered (chain-error.ts hangs the cause on it). */
+const unanswered = (message: string) => new TradeError(message, { cause: new NoConnectionError('HTTP 503') });
+
+test('bot runner: a swap nobody answered to is no failure, one that was refused is, also when the user confirmed it', async () => {
+  const text = 'Kein Weg für USDC → WETH auf Base gefunden. KyberSwap antwortet mit HTTP 503.';
+  const looks = async (error: Error) => {
+    now = START;
+    const world = makeWorld([dca()]);
+    world.failWith = error;
+    for (let look = 1; look <= 7; look++) {
+      await world.runner.run();
+      now += 5 * 3_600_000;
+    }
+    return { enabled: world.runner.find('bot-dca-1')!.enabled, state: world.runner.state('bot-dca-1') };
+  };
+  const silent = await looks(unanswered(text));
+  assert.deepEqual([silent.enabled, silent.state.failures], [true, 0]);
+  assert.match(silent.state.note!, /^Keine Verbindung \(seit [^)]*\): Kein Weg für USDC → WETH/);
+  const refused = await looks(new TradeError(text));
+  assert.deepEqual([refused.enabled, refused.state.failures], [false, 5]);
+  // confirmed by hand while nobody answers: the user reads why, and the bot proposes it again
+  now = START;
+  const world = makeWorld([dca({ mode: 'ask' })]);
+  await world.runner.run();
+  world.failWith = unanswered(text);
+  await assert.rejects(world.runner.confirm('bot-dca-1', () => undefined), /KyberSwap antwortet mit HTTP 503/);
+  const state = () => world.runner.state('bot-dca-1');
+  assert.deepEqual([state().failures, state().pending], [0, undefined]);
+  assert.match(state().note!, /^Keine Verbindung/);
+  world.failWith = undefined;
+  now = state().retryAt! + 1;
+  await world.runner.run();
+  assert.match(state().pending!.title, /50 USDC → WETH/);
+  world.failWith = new TradeError(text);
+  await assert.rejects(world.runner.confirm('bot-dca-1', () => undefined), /KyberSwap antwortet mit HTTP 503/);
+  assert.equal(state().failures, 1);
+});
+
+test('bot runner: a reward whose swap nobody answered to keeps its tries, one that is refused stays in the wallet after three', async () => {
+  const bot = { id: 'bot-harvest-1', kind: 'harvest', enabled: true, mode: 'auto', chainId: '8453', chains: ['8453'], target: 'stable', minUsd: 1, everyHours: 24, maxTradeUsd: 5000, maxDayUsd: 10_000, slippagePercent: 0.5, createdAt: START } as unknown as BotSettings;
+  const world = makeWorld([bot]);
+  world.balances.set(AERO.toLowerCase(), parseUnits('20', 18));
+  world.prices.set(AERO.toLowerCase(), 1.5);
+  const state = world.runner.state(bot.id);
+  state.toSwap = [{ chainId: '8453', token: AERO, symbol: 'AERO', decimals: 18, amount: parseUnits('20', 18).toString(), price: 1.5, tries: 0 }];
+  const look = async () => {
+    now += 5 * 3_600_000;
+    state.nextAt = now - 1;
+    await world.runner.run();
+  };
+  world.failWith = unanswered('Base antwortet gerade nicht auf alle Fragen.');
+  for (let i = 0; i < 5; i++) await look();
+  assert.deepEqual([state.toSwap!.length, state.toSwap![0]!.tries, state.failures, world.asked.length], [1, 0, 0, 5]);
+  // the way was found, and then nobody answered as it was to be sent
+  world.failWith = undefined;
+  world.swapFails = unanswered('Base antwortet gerade nicht.');
+  for (let i = 0; i < 5; i++) await look();
+  assert.deepEqual([state.toSwap!.length, state.toSwap![0]!.tries, state.failures, world.asked.length], [1, 0, 0, 10]);
+  world.failWith = new TradeError('Kein Weg für AERO → USDC auf Base gefunden.');
+  for (let i = 0; i < 3; i++) await look();
+  assert.equal(state.toSwap?.length ?? 0, 0);
+  assert.equal(world.asked.length, 13);
+  assert.ok(world.messages.some((text) => /AERO lässt sich nicht tauschen .*bleibt im Wallet/.test(text)) || JSON.stringify(world.log).includes('AERO lässt sich nicht tauschen'));
+});
+
+test('bot runner: a vault nobody answered for is not left out for a day; one that says no is', async () => {
+  const yieldBot = { id: 'bot-yield-1', kind: 'yield', enabled: true, mode: 'auto', chainId: '8453', token: USDC, keep: '0', minAdvantage: 1, minTvlUsd: 1_000_000, withRewards: false, maxTradeUsd: 5000, maxDayUsd: 10000, slippagePercent: 0.5, createdAt: START } as BotSettings;
+  const silent = unanswered('Der Vault ist gerade nicht lesbar: HTTP 503');
+  for (const bot of [yieldBot, portfolioBot({ parkCash: true }), dca({ park: true, everyHours: 168 })]) {
+    now = START;
+    const start = () => {
+      const world = makeWorld([bot]);
+      world.finderVaults = [STEAK];
+      world.daily.set('ETH', dailyTo(500, 3000, -0.003));
+      return world;
+    };
+    const world = start();
+    const state = world.runner.state(bot.id);
+    world.vaultFails = silent;
+    for (let look = 0; look < 2; look++) await world.runner.run();
+    assert.equal(state.skip?.['vault-steak'], undefined, bot.kind);
+    assert.deepEqual([state.failures, inVault(world)], [0, 0], bot.kind);
+    const said = { yield: state.note, portfolio: state.portfolio?.parkNote?.text, dca: state.parkNote }[bot.kind as 'yield'];
+    assert.match(said ?? '', { yield: /^Keine Verbindung/, portfolio: /^Gerade nicht prüfbar, ob Steak USDC \(Morpho\) das freie Geld nimmt/, dca: /^Gerade nicht geparkt: Der Vault ist gerade nicht lesbar/ }[bot.kind as 'yield'], bot.kind);
+    // an hour later it answers, and takes the money
+    world.vaultFails = undefined;
+    now += 3_660_000;
+    if (bot.kind === 'portfolio') state.nextAt = now - 1;
+    for (let look = 0; look < 2; look++) await world.runner.run();
+    assert.ok(inVault(world) > 0, `${bot.kind}: ${state.note} / ${state.parkNote ?? state.portfolio?.parkNote?.text}`);
+    // a no: a day's rest
+    const no = start();
+    no.vaultFails = new TradeError('Der Vault verwaltet einen anderen Token.');
+    for (let look = 0; look < 2; look++) await no.runner.run();
+    assert.ok(no.runner.state(bot.id).skip?.['vault-steak'], bot.kind);
+  }
+});
+
+test('bot runner: a price nobody told is no failure, one that does not exist is', async () => {
+  const yieldBot = { id: 'bot-yield-1', kind: 'yield', enabled: true, mode: 'auto', chainId: '8453', token: USDC, keep: '0', minAdvantage: 1, minTvlUsd: 1_000_000, withRewards: false, maxTradeUsd: 5000, maxDayUsd: 10000, slippagePercent: 0.5, createdAt: START } as BotSettings;
+  const bots: BotSettings[] = [order(), guardBot(), yieldBot, dca({ maxPriceUsd: 5000 })];
+  const looks = async (bot: BotSettings, how: Partial<World>) => {
+    now = START;
+    const world = makeWorld([{ ...bot }]);
+    world.slots = [positionSlot()];
+    world.finderVaults = [STEAK];
+    Object.assign(world, how);
+    for (let look = 1; look <= 6 && world.runner.find(bot.id)!.enabled; look++) {
+      await world.runner.run();
+      now = (world.runner.state(bot.id).retryAt ?? now + 6 * 3_600_000) + 1;
+    }
+    return { on: world.runner.find(bot.id)!.enabled, state: world.runner.state(bot.id), world };
+  };
+  const timeout = Object.assign(new Error('request timeout'), { code: 'TIMEOUT' });
+  const silent = new NoConnectionError('DexScreener antwortet nicht');
+  for (const bot of bots) {
+    // the node was silent, and the market where only it has a price
+    for (const how of [{ pricesFail: timeout }, { prices: new Map(), pricesOpen: silent }]) {
+      const { on, state } = await looks(bot, how);
+      assert.deepEqual([on, state.failures], [true, 0], `${bot.kind}: ${state.lastError}`);
+      assert.match(state.note!, /^Keine Verbindung \(seit [^)]*\): Kein Kurs für /, bot.kind);
+    }
+    // everybody answered: there is none
+    const none = await looks(bot, { prices: new Map() });
+    assert.deepEqual([none.on, none.state.failures], [false, 5], bot.kind);
+  }
+  // one token of a basket: the whole buy waits for its price; one without any is left out after its tries
+  const basket = dca({ basket: [{ token: WETH, weight: 50 }, { token: AERO, weight: 50 }], labels: { [AERO.toLowerCase()]: 'AERO' } });
+  const prices = () => new Map([[USDC.toLowerCase(), 1], [WETH.toLowerCase(), 3000]]);
+  const waits = await looks(basket, { prices: prices(), pricesOpen: silent });
+  assert.match(waits.state.note!, /^Keine Verbindung .*Kein Kurs für AERO/);
+  assert.deepEqual([waits.world.sent.length, waits.state.failures, waits.state.run!.parts.map((part) => [part.state, part.tries])], [1, 0, [['done', undefined], ['open', undefined]]]);
+  const without = await looks(basket, { prices: prices() });
+  assert.deepEqual([without.world.sent.length, without.state.run], [1, undefined]);
+  assert.match(JSON.stringify(without.world.log), /AERO im Korb noch nicht gekauft: Kein Kurs für AERO/);
+});
+
+test('bot runner: a buy waits while nobody tells what the gas costs, and goes on where the coin has no price', async () => {
+  const world = makeWorld([dca({ tokenOut: AERO })]);
+  // both prices of the buy are there, only the gas coin's is not
+  world.prices = new Map([[USDC.toLowerCase(), 1], [AERO.toLowerCase(), 1.5]]);
+  world.pricesOpen = new NoConnectionError('DexScreener antwortet nicht');
+  await world.runner.run();
+  const state = world.runner.state('bot-dca-1');
+  assert.equal(world.sent.length, 0);
+  assert.match(state.note!, /^Keine Verbindung \(seit [^)]*\): Kein Kurs für ETH: Was das Gas auf Base kostet, lässt sich gerade nicht prüfen\./);
+  assert.deepEqual([state.failures, state.nextAt], [0, START], 'der Kauf behält seinen Termin');
+  world.pricesOpen = undefined;
+  now = state.retryAt! + 1;
+  await world.runner.run();
+  assert.equal(world.sent.length, 1);
+});
+
+test('bot runner: after a look that went wrong the next one comes when the card says, and five of them switch off', async () => {
+  const yieldBot = { id: 'bot-yield-1', kind: 'yield', enabled: true, mode: 'auto', chainId: '8453', token: USDC, keep: '0', minAdvantage: 1, minTvlUsd: 1_000_000, withRewards: false, maxTradeUsd: 5000, maxDayUsd: 10000, slippagePercent: 0.5, createdAt: START } as BotSettings;
+  const gasBot = { ...dca(), id: 'bot-gas-1', kind: 'gas', chains: ['8453'], minUsd: 5, targetUsd: 20 } as unknown as BotSettings;
+  const start = (bot: BotSettings) => {
+    now = START;
+    const world = makeWorld([{ ...bot }]);
+    world.finderVaults = [STEAK];
+    world.slots = [switchSlot()];
+    world.balances.set('native', parseUnits('0.001', 18));
+    return world;
+  };
+  const broken = new Error('execution reverted: kaputt');
+  for (const bot of [yieldBot, gasBot, switchBot()]) {
+    const breaks = (world: World, error: Error | undefined) => {
+      if (bot.kind === 'yield') world.vault = error ? (Object.defineProperty({ assets: 0n }, 'shares', { get: () => { throw error; } }) as World['vault']) : { shares: 0n, assets: 0n };
+      else if (bot.kind === 'gas') world.failWith = error;
+      else world.slots = error ? [Object.defineProperty({ ...switchSlot() }, 'bot', { get: () => { throw error; } })] : [switchSlot()];
+    };
+    const vault = { id: 'vault-steak', address: `0x${'5'.repeat(40)}`, name: 'Steak USDC', shares: '1' };
+    // silent: said, and looked at again two minutes later, not six hours
+    const world = start(bot);
+    const state = world.runner.state(bot.id);
+    if (bot.kind === 'yield') state.vault = vault as never;
+    breaks(world, Object.assign(new Error('keine Antwort'), { code: 'TIMEOUT' }));
+    await world.runner.run();
+    assert.match(state.note!, /^Keine Verbindung .*Nächster Versuch um 09:02\.$/, bot.kind);
+    const looked = state.offlineTries;
+    now = START + 2 * 60_000;
+    await world.runner.run();
+    assert.equal(state.offlineTries, looked! + 1, `${bot.kind}: er hat wirklich wieder nachgesehen`);
+    breaks(world, undefined);
+    now = state.retryAt!;
+    await world.runner.run();
+    assert.equal(state.offlineSince, undefined);
+    assert.doesNotMatch(state.note ?? '', /^Keine Verbindung/, bot.kind);
+    // refused: five looks in a row, each at the time the log names
+    const off = start(bot);
+    if (bot.kind === 'yield') off.runner.state(bot.id).vault = vault as never;
+    breaks(off, broken);
+    for (let look = 1; look <= 5; look++) {
+      await off.runner.run();
+      assert.equal(off.runner.state(bot.id).failures, look, bot.kind);
+      now = off.runner.state(bot.id).retryAt ?? now;
+    }
+    assert.equal(off.runner.find(bot.id)!.enabled, false, bot.kind);
+  }
+});
+
 test('bot runner: a harvest bot goes on with the other chains when Merkl fails for one; all of them without an answer is no failure', async () => {
   const harvestBot = { ...dca(), id: 'bot-harvest-1', kind: 'harvest', chains: ['42161', '8453'], minUsd: 5, target: 'stable', everyHours: 24 } as BotSettings;
   const world = makeWorld([harvestBot]);
@@ -2019,10 +2242,84 @@ test('bot runner: the protection in the test mode only says when it would close;
   const again = world.runner.state('bot-guard-1');
   assert.equal(again.done, undefined);
   assert.equal(again.peakUsd, undefined);
-  // the second protection watches a position that is not in the app (any more)
+  // the second protection watches a position that is not in the app (any more): rebalanced on another device it may come
+  // back as a new one, so it waits a while, then it ends and tells the user
   const gone = world.runner.state('bot-guard-2');
+  assert.equal(gone.done, undefined);
+  assert.match(gone.note!, /^Die Position ist nicht mehr in der App\. Der Schutz wartet bis \d\d:\d\d, ob sie als neue wiederkommt/);
+  const told = () => world.messages.filter((message) => /nicht mehr in der App/.test(message)).length;
+  assert.equal(told(), 0);
+  now += 10 * 60_000;
+  await world.runner.run();
   assert.equal(gone.done, true);
-  assert.match(gone.note!, /nicht mehr in der App/);
+  assert.equal(gone.note, 'Die Position ist nicht mehr in der App. Der Schutz ist beendet.');
+  assert.equal(told(), 1);
+  now += 10 * 60_000;
+  await world.runner.run();
+  assert.equal(told(), 1, 'einmal');
+});
+
+test('bot runner: a position rebalanced on another device: its protection and its switcher go on with the new one', async () => {
+  const world = makeWorld([guardBot(), switchBot({ slotId: 'pos-8453-7' }), guardBot({ id: 'bot-guard-2', slotId: 'pos-8453-8' })]);
+  world.slots = [positionSlot(), { ...positionSlot(), id: 'pos-8453-8' }];
+  await world.runner.run();
+  // closed there; the new one is not in the app yet
+  world.slots = [{ ...positionSlot(), id: 'pos-8453-8' }];
+  now += 60 * 60_000;
+  await world.runner.run();
+  const [guard, mover] = [world.runner.state('bot-guard-1'), world.runner.state('bot-switch-1')];
+  assert.match(guard.note!, /Der Schutz wartet bis/);
+  assert.match(mover.note!, /Der Pool-Wechsler wartet bis/);
+  world.slots = [{ ...positionSlot(), id: 'pos-8453-9' }, { ...positionSlot(), id: 'pos-8453-8' }];
+  world.runner.follow('pos-8453-7', 'pos-8453-9', 'WETH/USDC #9');
+  assert.deepEqual(world.runner.list().map((bot) => (bot as { slotId?: string }).slotId), ['pos-8453-9', 'pos-8453-9', 'pos-8453-8']);
+  assert.match(guard.note!, /^Die Position geht als WETH\/USDC #9 weiter .*, der Schutz mit ihr\.$/);
+  // it protects the new one
+  world.prices.set(WETH.toLowerCase(), 2800);
+  now += 60_000;
+  await world.runner.run();
+  now += 20_000;
+  await world.runner.run();
+  assert.deepEqual(world.exits.map((exit) => exit.id).sort(), ['pos-8453-8', 'pos-8453-9']);
+  assert.deepEqual([guard.done, guard.lostAt], [true, undefined], 'ausgelöst, nicht verloren');
+  // the new one only came after it had given up (the phone was off for a day): it starts again
+  const late = makeWorld([guardBot()]);
+  await late.runner.run();
+  now += 11 * 60_000;
+  await late.runner.run();
+  assert.equal(late.runner.state('bot-guard-1').done, true);
+  late.slots = [{ ...positionSlot(), id: 'pos-8453-9' }];
+  late.runner.follow('pos-8453-7', 'pos-8453-9', 'WETH/USDC #9');
+  now += 60_000;
+  await late.runner.run();
+  assert.equal(late.runner.state('bot-guard-1').done, undefined);
+  assert.match(late.runner.state('bot-guard-1').note!, /löst bei 2\.900,00 \$ oder darunter aus/);
+  // one that had fired stays done
+  const fired = world.runner.state('bot-guard-1');
+  world.runner.follow('pos-8453-9', 'pos-8453-10', 'WETH/USDC #10');
+  assert.equal(fired.done, true);
+});
+
+test('bot runner: closed by the app or taken out by hand, nothing is waited for', async () => {
+  for (const reason of ['Position #7 ist aufgelöst (von dir).', 'von Hand aus der App entfernt']) {
+    const world = makeWorld([guardBot(), switchBot({ slotId: 'pos-8453-7' })]);
+    world.ended = [{ id: 'pos-8453-7', reason }] as never;
+    await world.runner.run();
+    assert.deepEqual([world.runner.state('bot-guard-1').done, world.runner.state('bot-switch-1').done], [true, true], reason);
+    assert.equal(world.messages.length, 0, 'der Nutzer weiß es');
+  }
+  // still in the app, but empty
+  const world = makeWorld([guardBot()]);
+  world.slots = [positionSlot({ empty: true })];
+  await world.runner.run();
+  assert.match(world.runner.state('bot-guard-1').note!, /^Die Position ist leer\. Der Schutz wartet bis/);
+});
+
+test('bot runner: the app knows on which chains a transaction of a bot is out', () => {
+  const world = makeWorld([guardBot(), switchBot({ slotId: 'pos-8453-7' })]);
+  assert.equal(world.runner.sendingOn('8453'), false);
+  world.runner.state('bot-switch-1').inFlight = { chainId: '8453' } as never;
+  assert.deepEqual([world.runner.sendingOn('8453'), world.runner.sendingOn('42161')], [true, false]);
 });
 
 test('bot runner: a proposal of the protection keeps the rebalance waiting; a dropped one lets it go on', async () => {
@@ -2215,6 +2512,7 @@ test('bot runner: the protection of a Solana position closes it over the Solana 
   const view = { position: {}, tokenA: { mint: MINT, symbol: 'SOL' }, tokenB: { mint: SOLANA_USDC, symbol: 'USDC' }, valueUsd: 990, earnedUsd: 10 };
   const solana = {
     list: [{ id: 'sol-orca-1' }] as { id: string }[],
+    endedList: [] as { id: string; reason: string }[],
     price: 200 as number | undefined,
     broken: '' as string,
     exits: [] as unknown[],
@@ -2223,6 +2521,9 @@ test('bot runner: the protection of a Solana position closes it over the Solana 
   (world.runner as unknown as { hooks: { solana: unknown } }).hooks.solana = {
     get list() {
       return solana.list;
+    },
+    get endedList() {
+      return solana.endedList;
     },
     guardLook: async (_id: string, mint: string) => {
       assert.equal(mint, MINT);
@@ -2234,6 +2535,7 @@ test('bot runner: the protection of a Solana position closes it over the Solana 
     requestExit: async (id: string, to: string | undefined, reason: string) => {
       solana.exits.push({ id, to, reason });
       solana.list = [];
+      solana.endedList = [{ id, reason: 'Position aufgelöst.' }];
     },
   };
   await world.runner.run();
@@ -2391,11 +2693,69 @@ test('bot runner: the pool switcher stays where it is when the better pool was e
   assert.match(state.note ?? '', /Dorthin zieht er nicht um: Der Preis im Pool liegt etwa 20 % über dem Marktpreis\.$/);
   assert.equal(world.exits.length, 0);
   assert.equal(state.failures ?? 0, 0);
-  // no answer is no reason to stay: the finder's numbers stand
+  // without a price of the market, or while nobody can read the pool, no money goes there either
+  now += 31 * 60_000;
+  world.targetPool = { usd0: undefined };
+  await world.runner.run();
+  assert.match(state.note ?? '', /Dorthin zieht er nicht um: Den Marktkurs von WETH\/USDC kennt die App gerade nicht: Ob der Preis im Pool stimmt, kann sie nicht prüfen\.$/);
+  // … nor where only that pool itself says what a token costs, or where all the others say something else
+  now += 31 * 60_000;
+  world.targetPool = { elsewhere: [undefined, 1] };
+  await world.runner.run();
+  assert.match(state.note ?? '', /Dorthin zieht er nicht um: Den Marktkurs von WETH\/USDC kennt die App gerade nicht: /);
+  now += 31 * 60_000;
+  world.targetPool = { elsewhere: [4_000, 1] };
+  await world.runner.run();
+  assert.match(state.note ?? '', /Dorthin zieht er nicht um: Der Preis im Pool liegt etwa 25 % unter dem Marktpreis\.$/);
   now += 31 * 60_000;
   world.targetPool = new Error('HTTP 429');
   await world.runner.run();
+  assert.match(state.note ?? '', /Dorthin zieht er nicht um: Der Pool antwortet gerade nicht\.$/);
+  assert.deepEqual([world.exits.length, state.failures ?? 0], [0, 0]);
+  // read again and at the market: the move goes on
+  now += 31 * 60_000;
+  world.targetPool = undefined;
+  await world.runner.run();
   assert.equal(world.exits.length, 1);
+});
+
+test('bot runner: the new position of a move waits while its pool stands beside the market', async () => {
+  const world = makeWorld([switchBot()]);
+  world.slots = [switchSlot()];
+  world.finderPools = switchPools();
+  await world.runner.run();
+  now += 24 * 3_600_000;
+  await world.runner.run();
+  const state = world.runner.state('bot-switch-1');
+  assert.equal(state.move?.phase, 'exit');
+  world.exits = [];
+  world.slots = [];
+  world.ended = [{ id: 'pos-uniswap-v3-8453-7', endedAt: now, paid: [{ address: WETH, symbol: 'WETH', decimals: 18, amount: String(5n * 10n ** 17n) }, { address: USDC, symbol: 'USDC', decimals: 6, amount: String(1500n * 10n ** 6n) }], reason: 'Umzug' } as never];
+  world.balances.set(WETH.toLowerCase(), 5n * 10n ** 17n);
+  world.balances.set(USDC.toLowerCase(), parseUnits('1500', 6));
+  // the price moved while the old position was closed
+  world.priceDoubt = 'Der Preis im Pool liegt etwa 20 % über dem Marktpreis';
+  now += 20_000;
+  await world.runner.run();
+  assert.equal(world.created, 0);
+  assert.match(state.note ?? '', /^Umzug .*: Die neue Position wartet, ihre Token liegen im Wallet\. Der Preis im Pool liegt etwa 20 % über dem Marktpreis\.$/);
+  assert.deepEqual([state.move?.phase, state.failures ?? 0, state.inFlight], ['create', 0, undefined], 'kein Fehler, der Umzug bleibt offen');
+  const told = () => world.messages.filter((message) => message.includes('Die neue Position wartet')).length;
+  assert.equal(told(), 1);
+  // looked at again after two minutes, not every few seconds, and told once
+  world.planned.length = 0;
+  now += 60_000;
+  await world.runner.run();
+  assert.equal(world.planned.length, 0);
+  now += 61_000;
+  await world.runner.run();
+  assert.deepEqual([world.planned.length, world.created, told()], [1, 0, 1]);
+  // back at the market
+  world.priceDoubt = undefined;
+  now += 121_000;
+  await world.runner.run();
+  assert.equal(world.created, 1);
+  assert.equal(state.move, undefined);
 });
 
 test('bot runner: the pool switcher moves a Solana position over its own bot, with the same rules and the rents counted', async () => {
@@ -2424,7 +2784,9 @@ test('bot runner: the pool switcher moves a Solana position over its own bot, wi
     under: undefined as { name: string } | undefined,
     lamports: 30_000_000n,
     refused: '',
+    refusedCause: undefined as Error | undefined,
     broken: '',
+    doubt: undefined as { text: string } | undefined,
     asked: [] as unknown[],
     moves: [] as unknown[],
   };
@@ -2435,6 +2797,7 @@ test('bot runner: the pool switcher moves a Solana position over its own bot, wi
       get list() {
         return solana.list;
       },
+      endedList: [],
       exitPending: () => false,
       holdRebalance: () => undefined,
       moving: () => solana.under,
@@ -2448,8 +2811,12 @@ test('bot runner: the pool switcher moves a Solana position over its own bot, wi
       },
       lookAtMove: async (id: string, target: { dex: string; pool: string }) => {
         assert.deepEqual([id, target], [slotId, { dex: 'meteora', pool: 'new' }]);
-        if (solana.refused) throw new SolanaPositionError(solana.refused);
+        if (solana.refused) throw new SolanaPositionError(solana.refused, { cause: solana.refusedCause });
         return { move: { ...target, mintA: SOL, name: 'Meteora 0,1 %' }, back: { dex: 'raydium', pool: 'old', mintA: SOL, name: 'Raydium 0,04 %' }, lamports: solana.lamports, feePips: 1000 };
+      },
+      priceDoubt: async (...args: unknown[]) => {
+        assert.deepEqual(args, ['meteora', 'new', 1000]);
+        return solana.doubt;
       },
       requestMove: async (id: string, look: { move: { dex: string; pool: string } }, reason: string) => {
         solana.moves.push([id, look.move.pool, reason]);
@@ -2488,7 +2855,21 @@ test('bot runner: the pool switcher moves a Solana position over its own bot, wi
   now += 31 * 60_000;
   await world.runner.run();
   assert.match(state.note!, /Umziehen geht dort nicht: Meteora schafft/);
+  // the same class of error, but only because nobody answered: not told as a no of the pool
+  solana.refused = 'Orca antwortet gerade nicht.';
+  solana.refusedCause = new NoConnectionError('HTTP 503');
+  now += 31 * 60_000;
+  await world.runner.run();
+  assert.match(state.note!, /^Keine Verbindung \(seit [^)]*\): Orca antwortet gerade nicht\./);
+  assert.equal(state.failures ?? 0, 0);
   solana.refused = '';
+  // the price of the new pool is off the market, or only that pool names one: no money goes there by itself
+  solana.doubt = { text: 'Der Preis im Pool liegt etwa 20 % über dem Marktpreis' };
+  now += 31 * 60_000;
+  await world.runner.run();
+  assert.match(state.note!, /\. Dorthin zieht er nicht um: Der Preis im Pool liegt etwa 20 % über dem Marktpreis\.$/);
+  assert.deepEqual([solana.moves.length, state.failures ?? 0], [0, 0]);
+  solana.doubt = undefined;
   // the rents of new arrays count: a month brings 125 $, it must cover the costs three times
   solana.lamports = 400_000_000n;
   now += 31 * 60_000;
@@ -2510,8 +2891,12 @@ test('bot runner: the pool switcher moves a Solana position over its own bot, wi
   await world.runner.run();
   assert.match(state.note!, /^Umzug nach Meteora 0,1 % läuft/);
   solana.under = undefined;
+  // gone: it may come back as a new one (rebalanced on another device), then the switcher ends
   solana.list = [];
   now += 2 * 60_000;
+  await world.runner.run();
+  assert.match(state.note!, /^Die Position ist nicht mehr in der App\. Der Pool-Wechsler wartet bis/);
+  now += 10 * 60_000;
   await world.runner.run();
   assert.equal(state.done, true);
 });
@@ -2665,8 +3050,21 @@ test('bot runner: the pool switcher moves a position to another chain with Relay
   await world.runner.run();
   const state = world.runner.state('bot-switch-1');
   assert.match(state.note ?? '', /^Uniswap V3 0,05 % auf Arbitrum bringt Ø 30 Tage 60 % statt 20 % in Uniswap V3 0,3 %\. Besser seit /);
-  // a day later: Relay is asked for both tokens (what the position holds now) before anything is closed
+  // a day later: Relay is asked before anything is closed. A no is a no, and without an answer nobody knows
   now += 24 * 3_600_000;
+  for (const [error, said] of [
+    [unanswered('Relay antwortet mit HTTP 503'), /Ob Relay WETH nach Arbitrum bringt, ist gerade offen \(Relay antwortet mit HTTP 503\)/],
+    [new Error('Der Betrag ist zu klein'), /Relay findet gerade keinen Weg für WETH nach Arbitrum \(Der Betrag ist zu klein\)/],
+  ] as const) {
+    world.quoteFails = error;
+    await world.runner.run();
+    assert.match(state.note ?? '', said);
+    assert.deepEqual([world.exits, state.failures ?? 0], [[], 0]);
+    now += 31 * 60_000;
+  }
+  world.quoteFails = undefined;
+  world.quotes.length = 0;
+  // it is asked for both tokens (what the position holds now)
   await world.runner.run();
   assert.deepEqual(
     world.quotes.map((quote) => [quote.fromChainId, quote.toChainId, quote.fromToken, quote.toToken, quote.amount]),
@@ -4407,6 +4805,12 @@ test('bot runner: "Alle Positionen schließen" closes the perps positions, remov
   now += 60_000;
   // the actions of the day are used up: closing protects, it goes all the same
   world.runner.state('bot-portfolio-1').dayActions = 24;
+  // Hyperliquid does not answer: said, no failure of the bot, and it closes them at its next look
+  world.silent = true;
+  await assert.rejects(world.runner.closePerps('bot-portfolio-1', () => undefined), /Hyperliquid antwortet nicht/);
+  assert.equal(world.runner.state('bot-portfolio-1').failures, 0);
+  assert.match(world.runner.state('bot-portfolio-1').note!, /^Keine Verbindung/);
+  world.silent = false;
   const text = await world.runner.closePerps('bot-portfolio-1', () => undefined);
   assert.match(text, /Alle Positionen geschlossen/);
   assert.equal(world.perps.positions.size, 0, 'closed at the exchange');
@@ -5046,6 +5450,14 @@ test('Geld arbeitet bis zum Kauf: Zahlt der Vault gerade nicht aus, wartet der K
   assert.equal(world.sent.length, 1);
   assert.equal(state.nextAt, START + 7 * DAY);
   assert.match(state.note!, /gibt das Geld gerade nicht heraus .*der Kauf behält seinen Termin/);
+  assert.equal(state.failures, 0);
+  // nobody answers: that is no vault that keeps the money
+  world.vaultShut = unanswered('Die Chain antwortet gerade nicht, was der Vault dazu sagt, weiß die App nicht: HTTP 503');
+  now += 16 * 60_000;
+  await world.runner.run();
+  assert.equal(world.sent.length, 1);
+  assert.equal(state.nextAt, START + 7 * DAY);
+  assert.match(state.note!, /^Keine Verbindung \(seit [^)]*\): Die Chain antwortet gerade nicht/);
   assert.equal(state.failures, 0);
   world.vaultShut = undefined;
   now += 16 * 60_000;

@@ -45,9 +45,11 @@ import {
   unsignedTransaction,
   writableAccounts,
 } from '../solana/tx.ts';
-import { rwaTokenOnSolana } from '../rwa.ts';
+import { RWA_SOLANA, rwaTokenOnSolana } from '../rwa.ts';
+import { currencyAt } from '../currencies.ts';
 import { solanaStock } from '../stock-tokens.ts';
 import { busyCause } from '../no-connection.ts';
+import { provenUsd } from '../screener.ts';
 import type { Requester } from './relay.ts';
 
 export const JUPITER_API = 'https://lite-api.jup.ag';
@@ -194,15 +196,15 @@ const LAST_PRICE_MS = 24 * 60 * 60_000;
 /** Without an answer it is asked again after this. */
 const FAILED_AGAIN_MS = 20_000;
 const DEXSCREENER_SOLANA = 'https://api.dexscreener.com/tokens/v1/solana/';
-/** A pool with less than this names no price. */
+/** A price with less behind it in its pool is none. */
 const RESCUE_MIN_USD = 5_000;
 
-/** DexScreener's dollar prices by mint: from the pool with the most in it, per stored token (see `uiMultiplier`). */
+/** DexScreener's dollar prices by mint: from the pool with the most money behind its price, per stored token (see `uiMultiplier`). */
 export function parseScreenerPrices(raw: unknown): Map<string, number> {
   const best = new Map<string, { usd: number; liquidity: number }>();
-  for (const pair of Array.isArray(raw) ? (raw as { baseToken?: { address?: unknown }; priceUsd?: unknown; liquidity?: { usd?: unknown } }[]) : []) {
-    const mint = pair.baseToken?.address;
-    const [usd, liquidity] = [Number(pair.priceUsd), Number(pair.liquidity?.usd)];
+  for (const pair of Array.isArray(raw) ? (raw as { baseToken?: { address?: unknown }; priceUsd?: unknown }[]) : []) {
+    const mint = pair?.baseToken?.address;
+    const [usd, liquidity] = [Number(pair?.priceUsd), provenUsd(pair)];
     if (typeof mint !== 'string' || !(usd > 0) || !(liquidity >= RESCUE_MIN_USD)) continue;
     if (liquidity > (best.get(mint)?.liquidity ?? 0)) best.set(mint, { usd, liquidity });
   }
@@ -293,10 +295,10 @@ export class SolanaTokens {
 
   /**
    * Jupiter has answered for this mint and not checked it, or does not know it (fakes); undefined while nothing is known.
-   * Funds and stocks of the app's own catalog are none of them.
+   * Funds, stocks and coins of a currency in the app's own lists are none of them.
    */
   unchecked(mint: string): boolean | undefined {
-    if (rwaTokenOnSolana(mint) || solanaStock(mint)) return false;
+    if (rwaTokenOnSolana(mint) || solanaStock(mint) || currencyAt(RWA_SOLANA, mint)) return false;
     const entry = this.cache.get(mint);
     return entry && !entry.info?.verified;
   }

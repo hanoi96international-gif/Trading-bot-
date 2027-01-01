@@ -1,0 +1,12 @@
+[
+ [
+  "Tausch: das Angebot wartet ohne Ende auf einen Schluessel",
+  "Promise.race([this.unlistedKey(chainId, v4, pool), sleep(KEY_WAIT_MS).then(() => undefined)])",
+  "this.unlistedKey(chainId, v4, pool)"
+ ],
+ [
+  "Tausch: die Suche hoert nicht, wann der Pool entstand",
+  "v4KeyLookup?.(chainId, id, tokens, createdAt)",
+  "v4KeyLookup?.(chainId, id, tokens)"
+ ]
+]

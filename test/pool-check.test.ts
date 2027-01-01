@@ -77,6 +77,12 @@ test('emptied: the money and the trading are gone (BROK/SOL on Meteora)', () => 
   const real = checkedPool(net, { live: { volumeUsd1d: 334_000, recent: 1, tvlUsd: 410_618 } });
   assert.deepEqual([real.tvlUsd, real.check!.emptied], [410_618, false]);
   near(real.apy, 89);
+  // USDC/QUADRA on Base: DexScreener and the source name 2.1 million $, not one position is in it (a price can be off, nothing is nothing)
+  const quadra = pool({ bot: 'uniswap-v4', tvlUsd: 2_090_000, apy: 12, apyBase: 12 });
+  const live = { volumeUsd1d: quadra.volumeUsd1d, recent: 1, tvlUsd: 2_090_000 };
+  const gone = checkedPool(quadra, { heldUsd: 0, live });
+  assert.deepEqual([gone.tvlUsd, gone.apy, gone.check!.emptied, gone.check!.countedUsd], [0, 0, true, 2_090_000]);
+  assert.equal(checkedPool(quadra, { heldUsd: 40_000, live }).check, undefined, 'etwas liegt darin und zwei Quellen sind sich einig: dann ist der Kurs der App falsch');
   // the 1,000 $ join what is left
   assert.ok(dailyPer1000(now, '24h') < 1.5);
   // nothing left at all
@@ -354,6 +360,10 @@ test("DexScreener's live numbers: one call for the pools of a chain, kept for a 
   assert.deepEqual(parsed.get(pair.pairAddress.toLowerCase()), { volumeUsd1d: pair.volume.h24, recent: (pair.volume.h6 * 4) / pair.volume.h24, hourUsd: pair.volume.h1 ?? 0, tvlUsd: pair.liquidity.usd });
   assert.equal(parseLiveTrading({ pairs: null }).size, 0);
   assert.equal(parseLiveTrading({ pairs: [{ pairAddress: 'x', volume: {} }, null] }).size, 0);
+  // a pool it has no price for: its volume is that of the hours with one, here a tenth of the day's
+  const bare = JSON.parse(readFileSync(new URL('./fixtures/dexscreener-ohne-preis.json', import.meta.url), 'utf8'));
+  assert.equal(parseLiveTrading(bare).size, 0);
+  assert.equal(parseLiveTrading({ pairs: [{ ...bare.pairs[0], priceUsd: '1' }] }).size, 1);
 
   let now = 1_000_000;
   let status = 200;

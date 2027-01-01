@@ -7,7 +7,7 @@ import { Contract, Signature, Transaction, ZeroAddress, formatUnits, getAddress,
 import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI } from '../abis.ts';
 import { contractSaysNo, isDefinite } from '../apr.ts';
-import { TRANSFER_TOPIC, broadcast, fasterFees, nextNonce, revertMeaning } from '../chain.ts';
+import { TRANSFER_TOPIC, broadcast, fasterFees, nextNonce } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf } from '../dex-adapter.ts';
 import { type DexId, dexContracts } from '../dexes.ts';
@@ -18,12 +18,14 @@ import { sleep } from '../timers.ts';
 import { listedTokens } from '../token-list.ts';
 import { trustedToken } from '../fund-tokens.ts';
 import type { WalletSigner } from './accounts.ts';
+import { refusal, shortError } from './chain-error.ts';
 import { type PostFn, PostRpcProvider } from './platform.ts';
 import { type AppSettings, type ContractSettings, pastRpcOf, privateRouteFor, publicRpcsOnly, rpcFallbacksOf, rpcUrlOf } from './settings.ts';
 
 /**
  * Chains where Aero's pools are deep enough for prices; elsewhere the wallet also asks Uniswap, PancakeSwap, Pharaoh,
- * Blackhole, Thena, KittenSwap, Hybra and up. (their reward tokens BLACK, THE, KITTEN, HYBR and UP trade mostly there).
+ * Blackhole, Thena, KittenSwap, Hybra and up. (their reward tokens BLACK, THE, KITTEN, HYBR and UP trade mostly there) and
+ * Agni, which has Mantle's largest pools.
  */
 const AERO_MARKETS = new Set(['8453', '10']);
 const PRICE_DEX_IDS: readonly DexId[] = [
@@ -33,6 +35,7 @@ const PRICE_DEX_IDS: readonly DexId[] = [
   'blackhole-clmm',
   'thena-integral',
   'up',
+  'agni',
   'fluxion',
   'project-x',
   'hyperswap-v3',
@@ -451,7 +454,7 @@ export class WalletHome {
       try {
         gasLimit = (BigInt(await provider.send('eth_estimateGas', [{ from: engine.address, to: token, data }])) * 13n) / 10n;
       } catch (error) {
-        throw new SendError(`Die Überweisung würde fehlschlagen: ${shortError(error)}`);
+        throw new SendError(...refusal('Die Überweisung würde fehlschlagen', 'ob die Überweisung durchginge', error));
       }
       if (gasLimit * maxFee > native) {
         throw new SendError(`Zu wenig ${gasSymbol} für das Gas auf ${chainLabel(chainId)}.`);
@@ -542,7 +545,7 @@ export class WalletHome {
       gasLimit = (BigInt(await provider.send('eth_estimateGas', [{ from: engine.address, to: contract, data }])) * 13n) / 10n;
     } catch (error) {
       if (code !== '0x' && isDefinite(error)) throw new SendError('Der Empfänger ist ein Vertrag und nimmt dieses NFT nicht an.');
-      throw new SendError(`Das NFT lässt sich nicht senden: ${shortError(error)}`);
+      throw new SendError(...refusal('Das NFT lässt sich nicht senden', 'ob sich das NFT senden lässt', error));
     }
     if (gasLimit * maxFee > native) throw new SendError(`Zu wenig ${gasSymbol} für das Gas auf ${chainLabel(chainId)}.`);
     const what = amount > 1n ? `${amount}-mal ${title}` : title;
@@ -612,7 +615,7 @@ export class WalletHome {
     } catch (error) {
       // (a wallet takes every transfer: the node did not answer, the usual gas will do)
       if (code === '0x') return PLAIN_GAS;
-      throw new SendError(`Der Vertrag nimmt die Überweisung nicht an: ${shortError(error)}`);
+      throw new SendError(...refusal('Der Vertrag nimmt die Überweisung nicht an', 'ob der Vertrag die Überweisung annimmt', error));
     }
   }
 
@@ -787,7 +790,7 @@ export class WalletHome {
         const sources = found.filter((source) => source !== undefined);
         // Uniswap V4 last: the only DEX of some chains (Unichain), elsewhere often the deepest ETH pools
         const v4 = AERO_MARKETS.has(chainId) ? undefined : dexContracts('uniswap-v4', chainId);
-        if (v4?.stateView) sources.push({ v4: { stateView: v4.stateView } });
+        if (v4?.stateView) sources.push({ v4: { stateView: v4.stateView, quoter: v4.quoter } });
         if (!sources.length) {
           this.oracles.delete(chainId);
           return undefined;
@@ -906,13 +909,6 @@ export function formatAmount(value: bigint, decimals: number): string {
   const number = Number(formatUnits(value, decimals));
   if (number !== 0 && Math.abs(number) < 0.000001) return '< 0,000001';
   return tokenText(number);
-}
-
-export function shortError(error: unknown): string {
-  const e = error as { shortMessage?: string; message?: string; info?: { error?: { message?: string } }; error?: { message?: string } };
-  const text = e?.info?.error?.message ?? e?.error?.message ?? e?.shortMessage ?? e?.message ?? String(error);
-  const meaning = revertMeaning(error);
-  return meaning ? `${text} (${meaning})` : text;
 }
 
 /** Providers of the nodes to ask for states of yesterday, kept; undefined: the chain's usual node does it well. */

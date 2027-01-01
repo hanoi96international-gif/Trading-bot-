@@ -1,8 +1,10 @@
 // What a swap costs in a Uniswap V4 pool with a hook, said before money goes in and so that it cannot be missed: a
 // coloured box with the number large, on the pool's card, on top of "Im Bot anlegen" and in the last question. The same
 // for a token on Solana that keeps a part of every transfer.
-import { type FinderPool, MAX_TRANSFER_FEE_BPS, type TransferFeeNote, transferFeeRefuses } from '../pools.ts';
+import { isBrokenDollar, isDoubtfulDollar } from '../currencies.ts';
+import { type FalseDollar, type FinderPool, MAX_TRANSFER_FEE_BPS, type TransferFeeNote, transferFeeRefuses } from '../pools.ts';
 import { type HookFee, hookFeeLines, pipsText } from '../uniswap-v4.ts';
+import type { PoolDoubt } from '../pool-health.ts';
 import type { CreatePlan } from './trader.ts';
 import { type VaultCost, costEarnedIn, roundTrip, vaultCostText } from './vault-trader.ts';
 import { formatUnits } from 'ethers';
@@ -95,19 +97,35 @@ export function transferFeeStrip(fee: TransferFeeNote, refusal = ''): HTMLElemen
   );
 }
 
+/** What speaks against a pool's price, in a form before money goes in: an alarm, or where nobody could speak a plain note. */
+export function doubtLine({ warning, alone }: Pick<PoolDoubt, 'warning' | 'alone'>): HTMLElement {
+  return alone ? h('p', { class: 'small muted pool-alone' }, warning) : h('p', { class: 'small warning' }, `⚠ ${warning}`);
+}
+
 /**
  * Tokens nobody has checked, said before money goes in: on Solana dozens of pools hold a "BTC", "USDT" or "MONERO" that
- * is none; on the EVM chains a token with a famous name that no list of the app has (`strangers`).
+ * is none; on the EVM chains a token with a famous name, or that of a stock, that no list of the app has (`strangers`).
  */
 export function uncheckedText(symbols: readonly string[], onSolana: boolean): string {
   const names = symbols.join(' und ');
   const several = symbols.length > 1;
   const why = onSolana ? `${several ? 'sind' : 'ist'} bei Jupiter nicht geprüft` : `${several ? 'stehen' : 'steht'} in keiner Token-Liste der App`;
-  return `${names} ${why}: Fälschungen tragen oft den Namen eines bekannten Coins.`;
+  return `${names} ${why}: Fälschungen tragen oft den Namen eines bekannten Coins oder einer Aktie.`;
 }
 
-/** What a pool's card says besides its fee: a hook's part, a token's transfer fee, tokens nobody has checked. */
-export function feeStrips(pool: Pick<FinderPool, 'hook' | 'transferFee' | 'solana' | 'unchecked'>): (HTMLElement | null)[] {
+/** The tokens among these that call themselves a dollar and are none (isDoubtfulDollar), by the names the caller has for them. */
+export const falseDollars = (chainId: string, tokens: readonly string[], names: readonly string[]): FalseDollar[] =>
+  tokens.flatMap((token, index) => (isDoubtfulDollar(chainId, token) ? [{ symbol: names[index] || 'Einer der Token', broken: isBrokenDollar(chainId, token) }] : []));
+
+/**
+ * Said before such a coin is bought or money goes into its pool: its own pools name the price, and nearly all a source
+ * counts there can be the coin itself (USAD on Base on 31.12.2026: 51 million of it against 320 USDT).
+ */
+export const falseDollarText = ({ symbol, broken }: FalseDollar): string =>
+  broken ? `${symbol} hat seinen Dollarwert verloren und ist weniger wert, als der Name sagt.` : `${symbol} nennt sich Dollar, aber niemand Bekanntes steht dafür ein: Der Coin kann wertlos sein.`;
+
+/** What a pool's card says besides its fee: a hook's part, a token's transfer fee, tokens nobody has checked, dollars that are none. */
+export function feeStrips(pool: Pick<FinderPool, 'hook' | 'transferFee' | 'solana' | 'unchecked' | 'falseDollars'>): (HTMLElement | null)[] {
   const refusal = !transferFeeRefuses(pool)
     ? ''
     : pool.transferFee!.bps > MAX_TRANSFER_FEE_BPS
@@ -117,5 +135,6 @@ export function feeStrips(pool: Pick<FinderPool, 'hook' | 'transferFee' | 'solan
     pool.hook ? hookFeeStrip(pool.hook) : null,
     pool.transferFee ? transferFeeStrip(pool.transferFee, refusal) : null,
     pool.unchecked?.length ? h('p', { class: 'small warning pool-note pool-unchecked' }, uncheckedText(pool.unchecked, pool.solana !== undefined)) : null,
+    ...(pool.falseDollars ?? []).map((coin) => h('p', { class: 'small warning pool-note pool-false-dollar' }, falseDollarText(coin))),
   ];
 }

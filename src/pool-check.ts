@@ -44,7 +44,7 @@ const MIN_VOLUME_USD = 1_000;
  */
 const QUIET = 0.25;
 /** DEXes whose fees go to the liquidity in every pool: with the fee tier the volume alone gives the fees. */
-export const FEE_TIER_DEXES: ReadonlySet<DexId> = new Set<DexId>(['uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3', 'fluxion', 'project-x', 'hyperswap-v3']);
+export const FEE_TIER_DEXES: ReadonlySet<DexId> = new Set<DexId>(['uniswap-v3', 'uniswap-v4', 'pancake-v3', 'sushi-v3', 'fluxion', 'project-x', 'hyperswap-v3', 'community-v3', 'agni']);
 /** DEXes on Algebra: what their positions get of the fees is set pool by pool. */
 const POOL_SHARE_DEXES: ReadonlySet<DexId> = new Set<DexId>(['quickswap-v3', 'camelot-v3', 'nest-cl', 'alandale', 'blackhole-clmm', 'thena-integral', 'kittenswap', 'supernova-cl']);
 /** What a pool's chain says of it now. */
@@ -141,8 +141,9 @@ export function checkedPool(pool: FinderPool, now: PoolNow): FinderPool {
   const heldUsd = read ?? (pool.solana || pool.bot === 'uniswap-v4' ? live?.tvlUsd : undefined);
   const countedUsd = pool.tvlUsd;
   if (!(countedUsd > 0)) return pool;
-  // the chain says something else than the source; if DexScreener agrees with the source, the app's price of a token is off
-  const agrees = known(live?.tvlUsd) && live.tvlUsd >= countedUsd * SAME_TVL && live.tvlUsd * SAME_TVL <= countedUsd;
+  // the chain says something else than the source; if DexScreener agrees with the source, the app's price of a token is
+  // off (but nothing is nothing at any price)
+  const agrees = known(live?.tvlUsd) && live.tvlUsd >= countedUsd * SAME_TVL && live.tvlUsd * SAME_TVL <= countedUsd && read !== 0;
   const less = known(heldUsd) && heldUsd < countedUsd * SAME_TVL && !agrees;
   const more = known(heldUsd) && heldUsd * SAME_TVL > countedUsd && !agrees;
   const tvlUsd = less || more ? heldUsd! : countedUsd;

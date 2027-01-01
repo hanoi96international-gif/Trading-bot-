@@ -6,12 +6,12 @@ import { Contract, type Provider, type TransactionReceipt, ZeroAddress, formatUn
 import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI, GAUGE_ABI } from '../abis.ts';
 import { AlgebraFarming, type IncentiveKey, approveForFarmingData, enterFarmingData, feesToVoters as poolFeesToVoters } from '../algebra-farming.ts';
-import { causeOfSilence, isNoAnswer, nativeBalanceChange } from '../chain.ts';
-import { isSilentService, silentCause } from '../no-connection.ts';
+import { isNoAnswer, nativeBalanceChange } from '../chain.ts';
+import { isSilentService } from '../no-connection.ts';
 import { sleep } from '../timers.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
 import { dexAdapter, factoryOf, isV3Style } from '../dex-adapter.ts';
-import { BOT_DEX_IDS, type DexId, FEE_POOL_KEY, PERMIT2, dexInfo, farmingDex, hasFeePools, keyedByTickSpacing, masterChefDex, onePoolPerPair } from '../dexes.ts';
+import { type DexId, FEE_POOL_KEY, PERMIT2, dexInfo, farmingDex, hasFeePools, keyedByTickSpacing, masterChefDex, onePoolPerPair } from '../dexes.ts';
 import { type ApiGet, notifyNest, rewardServer } from '../nest.ts';
 import { stakeData as chefStakeData } from '../masterchef.ts';
 import {
@@ -26,6 +26,7 @@ import {
   depositMinimums,
   estimateSwap,
   minimumAmounts,
+  atScaleEnd,
   gridRangeNote,
   rangeFromPercent,
   refineSwap,
@@ -36,7 +37,7 @@ import {
   rangeShare,
 } from '../math.ts';
 import { tokenText } from '../numbers.ts';
-import { knownStables, knownWeth } from '../prices.ts';
+import { type PricesElsewhere, knownStables, knownWeth } from '../prices.ts';
 import {
   PERMIT2_EXPIRY_SECONDS,
   PERMIT2_SIGNATURE_SECONDS,
@@ -47,6 +48,7 @@ import {
   type HookFee,
   type PoolKey,
   DYNAMIC_FEE_FLAG,
+  HookCostError,
   MAX_HOOK_SWAP_COST_PIPS,
   UniswapV4,
   hookLeavesLiquidityAlone,
@@ -55,7 +57,7 @@ import {
   depositData,
   isNativeCurrency,
   keysForPair,
-  pairKey,
+  nativePairs,
   DEPOSIT_PRICE_TOLERANCE_PERCENT,
   liquidityWithinBand,
   poolIdOf,
@@ -65,21 +67,32 @@ import {
 import { type PoolDepth, algebraFeeShare, ramsesFeeShare, slotFeeShare } from '../gauge-pools.ts';
 import { type BookMemory, PoolBooks, bookStyle } from '../pool-books.ts';
 import type { MarketPool } from '../market-price.ts';
+import { trustedToken } from '../fund-tokens.ts';
+import type { RawCaller } from '../swap-quoter.ts';
 import { listedTokens } from '../token-list.ts';
+import { NoConnectionError } from '../no-connection.ts';
 import { FEE_TIER_DEXES } from '../pool-check.ts';
-import { isOffMarket, marketGap, offMarketWarning } from '../pool-health.ts';
+import { BESIDE_WORDS, v4Held } from '../pool-factories.ts';
+import { guessV4Key } from '../pool-verify.ts';
+import { type PoolDoubt, SOLD_OUT, marketGap, priceDoubt } from '../pool-health.ts';
 import { reasonOf } from '../readable.ts';
 import { OWN_DEXES_CHAINS } from '../screener.ts';
-import type { V4KeyParts } from '../pool-sources.ts';
 import { type AggregatorId, type AggregatorRoute, type SwapAggregator, sourceName } from './aggregator.ts';
 import { mintedPositions } from './browser-wallet.ts';
+import { refusal, shortError, silence } from './chain-error.ts';
 import { money, percent } from './dom.ts';
 import { dexContractsOn } from './settings.ts';
 import { tokenFlows } from './ledger.ts';
+import { PoolMap } from './pool-map.ts';
+import { type SaleResult, type Trial, type TrialResult, type TrialSwap, trySale, tryWays } from './swap-trial.ts';
 import { type TxWatch, afterwards, approveCalls, sendAndWait } from './tx.ts';
-import { type WalletHome, formatAmount, mostText, shortError } from './wallet-home.ts';
+import { type WalletHome, formatAmount, mostText } from './wallet-home.ts';
 
 export class TradeError extends Error {}
+/** The chain refuses the swap by this way (before it goes out, or in its block): nothing was swapped, another way may go. */
+export class WayRefusedError extends TradeError {}
+/** The swap would fail now, so nothing was sent, not even an allowance. */
+export class NotSentError extends WayRefusedError {}
 /**
  * The first of two steps is through and the second is not: what the first brought lies in the wallet. Whoever repeats
  * the whole trade by itself (a bot) would spend twice.
@@ -117,6 +130,31 @@ const MAX_BETWEEN_MARKET = 3;
 /** Uniswap V4 pools of a pair tried besides the usual keys, and the least money in one. */
 const MAX_MARKET_KEYS = 4;
 const MIN_MARKET_POOL_USD = 1_000;
+/** An offer waits no longer than this for the key of such a pool (ms). */
+const KEY_WAIT_MS = 4_000;
+/** Direct pools offered beside each other: by hand, and for a bot (which only needs another if the first one fails). */
+const POOLS_BY_HAND = 5;
+const POOLS_FOR_BOTS = 3;
+/** Ways through a token between that are offered. */
+const BETWEEN_SHOWN = 3;
+/** A pool that brings less than this part of the best one is no way anybody wants. */
+const WORTH_SHOWING = 0.5;
+/** Pools that refuse are shown with their reason, at most so many. */
+const REFUSED_SHOWN = 3;
+/** Other ways named in the line of the confirmation (the form lists them all). */
+const COMPARED_SHOWN = 4;
+/** Before the swap goes out it is played once more; no answer within this time does not hold it up. */
+const LAST_TRIAL_MS = 12_000;
+/** Buying a token and selling it at once may cost this part before the app says so. */
+const ROUND_TRIP_LOSS = 0.1;
+/** Where a sale brings back less than this part, buying is as good as giving the money away. */
+const LEAST_BACK = 0.5;
+/** What is bought is worth this many times what is paid only where a price is wrong, or as a bait. */
+const TOO_GOOD = 1.2;
+/** The slippage an aggregator is asked for where a token keeps part of what it brings, to measure what arrives. */
+const TAXED_SLIPPAGE = 20;
+/** For a trial: it is played now, whatever the clock of the node says. */
+const NO_DEADLINE = 2n ** 40n;
 export const DEFAULT_SLIPPAGE = 0.5;
 
 export interface TokenRef {
@@ -140,9 +178,15 @@ export interface SwapRequest {
   slippagePercent?: number;
   /** Only to show what it would cost (a savings plan's form): the wallet need not hold the amount or its gas. */
   probe?: boolean;
+  /**
+   * Somebody looks at the ways and chooses: more of them are worked out, also through pools whose hook takes more than a
+   * bot may pay (never taken by themselves), and what a token no list knows brings when it is sold again.
+   */
+  byHand?: boolean;
+  /** The way chosen before (SwapQuote.id), taken again if it is still there. */
+  way?: string;
 }
 
-/** One way of a swap as compared: a direct pool of the app or an aggregator. */
 /** What becomes of a swap's transactions (tx.ts, TxWatch); of two swaps in a row the first one is told as 'first'. */
 export interface SwapWatch {
   signed?(hash: string, step: SwapStep, nonce: number): void;
@@ -169,7 +213,10 @@ export interface SwapResult {
 const READ_TRIES = 3;
 const READ_PAUSE_MS = 2000;
 
+/** One way of a swap as compared: a direct pool of the app or an aggregator. */
 export interface SwapQuote {
+  /** The same way has the same id in the next quote. */
+  id: string;
   via: 'pool' | AggregatorId;
   /** "KyberSwap", "Velora", "Uniswap V3 0,05 %". */
   label: string;
@@ -179,9 +226,22 @@ export interface SwapQuote {
   net?: bigint;
   /** What its gas costs at the gas price now, in dollars (undefined: no price of the gas coin). */
   gasUsd?: number;
+  /** Why there is no way, or why the chain would refuse it (it cannot be chosen). */
   error?: string;
-  /** The way taken. */
+  /** The amount is what a trial at the chain brought (src/app/swap-trial.ts), not only what was quoted. */
+  tried?: boolean;
+  /** What a swap in its pools with a hook costs, in pips. */
+  hookPips?: number;
+  /** Why the app does not take it by itself: it can be chosen, with this sentence before the eyes. */
+  caution?: string;
+  /** It failed in the trial, but whether that holds for the wallet too could not be told. */
+  doubt?: boolean;
+  /** What is known of selling the token again right after the purchase (tokens no list knows only). */
+  sale?: SaleResult;
+  /** The way the app takes by itself: it brings the most after its gas. */
   best: boolean;
+  /** The way of this plan. */
+  chosen: boolean;
 }
 
 /** One pool of a direct way. */
@@ -195,6 +255,8 @@ export interface PoolLeg {
 
 export interface SwapPlan {
   chainId: string;
+  /** When the ways were asked: an old offer promises less than the market gives by now. */
+  at?: number;
   /** Through the app's direct pool, or an aggregator's route over all DEXes of the chain. */
   via: 'pool' | AggregatorId;
   /** The direct pool (via 'pool'; with `next`: the first of two). */
@@ -243,11 +305,24 @@ export interface SwapPlan {
   hook?: HookFee;
   /** Short name of the way, for the history ("Aero CL100", "KyberSwap"). */
   wayLabel: string;
+  /**
+   * The least the router is told, where it counts otherwise than the wallet (a token that keeps part of a transfer, a hook
+   * that takes more than the quoter says); undefined: `minOut`.
+   */
+  routerMin?: bigint;
+  /** Uniswap V4: pay first, then swap what arrived (V4SwapInput.settleFirst). */
+  settleFirst?: boolean;
+  /** What the trial of the way at the chain said when it was offered. */
+  tried?: 'goes' | 'doubt';
+  /** The app takes none of the ways by itself: somebody has to choose one first. */
+  mustChoose?: boolean;
   /** All ways that were asked, the best first. */
   quotes: SwapQuote[];
   /** Why the way taken brings fewer tokens than another one (its gas costs less); undefined if it brings the most. */
   wayNote?: string;
   lines: string[];
+  /** The one of `lines` that names the other ways (a list of them beside it says the same). */
+  compared?: string;
   warnings: string[];
 }
 
@@ -270,14 +345,16 @@ export interface PoolTarget {
 }
 
 export interface TraderOptions {
-  /** Key of a Uniswap V4 pool by its id, where the PositionManager does not know it (KyberSwap's pool details). */
-  v4KeyLookup?: (chainId: string, poolId: string) => Promise<V4KeyParts | undefined>;
+  /** Key of a Uniswap V4 pool the PositionManager does not know, from whoever names it (V4Keys); `tokens` and `createdAt` as the market has them. */
+  v4KeyLookup?: (chainId: string, poolId: string, tokens: readonly [string, string], createdAt?: number) => Promise<PoolKey | undefined>;
   /** Nest: a new position is reported to Nest's server like its app does (the server counts the NEST from it). */
   apiGet?: ApiGet;
   /** The node of a chain for states of yesterday, if not the usual one (src/pool-books.ts). */
   pastNode?: (chainId: string) => Provider | undefined;
   /** The pools the market and the app's directory know of a token, the largest first. */
   marketPools?: (chainId: string, token: string) => Promise<readonly MarketPool[]>;
+  /** The market did not answer which pools a token has, and nobody knows it from before. */
+  marketSilent?: (chainId: string, token: string) => boolean;
   /** Remembers the pools' books where no node knows those of yesterday. */
   bookMemory?: BookMemory;
 }
@@ -315,6 +392,8 @@ export interface PoolInfo {
   /** Dollar prices, where known. */
   usd0?: number;
   usd1?: number;
+  /** … as everybody but this pool names them. */
+  elsewhere: PricesElsewhere;
 }
 
 /** Where a pool of the finder is, and its price. */
@@ -364,7 +443,18 @@ export interface CreatePlan {
   rangePercent: number;
   lines: string[];
   warnings: string[];
+  /** Why the pool's price is off the market's or cannot be told (also a warning): a bot waits then. */
+  priceDoubt?: string;
 }
+
+/** What speaks against the price of a pool that was just read (priceDoubt, src/pool-health.ts). */
+export const poolDoubt = ({ price, usd0, usd1, elsewhere, hook, fee, token0, token1 }: PoolInfo): PoolDoubt | undefined =>
+  priceDoubt(
+    marketGap(price, elsewhere.usd0, elsewhere.usd1),
+    hook?.totalPips ?? fee,
+    // (no answer is not "nobody else has a price of it")
+    [[token0.symbol, elsewhere.usd0, elsewhere.silent ? undefined : usd0], [token1.symbol, elsewhere.usd1, elsewhere.silent ? undefined : usd1]],
+  );
 
 export interface CreateResult {
   tokenId: string;
@@ -377,13 +467,73 @@ export interface CreateResult {
 }
 
 /** A pool of a direct way and what it brings for the amount asked. */
-type PoolQuote = PoolLeg & { amountOut: bigint };
+type PoolQuote = PoolLeg & {
+  amountOut: bigint;
+  /** Its hook takes from swaps: what this one costs there, in pips. */
+  costPips?: number;
+  /** … and that is more than a bot may pay. */
+  tooDear?: boolean;
+};
+
+/** What the pools of a pair answered. */
+interface PoolQuotes {
+  /** The best first. */
+  quotes: PoolQuote[];
+  /** Uniswap V4 pools with money whose hook refuses the quoter: only a trial tells what a swap would bring. */
+  silent: PoolLeg[];
+  /** Why pools were left out for what their hook takes. */
+  dear: string[];
+}
+
+/** A way with all that is needed to take it. */
+type Way = SwapQuote & {
+  legs?: readonly PoolLeg[];
+  twoStep?: TwoStep;
+  route?: AggregatorRoute;
+  /** Gas of all its transactions, to compare it. */
+  units?: bigint;
+  /** … and of its swaps alone, as measured in the trial. */
+  swapGas?: bigint;
+  state?: 'goes' | 'doubt';
+  routerMin?: bigint;
+  settleFirst?: boolean;
+  hook?: HookFee;
+};
+
+/** All that was found out for a request; from it a plan for any of its ways. */
+interface Offer {
+  request: SwapRequest;
+  inRef?: TokenRef;
+  outRef?: TokenRef;
+  directIn?: TokenRef;
+  directOut?: TokenRef;
+  weth?: TokenRef;
+  gasSymbol: string;
+  decimalsIn: number;
+  decimalsOut: number;
+  amountIn: bigint;
+  slippage: number;
+  native: bigint;
+  maxFee: bigint;
+  gasCost: bigint;
+  usdIn?: number;
+  usdOut?: number;
+  usdGas?: number;
+  weighGas: boolean;
+  /** The best first, those without an amount last. */
+  ways: Way[];
+  /** Some pools gave no answer, and no aggregator had a way. */
+  unsure: boolean;
+  at: number;
+}
 
 /** Two direct pools through a token between: the first brings `first.amountOut` of `mid`, the second the result. */
 interface TwoStep {
   first: PoolQuote;
   second: PoolQuote;
   mid: TokenRef;
+  /** The hook of the second pool refuses the quoter (`second` has no amount): only a trial tells what comes out. */
+  silent?: boolean;
 }
 
 /** "Uniswap V3 0,05 %", "Aero CL100". */
@@ -391,6 +541,32 @@ function poolLabel(leg: PoolLeg): string {
   const hooked = leg.v4Key && leg.v4Key.hooks !== ZeroAddress && (leg.key & DYNAMIC_FEE_FLAG) === 0;
   return `${dexInfo(leg.dex).name} ${keyLabel(leg.dex, leg.key)}${hooked ? ' mit Hook' : ''}`;
 }
+
+const poolWayId = ({ dex, pool }: PoolLeg): string => `pool:${dex}:${pool.toLowerCase()}`;
+
+/** Two pools of the same kind and fee (another hook, another grid) get a part of their address. */
+function tellTwinsApart(ways: Way[]): void {
+  const twins = ways.filter((way) => way.legs?.length === 1 && ways.some((other) => other !== way && other.label === way.label));
+  for (const way of twins) way.label += ` (${way.legs![0]!.pool.slice(0, 6)}…${way.legs![0]!.pool.slice(-4)})`;
+}
+
+/** What a swap costs there is more than the app pays by itself. */
+const isDear = (way: Pick<Way, 'hookPips'>): boolean => (way.hookPips ?? 0) > MAX_HOOK_SWAP_COST_PIPS;
+
+/**
+ * Gas of all transactions of a way, to compare it: its swaps as measured in the trial, else as such a swap usually takes;
+ * each pool through its router (Uniswap V4: the approval for Permit2 and the signed Permit2 allowance in the swap), the
+ * gas coin wrapped before, unwrapped after.
+ */
+function unitsOf({ legs = [], route, swapGas }: Way, paysToken: boolean, buysToken: boolean): bigint {
+  if (route) return (swapGas ?? (route.gas > 0n ? route.gas : TYPICAL_GAS.aggregator)) + (paysToken ? TYPICAL_GAS.approve : 0n);
+  const swaps = swapGas ?? legs.reduce((sum, leg) => sum + (leg.v4Key ? TYPICAL_GAS.directV4 : TYPICAL_GAS.direct), 0n);
+  const allowances = legs.reduce((sum, leg) => sum + TYPICAL_GAS.approve + (leg.v4Key ? TYPICAL_GAS.permit : 0n), 0n);
+  return swaps + allowances + (paysToken ? 0n : TYPICAL_GAS.wrap) + (buysToken ? 0n : TYPICAL_GAS.unwrap);
+}
+
+/** The slippage, in percent, that leaves at least `least` of `amount`. */
+const slippageTo = (amount: bigint, least: bigint): number => (amount <= 0n || least >= amount ? 0 : Math.floor(Number(((amount - least) * 1_000_000n) / amount) / 100) / 100);
 
 /** The pool alone, without its quote. */
 function legOf({ dex, pool, key, v4Key }: PoolLeg): PoolLeg {
@@ -411,11 +587,14 @@ async function twice<T>(read: () => Promise<T>): Promise<T> {
 export class Trader {
   /** Uniswap V4 per chain, checked once per provider (undefined where the app has none or it does not answer). */
   private readonly v4s = new Map<string, { provider: unknown; v4: Promise<UniswapV4 | undefined> }>();
+  private readonly poolMaps = new Map<string, { provider: unknown; map: PoolMap }>();
   /** The pools' own books of the last day, where a chain's node or the app itself still knows them. */
   private readonly books: PoolBooks;
   /** Algebra farming per DEX and chain, connected once per provider (undefined: the DEX has none there). */
   private readonly farmings = new Map<string, { provider: unknown; farming: Promise<AlgebraFarming | undefined> }>();
   private readonly fablesLedgers = new Map<string, { provider: unknown; ledger: FablesLedger }>();
+  /** What a plan was made of, to take another of its ways. */
+  private readonly offers = new WeakMap<SwapPlan, Offer>();
 
   constructor(
     private readonly wallet: WalletHome,
@@ -430,12 +609,14 @@ export class Trader {
   // ---------------------------------------------------------------- swap
 
   /**
-   * Finds the best way for a swap and works it out (nothing is sent): the app's direct pools of the chain and every
-   * aggregator (KyberSwap, Velora) are asked at once, and the way that brings the most after its gas is taken.
+   * Finds the ways for a swap and works the best one out (nothing is sent): the app's direct pools of the chain and every
+   * aggregator (KyberSwap, Velora) are asked at once, each pool's swap is played at the chain, and the way that brings the
+   * most after its gas is taken. `request.byHand`: more ways, for somebody who chooses among them (chooseWay).
    */
   async prepareSwap(request: SwapRequest): Promise<SwapPlan> {
     const engine = this.wallet.requireEngine();
     const { chainId } = request;
+    const byHand = request.byHand === true;
     const provider = this.wallet.provider(chainId);
     const gasSymbol = chainInfo(chainId)?.gasSymbol ?? 'ETH';
     const weth = await this.wrappedGas(chainId);
@@ -464,7 +645,9 @@ export class Trader {
     if (request.probe) {
       // nothing is sent: what the wallet holds does not matter
     } else if (inRef) {
-      if (amountIn > balanceIn) throw new TradeError(`So viel ${inRef.symbol} hat die Wallet nicht (${formatAmount(balanceIn, inRef.decimals)}).`);
+      if (amountIn > balanceIn) {
+        throw new TradeError(`So viel ${inRef.symbol} hat die Wallet nicht (${formatAmount(balanceIn, decimalsIn)} ${inRef.symbol}).`);
+      }
       if (gasCost > native) throw new TradeError(`Zu wenig ${gasSymbol} für das Gas auf ${chainLabel(chainId)}.`);
     } else if (amountIn + gasCost > native) {
       throw new TradeError(`So viel ${gasSymbol} hat die Wallet nicht, mit Gas (${formatAmount(native, 18)} ${gasSymbol}).`);
@@ -474,21 +657,16 @@ export class Trader {
     // (ETH → USDG → NVDA)
     const aggregators = this.aggregators.filter((aggregator) => aggregator.supports(chainId));
     const failures = new Map<AggregatorId, string>();
-    // aggregators that gave no answer (no network, busy, in trouble)
-    const quiet = new Set<AggregatorId>();
+    let silent: { cause?: NoConnectionError } = {};
     // pools that gave no answer (which is not the same as no way)
     const missed: unknown[] = [];
-    const twoStepAsked =
-      directIn && directOut && (!aggregators.length || OWN_DEXES_CHAINS.has(chainId))
-        ? this.bestTwoStep(chainId, directIn.address, directOut.address, amountIn, weth?.address, missed)
-        : Promise.resolve(undefined);
-    const [direct, routes, [usdIn, usdOut, usdGas], twoStepFirst] = await Promise.all([
-      directIn && directOut ? this.bestQuote(chainId, directIn.address, directOut.address, amountIn, missed) : Promise.resolve(undefined),
+    const [pools, routes, [usdIn, usdOut, usdGas], twoStepsFirst] = await Promise.all([
+      directIn && directOut ? this.poolQuotes(chainId, directIn.address, directOut.address, amountIn, missed, byHand) : Promise.resolve(undefined),
       Promise.all(
         aggregators.map((aggregator) =>
           aggregator.route(chainId, inRef?.address, outRef?.address, amountIn, { in: decimalsIn, out: decimalsOut }).catch((error: unknown) => {
             failures.set(aggregator.id, (error as Error).message);
-            if (isSilentService(error)) quiet.add(aggregator.id);
+            silent = { ...silent, ...silence(error) };
             return undefined;
           }),
         ),
@@ -498,14 +676,68 @@ export class Trader {
         outRef ? this.usd(chainId, outRef.address) : gasPrice(),
         gasPrice(),
       ]),
-      twoStepAsked,
+      directIn && directOut && (!aggregators.length || OWN_DEXES_CHAINS.has(chainId))
+        ? this.twoSteps(chainId, directIn.address, directOut.address, amountIn, weth?.address, missed, byHand)
+        : Promise.resolve(undefined),
     ]);
     // elsewhere two direct pools are the way out only where nothing else found a way
-    const twoStep =
-      twoStepFirst ??
-      (!direct && directIn && directOut && aggregators.length && !OWN_DEXES_CHAINS.has(chainId) && routes.every((found) => !found)
-        ? await this.bestTwoStep(chainId, directIn.address, directOut.address, amountIn, weth?.address, missed)
-        : undefined);
+    const twoSteps =
+      twoStepsFirst ??
+      (!pools?.quotes.length && directIn && directOut && aggregators.length && !OWN_DEXES_CHAINS.has(chainId) && routes.every((found) => !found)
+        ? await this.twoSteps(chainId, directIn.address, directOut.address, amountIn, weth?.address, missed, byHand)
+        : []);
+    const way = (id: string, via: Way['via'], label: string, more: Partial<Way>): Way => ({ id, via, label, best: false, chosen: false, ...more });
+    const ways: Way[] = [];
+    const most = pools?.quotes[0]?.amountOut ?? 0n;
+    const worth = (pools?.quotes ?? []).filter(({ amountOut }) => Number(amountOut) >= Number(most) * WORTH_SHOWING);
+    // those that are too dear for a bot do not push the others out
+    for (const quote of [...worth.filter(({ tooDear }) => !tooDear).slice(0, byHand ? POOLS_BY_HAND : POOLS_FOR_BOTS), ...worth.filter(({ tooDear }) => tooDear).slice(0, REFUSED_SHOWN)]) {
+      ways.push(way(poolWayId(quote), 'pool', poolLabel(quote), { legs: [legOf(quote)], amountOut: quote.amountOut, hookPips: quote.costPips }));
+    }
+    for (const leg of pools?.silent.slice(0, REFUSED_SHOWN) ?? []) ways.push(way(poolWayId(leg), 'pool', poolLabel(leg), { legs: [leg] }));
+    if (!ways.length && directIn && directOut) {
+      ways.push(way('pool', 'pool', 'Direkter Pool', { error: pools?.dear[0] ?? 'kein Pool der App mit genug Liquidität' }));
+    }
+    for (const twoStep of twoSteps.slice(0, byHand ? BETWEEN_SHOWN : 1)) {
+      ways.push(
+        way(`mid:${twoStep.mid.address.toLowerCase()}`, 'pool', `Über ${twoStep.mid.symbol}: ${poolLabel(twoStep.first)} → ${poolLabel(twoStep.second)}`, {
+          legs: [legOf(twoStep.first), legOf(twoStep.second)],
+          amountOut: twoStep.silent ? undefined : twoStep.second.amountOut,
+          twoStep,
+        }),
+      );
+    }
+    aggregators.forEach((aggregator, index) => {
+      const route = routes[index];
+      ways.push(way(aggregator.id, aggregator.id, aggregator.name, route ? { amountOut: route.amountOut, route } : { error: failures.get(aggregator.id) ?? 'kein Weg' }));
+    });
+    tellTwinsApart(ways);
+    const offer: Offer = {
+      request,
+      inRef,
+      outRef,
+      directIn,
+      directOut,
+      weth,
+      gasSymbol,
+      decimalsIn,
+      decimalsOut,
+      amountIn,
+      slippage,
+      native,
+      maxFee,
+      gasCost,
+      usdIn,
+      usdOut,
+      usdGas,
+      weighGas: false,
+      ways,
+      unsure: missed.length > 0 && routes.every((found) => !found),
+      at: Date.now(),
+    };
+    if (!request.probe) await this.tryOffer(offer);
+    // a pool whose hook refused the quoter and that was not tried has no amount
+    for (const each of ways) if (each.amountOut === undefined) each.error ??= 'nennt keinen Betrag';
     // what a transaction pays per gas now (base fee and tip), in the token bought
     const perGas = maxFee > tip ? (maxFee - tip) / 2n + tip : maxFee;
     const gasInOut = (units: bigint): bigint | undefined => {
@@ -514,91 +746,299 @@ export class Trader {
       if (usdGas === undefined || usdOut === undefined || !(usdOut > 0)) return undefined;
       return toUnits((Number(formatUnits(wei, 18)) * usdGas) / usdOut, decimalsOut);
     };
-    type Way = SwapQuote & { route?: AggregatorRoute; units?: bigint; twoStep?: TwoStep };
-    const ways: Way[] = [];
-    // each pool through its router (Uniswap V4: the approval for Permit2 and the signed Permit2 allowance in the swap),
-    // the gas coin wrapped before, unwrapped after
-    const directUnits = (legs: readonly PoolLeg[]) =>
-      legs.reduce((sum, leg) => sum + (leg.v4Key ? TYPICAL_GAS.directV4 + TYPICAL_GAS.approve + TYPICAL_GAS.permit : TYPICAL_GAS.direct + TYPICAL_GAS.approve), 0n) +
-      (inRef ? 0n : TYPICAL_GAS.wrap) +
-      (outRef ? 0n : TYPICAL_GAS.unwrap);
-    if (direct) {
-      ways.push({ via: 'pool', label: poolLabel(direct), amountOut: direct.amountOut, units: directUnits([direct]), best: false });
-    } else if (directIn && directOut) {
-      ways.push({ via: 'pool', label: 'Direkter Pool', error: 'kein Pool der App mit genug Liquidität', best: false });
-    }
-    if (twoStep) {
-      ways.push({
-        via: 'pool',
-        label: `Über ${twoStep.mid.symbol}: ${poolLabel(twoStep.first)} → ${poolLabel(twoStep.second)}`,
-        amountOut: twoStep.second.amountOut,
-        units: directUnits([twoStep.first, twoStep.second]),
-        twoStep,
-        best: false,
-      });
-    }
-    aggregators.forEach((aggregator, index) => {
-      const route = routes[index];
-      if (route) {
-        const units = (route.gas > 0n ? route.gas : TYPICAL_GAS.aggregator) + (inRef ? TYPICAL_GAS.approve : 0n);
-        ways.push({ via: aggregator.id, label: aggregator.name, amountOut: route.amountOut, route, units, best: false });
-      } else {
-        ways.push({ via: aggregator.id, label: aggregator.name, error: failures.get(aggregator.id) ?? 'kein Weg', best: false });
-      }
-    });
+    for (const each of ways) each.units = unitsOf(each, inRef !== undefined, outRef !== undefined);
     // the gas is weighed only where it can be for every way (else the amounts alone): ties go to the earlier way
-    const usable = ways.filter((way) => way.amountOut !== undefined);
-    const costs = usable.map((way) => gasInOut(way.units!));
-    const weighGas = costs.every((cost) => cost !== undefined);
-    usable.forEach((way, index) => {
-      if (weighGas) way.net = way.amountOut! - costs[index]!;
-      if (usdGas !== undefined) way.gasUsd = Number(formatUnits(way.units! * perGas, 18)) * usdGas;
+    const usable = ways.filter((each) => each.amountOut !== undefined);
+    const costs = usable.map((each) => gasInOut(each.units!));
+    offer.weighGas = costs.every((cost) => cost !== undefined);
+    usable.forEach((each, index) => {
+      if (offer.weighGas) each.net = each.amountOut! - costs[index]!;
+      if (usdGas !== undefined) each.gasUsd = Number(formatUnits(each.units! * perGas, 18)) * usdGas;
     });
-    let best: Way | undefined;
-    for (const way of usable) if (!best || (weighGas ? way.net! > best.net! : way.amountOut! > best.amountOut!)) best = way;
-    if (!best) {
+    // the app takes by itself: what brings the most; one that failed in the trial only where there is no other; never one
+    // that costs more than a bot may pay, and none to a token that could not be sold again
+    // (nobody chooses for a bot: the quotes left out what is too dear for it)
+    const rank = (each: Way) => (each.amountOut === undefined ? 3 : byHand && (isDear(each) || isTrap(each.sale)) ? 2 : each.state === 'doubt' ? 1 : 0);
+    const brings = (each: Way) => (offer.weighGas ? each.net : each.amountOut) ?? 0n;
+    ways.sort((a, b) => rank(a) - rank(b) || cmp(brings(b), brings(a)));
+    const first = ways[0];
+    if (!first || rank(first) === 3) {
       if (!weth && (!inRef || !outRef) && !aggregators.length) {
         throw new TradeError(`${gasSymbol} lässt sich auf ${chainLabel(chainId)} hier nicht tauschen. Nimm dafür W${gasSymbol}.`);
       }
       const symbols = `${inRef?.symbol ?? gasSymbol} → ${outRef?.symbol ?? gasSymbol}`;
       if (missed.length) {
-        throw new TradeError(`${chainLabel(chainId)} antwortet gerade nicht auf alle Fragen. Ob es einen Weg für ${symbols} gibt, weiß die App deshalb nicht. Versuch es in einer Minute noch einmal.`, silentCause());
+        throw new TradeError(
+          `${chainLabel(chainId)} antwortet gerade nicht auf alle Fragen. Ob es einen Weg für ${symbols} gibt, weiß die App deshalb nicht. Versuch es in einer Minute noch einmal.`,
+          silence(missed[0]),
+        );
+      }
+      // the pools of a token that is in no list come from the market alone (X Layer: GeckoTerminal takes 30 questions a minute)
+      const unnamed = [outRef, inRef].find((ref) => ref && this.options.marketSilent?.(chainId, ref.address));
+      const refused = ways.find((each) => each.legs && each.error);
+      if (refused) {
+        const unknown = silent.cause ? ` ${[...failures.values()].join(' ')}` : unnamed ? ` Welche Pools es für ${unnamed.symbol} sonst gibt, ließ sich gerade nicht nachsehen.` : '';
+        throw new TradeError(`${symbols} geht auf ${chainLabel(chainId)} gerade nicht: ${refused.label} ${refused.error}.${unknown}`, silent);
+      }
+      if (unnamed) {
+        throw new TradeError(
+          `Welche Pools es für ${unnamed.symbol} auf ${chainLabel(chainId)} gibt, ließ sich gerade nicht nachsehen. Ob es einen Weg für ${symbols} gibt, weiß die App deshalb nicht. Versuch es in einer Minute noch einmal.`,
+          { cause: new NoConnectionError('Der Kursdienst antwortet gerade nicht') },
+        );
       }
       const asked = aggregators.length ? ` (weder ein direkter Pool noch über ${aggregators.map((aggregator) => aggregator.name).join(' oder ')})` : '';
-      const reason = [...failures.values()][0];
-      throw new TradeError(`Kein Weg für ${symbols} auf ${chainLabel(chainId)} gefunden${asked}.${reason ? ` ${reason}` : ''}`, quiet.size ? silentCause() : {});
+      const reason = pools?.dear[0] ?? [...failures.values()][0];
+      throw new TradeError(`Kein Weg für ${symbols} auf ${chainLabel(chainId)} gefunden${asked}.${reason ? ` ${reason}` : ''}`, silent);
     }
-    best.best = true;
-    const useRoute = best.via !== 'pool';
-    const route = best.route;
-    const chosenTwoStep = best.twoStep;
-    // two pools: a second approval and swap, paid in gas as well
-    const twoStepGas = chosenTwoStep ? gasCost + (GAS.approve + GAS.swap) * maxFee : 0n;
-    if (chosenTwoStep && !request.probe && (inRef ? twoStepGas > native : amountIn + twoStepGas > native)) {
-      throw new TradeError(`Zu wenig ${gasSymbol} für das Gas der zwei Schritte auf ${chainLabel(chainId)}.`);
+    if (rank(first) < 2) first.best = true;
+    const wanted = request.way === undefined ? undefined : ways.find((each) => each.id === request.way && each.amountOut !== undefined);
+    return this.planOf(offer, wanted ?? first, { gone: request.way !== undefined && !wanted, mustChoose: !wanted && !first.best });
+  }
+
+  /** The same swap by another of its ways (SwapQuote.id); nothing is asked again. */
+  async chooseWay(plan: SwapPlan, id: string): Promise<SwapPlan> {
+    const offer = this.offerOf(plan);
+    const way = offer.ways.find((each) => each.id === id && each.amountOut !== undefined);
+    if (!way) throw new TradeError('Diesen Weg gibt es nicht mehr. Hol ein neues Angebot.');
+    return this.planOf(offer, way);
+  }
+
+  /** The swap of a plan with the numbers of now: by the way somebody chose, else by the best one. */
+  async renew(plan: SwapPlan): Promise<SwapPlan> {
+    return this.prepareSwap({ ...this.offerOf(plan).request, way: plan.quotes.find((quote) => quote.chosen && !quote.best)?.id });
+  }
+
+  /**
+   * The swap of a plan asked for anew after the way `failed` did not go: by the best of the others. By that way again only
+   * where there is no other the app would take by itself.
+   */
+  async besides(plan: SwapPlan, failed: string | undefined): Promise<SwapPlan> {
+    const fresh = await this.prepareSwap({ ...this.offerOf(plan).request, byHand: true, way: undefined });
+    const other = fresh.quotes.find((quote) => quote.id !== failed && quote.amountOut !== undefined && !quote.caution && !isTrap(quote.sale));
+    return other ? this.chooseWay(fresh, other.id) : fresh;
+  }
+
+  private offerOf(plan: SwapPlan): Offer {
+    const offer = this.offers.get(plan);
+    if (!offer) throw new TradeError('Diesen Tausch kennt die App nicht mehr. Hol ein neues Angebot.');
+    return offer;
+  }
+
+  /**
+   * Plays the ways of an offer at the chain and writes into them what came of it: what really arrives, or why the chain
+   * would refuse. The pools always; an aggregator's transaction only for tokens no list knows (it has to be built for
+   * that, and their failures come from such tokens); it is played before it is sent in any case.
+   */
+  private async tryOffer(offer: Offer): Promise<void> {
+    const { inRef, outRef, directIn, directOut, amountIn, slippage, ways, request } = offer;
+    const { chainId } = request;
+    const me = this.wallet.requireEngine().address;
+    const node = this.wallet.provider(chainId) as unknown as Partial<RawCaller>;
+    const listed = (token: TokenRef | undefined) => !token || trustedToken(chainId, token.address);
+    const trials = new Map<Way, Trial>();
+    const cautions = new Map<Way, string[]>();
+    const enter = (way: Way, trial: Trial, result: TrialResult, quoted = way.amountOut) => {
+      if (result.kind === 'fails' || (result.kind === 'doubt' && quoted === undefined)) {
+        way.amountOut = undefined;
+        way.error = `würde scheitern: ${result.reason}`;
+      } else if (result.kind === 'doubt') {
+        way.state = 'doubt';
+        cautions.set(way, [`In der Probe an der Chain ist dieser Weg gescheitert (${result.reason}). Ob das auch für deine Wallet gilt, ließ sich nicht prüfen. Scheitert er wirklich, kostet das nur Gas.`]);
+      } else if (result.kind === 'goes') {
+        way.state = 'goes';
+        way.tried = true;
+        way.amountOut = result.out;
+        way.swapGas = result.gas;
+        // the router counts what leaves the pool, the wallet what arrives: each is held to its own number
+        if (!result.bent && quoted !== undefined && quoted > result.out && way.legs) way.routerMin = applySlippage(quoted, slippage);
+        if (result.settleFirst) way.settleFirst = true;
+        trials.set(way, { ...trial, swaps: trial.swaps.map((swap) => ({ ...swap, minOut: 0n, ...(result.settleFirst ? { settleFirst: true } : {}) })) });
+      }
+    };
+    const inPools = async () => {
+      const own = ways.filter((way) => way.legs && way.error === undefined);
+      const built = await Promise.all(
+        own.map(async (way) => {
+          const least = [...(way.twoStep ? [applySlippage(way.twoStep.first.amountOut, slippage)] : []), way.amountOut === undefined ? 0n : applySlippage(way.amountOut, slippage)];
+          const tokens = [directIn!, ...(way.twoStep ? [way.twoStep.mid] : []), directOut!].map(({ address }) => address);
+          return this.poolTrial(chainId, way.legs!, tokens, amountIn, least, { wrap: !inRef, expected: way.twoStep?.first.amountOut }).catch(() => undefined);
+        }),
+      );
+      const played = own.flatMap((way, index) => (built[index] ? [{ way, trial: built[index] }] : []));
+      const results = await tryWays(node, me, played.map(({ trial }) => trial));
+      played.forEach(({ way, trial }, index) => enter(way, trial, results[index]!));
+    };
+    const overAggregators = async () => {
+      if (listed(inRef) && listed(outRef)) return;
+      await Promise.all(
+        ways.map(async (way) => {
+          if (!way.route) return;
+          const { route } = way;
+          const played = async (percent: number) => {
+            const trial = await this.routeTrial(route, inRef, outRef, applySlippage(route.amountOut, percent), percent);
+            return trial && { trial, result: (await tryWays(node, me, [trial]))[0]! };
+          };
+          const first = await played(slippage);
+          if (!first) return;
+          // (a token that keeps part of a transfer: less arrives than the slippage allows; measured with more room)
+          const again = first.result.kind === 'fails' || first.result.kind === 'doubt' ? await played(TAXED_SLIPPAGE) : undefined;
+          const { trial, result } = again?.result.kind === 'goes' ? again : first;
+          enter(way, trial, result);
+        }),
+      );
+    };
+    const hooks = async () => {
+      await Promise.all(
+        ways.map(async (way) => {
+          if (way.legs) way.hook = await this.hookOf(chainId, way.legs);
+        }),
+      );
+    };
+    await Promise.all([inPools(), overAggregators(), hooks()]);
+    const v4 = ways.some((way) => way.legs?.some((leg) => leg.v4Key)) ? await this.v4(chainId) : undefined;
+    for (const way of ways) {
+      const key = way.legs?.length === 1 ? way.legs[0]!.v4Key : undefined;
+      way.hookPips ??= way.hook?.totalPips;
+      // a hook that answers no quoter: what it takes, told by the price of the pool
+      if (v4 && key && key.hooks !== ZeroAddress && way.tried && way.hookPips === undefined) {
+        way.hookPips = await v4.spotLoss(key, v4.bookToken(key.currency0) === getAddress(directIn!.address), amountIn, way.amountOut!).catch(() => undefined);
+      }
+      const said = [
+        ...(request.byHand && isDear(way) ? [`Ein Tausch in diesem Pool kostet ${pipsText(way.hookPips!)}, das bestimmt sein Hook. Über ${pipsText(MAX_HOOK_SWAP_COST_PIPS)} nimmt die App einen Weg nie von selbst.`] : []),
+        ...(cautions.get(way) ?? []),
+      ];
+      if (said.length && way.amountOut !== undefined) way.caution = said.join(' ');
     }
-    const firstPool: PoolLeg | undefined = useRoute ? undefined : (chosenTwoStep?.first ?? direct);
-    const hook = useRoute ? undefined : await this.hookOf(chainId, chosenTwoStep ? [chosenTwoStep.first, chosenTwoStep.second] : [direct!]);
+    // could it be sold again? Asked for a token no list knows, of the ways that go
+    if (request.byHand && outRef && !listed(outRef)) {
+      const goes = ways.filter((way) => trials.has(way));
+      const sales = await Promise.all(goes.map((way) => this.saleOf(offer, way, trials.get(way)!, goes).catch(() => undefined)));
+      goes.forEach((way, index) => {
+        way.sale = saleAnywhere(sales[index], way.amountOut!, goes.map((other, at) => ({ bought: other.amountOut!, sale: sales[at] })));
+      });
+    }
+  }
+
+  /** The swaps in the app's pools as a trial: `tokens` from the one paid to the one bought, `least` of each swap. */
+  private async poolTrial(
+    chainId: string,
+    legs: readonly PoolLeg[],
+    tokens: readonly string[],
+    amountIn: bigint,
+    least: readonly bigint[],
+    { wrap, expected, settleFirst }: { wrap: boolean; expected?: bigint; settleFirst?: boolean },
+  ): Promise<Trial> {
+    const swaps = await Promise.all(
+      legs.map(async (leg, index) => ({
+        ...(await this.legSwap(chainId, leg, tokens[index]!, tokens[index + 1]!, least[index]!)),
+        ...(index && expected !== undefined ? { expected } : {}),
+        ...(settleFirst && leg.v4Key ? { settleFirst } : {}),
+      })),
+    );
+    return { ...(wrap ? { wrap: tokens[0]! } : {}), amountIn, swaps };
+  }
+
+  /** One swap in one pool, as swapInPool sends it. */
+  private async legSwap(chainId: string, leg: PoolLeg, tokenIn: string, tokenOut: string, minOut: bigint): Promise<TrialSwap> {
+    const { swapRouter: to } = dexContractsOn(leg.dex, chainId, this.contracts);
+    if (leg.v4Key) {
+      const key = leg.v4Key;
+      const v4 = await this.needV4(chainId);
+      const zeroForOne = v4.bookToken(key.currency0) === getAddress(tokenIn);
+      return {
+        tokenIn,
+        tokenOut,
+        to,
+        permit2: true,
+        minOut,
+        bends: true,
+        data: (amountIn, amountOutMinimum, settleFirst) => v4SwapData({ key, zeroForOne, amountIn, amountOutMinimum, weth: v4.weth, deadline: NO_DEADLINE, hopPrice: v4.hopPrice, settleFirst }),
+      };
+    }
+    const recipient = this.wallet.requireEngine().address;
+    return {
+      tokenIn,
+      tokenOut,
+      to,
+      minOut,
+      bends: true,
+      data: (amountIn, amountOutMinimum) => dexAdapter(leg.dex).swapData({ tokenIn, tokenOut, key: leg.key, recipient, deadline: NO_DEADLINE, amountIn, amountOutMinimum }),
+    };
+  }
+
+  /** An aggregator's transaction as a trial (undefined: it does not build one now). */
+  private async routeTrial(route: AggregatorRoute, tokenIn: TokenRef | undefined, tokenOut: TokenRef | undefined, minOut: bigint, slippagePercent: number): Promise<Trial | undefined> {
+    const aggregator = this.aggregators.find((candidate) => candidate.id === route.aggregator);
+    try {
+      const tx = await aggregator!.build(
+        route,
+        { tokenIn: tokenIn?.address, tokenOut: tokenOut?.address, amountIn: route.amountIn, recipient: this.wallet.requireEngine().address, minOut },
+        slippagePercent,
+        await this.deadline(route.chainId),
+      );
+      return { amountIn: route.amountIn, swaps: [{ tokenIn: tokenIn?.address, tokenOut: tokenOut?.address, to: tx.to, data: () => tx.data, minOut, bends: false }] };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** What a sale of the token right after the purchase by this way would bring: in the same pool, for an aggregator in the best one. */
+  private async saleOf(offer: Offer, way: Way, buy: Trial, goes: readonly Way[]): Promise<SaleResult | undefined> {
+    const { chainId } = offer.request;
+    const node = this.wallet.provider(chainId) as unknown as Partial<RawCaller>;
+    const me = this.wallet.requireEngine().address;
+    const { directIn, directOut, inRef, outRef } = offer;
+    const bought = way.amountOut!;
+    const [leg] = (way.legs ?? goes.find((other) => other.legs?.length === 1)?.legs ?? []).slice(-1);
+    if (leg && directIn && directOut) {
+      const back = way.twoStep?.mid.address ?? directIn.address;
+      return trySale(node, me, { buy, bought, paid: way.twoStep?.first.amountOut ?? offer.amountIn }, await this.legSwap(chainId, leg, directOut.address, back, 0n));
+    }
+    const aggregator = this.aggregators.find((candidate) => candidate.id === way.route?.aggregator);
+    const amount = (bought * 999n) / 1000n;
+    const route = await aggregator?.route(chainId, outRef?.address, inRef?.address, amount, { in: offer.decimalsOut, out: offer.decimalsIn });
+    const sell = route && (await this.routeTrial(route, outRef, inRef, applySlippage(route.amountOut, TAXED_SLIPPAGE), TAXED_SLIPPAGE));
+    return sell && trySale(node, me, { buy, bought, paid: offer.amountIn }, { ...sell.swaps[0]!, fixed: amount });
+  }
+
+  /** The plan for one way of an offer. `gone`: the way asked for is not there any more; `mustChoose`: none is taken by itself. */
+  private async planOf(offer: Offer, taken: Way, { gone = false, mustChoose = false } = {}): Promise<SwapPlan> {
+    const { inRef, outRef, directIn, directOut, weth, gasSymbol, decimalsIn, decimalsOut, amountIn, slippage, native, maxFee, gasCost, usdIn, usdOut, usdGas, weighGas, ways, request } = offer;
+    const { chainId } = request;
+    const { route, twoStep, legs } = taken;
+    // two pools: a second approval and swap, paid in gas as well; and a hook can need more than a swap usually does
+    const usual = GAS.swap * BigInt(legs?.length ?? 1);
+    const measured = ((taken.swapGas ?? 0n) * 13n) / 10n;
+    const wayGas = gasCost + (twoStep ? (GAS.approve + GAS.swap) * maxFee : 0n) + (measured > usual ? (measured - usual) * maxFee : 0n);
+    if (!route && wayGas > gasCost && !request.probe && (inRef ? wayGas > native : amountIn + wayGas > native)) {
+      throw new TradeError(`Zu wenig ${gasSymbol} für das Gas ${twoStep ? 'der zwei Schritte ' : ''}auf ${chainLabel(chainId)}.`);
+    }
     const gasRef = (address: string | undefined): TokenRef => ({ address: address ?? ZeroAddress, symbol: gasSymbol, decimals: 18 });
-    const tokenIn = useRoute ? (inRef ?? gasRef(weth?.address)) : directIn!;
-    const tokenOut = useRoute ? (outRef ?? gasRef(weth?.address)) : directOut!;
-    const quoteOut = best.amountOut!;
+    const tokenIn = route ? (inRef ?? gasRef(weth?.address)) : directIn!;
+    const tokenOut = route ? (outRef ?? gasRef(weth?.address)) : directOut!;
+    const quoteOut = taken.amountOut!;
     const minOut = applySlippage(quoteOut, slippage);
     const symbolIn = inRef ? inRef.symbol : gasSymbol;
     const symbolOut = outRef ? outRef.symbol : gasSymbol;
+    const best = ways.find((way) => way.best);
     const warnings: string[] = [];
-    if (missed.length && best.via === 'pool' && routes.every((found) => !found)) {
+    if (gone) warnings.push('Den Weg, den du gewählt hattest, gibt es für diesen Betrag gerade nicht. Jetzt steht hier der beste.');
+    if (offer.unsure && taken.via === 'pool') {
       warnings.push('Nicht alle Pools haben geantwortet: Vielleicht gibt es einen besseren Weg. Kommt dir der Preis schlecht vor, hol in einer Minute ein neues Angebot.');
     }
+    const sale = taken.sale && saleWarning(taken.sale, symbolOut);
+    if (sale) warnings.push(sale);
     if (usdIn !== undefined && usdOut !== undefined) {
       const valueIn = Number(formatUnits(amountIn, decimalsIn)) * usdIn;
       const valueOut = Number(formatUnits(quoteOut, decimalsOut)) * usdOut;
       if (valueIn > 0 && valueOut < valueIn * 0.97) {
-        warnings.push(`Du bekommst etwa ${Math.round((1 - valueOut / valueIn) * 100)} % weniger Wert, als du gibst (wenig Liquidität oder ein großer Betrag).`);
+        warnings.push(`Du bekommst etwa ${Math.round((1 - valueOut / valueIn) * 100)} % weniger Wert, als du gibst (${isDear(taken) ? 'vor allem durch den Hook des Pools' : 'wenig Liquidität oder ein großer Betrag'}).`);
+      } else if (valueIn > 0 && valueOut > valueIn * TOO_GOOD) {
+        warnings.push(`Nach den Kursen wäre das weit mehr wert, als du gibst. Geschenkt gibt es nichts: Ein Kurs stimmt nicht, oder ${symbolOut} ist ein Köder. Verlass dich nicht auf den angezeigten Wert.`);
       }
     }
     const bySize =
-      usdIn === undefined || usdOut === undefined ? await this.impactOf(chainId, best, { inRef, outRef, directIn, directOut, decimalsIn, decimalsOut }, amountIn) : undefined;
+      usdIn === undefined || usdOut === undefined ? await this.impactOf(chainId, taken, { inRef, outRef, directIn, directOut, decimalsIn, decimalsOut }, amountIn) : undefined;
     const impact = typeof bySize === 'number' ? bySize : undefined;
     if (usdIn === undefined || usdOut === undefined) {
       if (impact !== undefined && impact > 0.03) {
@@ -608,63 +1048,68 @@ export class Trader {
         `Den Dollarkurs von ${usdOut === undefined ? symbolOut : symbolIn} kennt die App nicht: Ob das Angebot gut ist, kann sie nicht prüfen. Vergleich es vorher mit dem Kurs auf einer anderen Seite.`,
       );
     }
-    if (hook && hook.hookPips > 0) {
+    const { hook } = taken;
+    if (taken.caution) warnings.push(taken.caution);
+    else if (hook && hook.hookPips > 0) {
       warnings.push(`Dieser Pool hat einen Hook: Ein Tausch kostet dort ${pipsText(hook.totalPips)}, davon behält der Betreiber des Hooks ${pipsText(hook.hookPips)}.`);
     }
-    // the best way, what it brings more than the next best, and how the others compare
-    const others = ways.filter((way) => way !== best);
-    const runnerUp = others.filter((way) => way.amountOut !== undefined).sort((a, b) => (weighGas ? cmp(b.net!, a.net!) : cmp(b.amountOut!, a.amountOut!)))[0];
-    const lead = runnerUp ? leadText(best, runnerUp, weighGas, decimalsOut, usdOut) : '';
+    // the way taken, what it brings more than the next best (or less than the best), and how the others compare
+    const others = ways.filter((way) => way !== taken);
+    const rival = (taken.best ? undefined : best) ?? others.find((way) => way.amountOut !== undefined);
+    const lead = rival ? (taken.best ? leadText : behindText)(taken, rival, weighGas, decimalsOut, usdOut) : '';
+    const name = taken.best ? 'Bester Weg' : 'Gewählter Weg';
     let way: string;
     if (route) {
       const sources = route.sources.map(sourceName);
-      way = `Bester Weg: ${best.label} über ${sources.slice(0, 4).join(', ') || 'mehrere Pools'}${sources.length > 4 ? ' …' : ''}${lead}`;
-    } else if (chosenTwoStep) {
-      const { mid, first, second } = chosenTwoStep;
+      way = `${name}: ${taken.label} über ${sources.slice(0, 4).join(', ') || 'mehrere Pools'}${sources.length > 4 ? ' …' : ''}${lead}`;
+    } else if (twoStep) {
+      const { mid, first, second } = twoStep;
       way =
-        `Bester Weg: in zwei Schritten über ${mid.symbol} auf ${chainLabel(chainId)}: ${poolLabel(first)} (${symbolIn} → ${mid.symbol}), ` +
+        `${name}: in zwei Schritten über ${mid.symbol} auf ${chainLabel(chainId)}: ${poolLabel(first)} (${symbolIn} → ${mid.symbol}), ` +
         `dann ${poolLabel(second)} (${mid.symbol} → ${symbolOut})${lead}`;
     } else {
-      way = `Bester Weg: direkt im Pool ${best.label} auf ${chainLabel(chainId)}${lead}`;
+      way = `${name}: direkt im Pool ${taken.label} auf ${chainLabel(chainId)}${lead}`;
     }
     const lines = [
       `${formatAmount(amountIn, decimalsIn)} ${symbolIn} tauschen${dollarsText(amountIn, decimalsIn, usdIn)}`,
       `Du bekommst etwa ${formatAmount(quoteOut, decimalsOut)} ${symbolOut}${dollarsText(quoteOut, decimalsOut, usdOut)}, mindestens ${formatAmount(minOut, decimalsOut)}${dollarsText(minOut, decimalsOut, usdOut)} (Slippage ${slippage.toLocaleString('de-DE')} %)`,
       way,
     ];
-    if (chosenTwoStep) {
+    if (twoStep) {
       lines.push(
-        `Zwei Transaktionen nacheinander. Brächte der zweite Schritt nach dem ersten weniger als das Minimum, geht er nicht raus: Dann bleibt das ${chosenTwoStep.mid.symbol} im Wallet.`,
+        `Zwei Transaktionen nacheinander. Brächte der zweite Schritt nach dem ersten weniger als das Minimum, geht er nicht raus: Dann bleibt das ${twoStep.mid.symbol} im Wallet.`,
       );
     }
+    let comparedLine: string | undefined;
     if (others.length) {
-      const compared = others.map((other) =>
-        other.amountOut !== undefined ? `${other.label} ${formatAmount(other.amountOut, decimalsOut)}` : reasonOf(other.label, shortReason(other.error)),
-      );
-      lines.push(`Verglichen: ${compared.join(' · ')}`);
+      const compared = others
+        .slice(0, COMPARED_SHOWN)
+        .map((other) => (other.amountOut !== undefined ? `${other.label} ${formatAmount(other.amountOut, decimalsOut)}` : reasonOf(other.label, shortReason(other.error))));
+      if (others.length > COMPARED_SHOWN) compared.push(`${others.length - COMPARED_SHOWN} weitere`);
+      lines.push((comparedLine = `Verglichen: ${compared.join(' · ')}`));
     }
-    const gasShown = useRoute ? ((route!.gas > 0n ? route!.gas : GAS.swap) + (inRef ? GAS.approve : 0n)) * maxFee : chosenTwoStep ? twoStepGas : gasCost;
+    const routeGas = route && route.gas > 0n ? route.gas : GAS.swap;
+    const gasShown = route ? ((measured > routeGas ? measured : routeGas) + (inRef ? GAS.approve : 0n)) * maxFee : wayGas;
     lines.push(`Gas: ${mostText(gasShown, gasSymbol, true)}${dollarsText(gasShown, 18, usdGas)}`);
-    const quotes: SwapQuote[] = [best, ...others].map(({ via, label, amountOut, net, gasUsd, error, best: isBest }) => ({ via, label, amountOut, net, gasUsd, error, best: isBest }));
-    const note = wayNote(quotes, decimalsOut, symbolOut, usdOut);
+    const quotes = ways.map((each): SwapQuote => {
+      const { id, via, label, amountOut, net, gasUsd, error, tried, hookPips, caution, state, sale: resale } = each;
+      return { id, via, label, amountOut, net, gasUsd, error, tried, hookPips, caution, doubt: state === 'doubt' ? true : undefined, sale: resale, best: each.best, chosen: each === taken && !mustChoose };
+    });
+    const note = taken.best ? wayNote(quotes, decimalsOut, symbolOut, usdOut) : undefined;
     if (note) lines.push(note);
-    return {
+    const plan: SwapPlan = {
       chainId,
-      via: best.via,
-      dex: firstPool?.dex,
-      pool: firstPool?.pool,
-      key: firstPool?.key,
-      v4Key: firstPool?.v4Key,
-      next: chosenTwoStep
-        ? { ...legOf(chosenTwoStep.second), mid: chosenTwoStep.mid, midOut: chosenTwoStep.first.amountOut }
-        : undefined,
+      at: offer.at,
+      via: taken.via,
+      ...(legs ? { dex: legs[0]!.dex, pool: legs[0]!.pool, key: legs[0]!.key, v4Key: legs[0]!.v4Key } : { dex: undefined, pool: undefined, key: undefined, v4Key: undefined }),
+      next: twoStep ? { ...legs![1]!, mid: twoStep.mid, midOut: twoStep.first.amountOut } : undefined,
       route,
       tokenIn,
       tokenOut,
       nativeIn: !inRef,
       nativeOut: !outRef,
-      wrapIn: !useRoute && !inRef,
-      unwrapOut: !useRoute && !outRef,
+      wrapIn: !route && !inRef,
+      unwrapOut: !route && !outRef,
       amountIn,
       quoteOut,
       minOut,
@@ -676,12 +1121,19 @@ export class Trader {
       ...(impact !== undefined ? { impact } : {}),
       ...(typeof bySize === 'string' ? { unmeasured: bySize } : {}),
       ...(hook ? { hook } : {}),
-      wayLabel: best.label,
+      ...(taken.routerMin !== undefined ? { routerMin: taken.routerMin } : {}),
+      ...(taken.settleFirst ? { settleFirst: true } : {}),
+      ...(taken.state ? { tried: taken.state } : {}),
+      ...(mustChoose ? { mustChoose } : {}),
+      wayLabel: taken.label,
       quotes,
       wayNote: note,
       lines,
+      ...(comparedLine ? { compared: comparedLine } : {}),
       warnings,
     };
+    this.offers.set(plan, offer);
+    return plan;
   }
 
   /**
@@ -690,13 +1142,19 @@ export class Trader {
    * while it goes out, of every version of it; of two swaps the first is told as 'first'.
    */
   async swap(plan: SwapPlan, progress: Progress, watch?: SwapWatch): Promise<SwapResult> {
+    if (plan.mustChoose) throw new NotSentError('Für diesen Tausch nimmt die App keinen Weg von selbst. Wähl erst einen aus.');
     const last = watch && stepWatch(watch, 'last');
     if (plan.via !== 'pool') return this.swapViaAggregator(plan, progress, last);
     const engine = this.wallet.requireEngine();
     const { chainId } = plan;
     const first: PoolLeg = { dex: plan.dex!, pool: plan.pool!, key: plan.key!, v4Key: plan.v4Key };
+    const least = plan.routerMin ?? plan.minOut;
     const hashes: string[] = [];
     return engine.sendLock(chainId).run(async () => {
+      const { next: then, settleFirst } = plan;
+      const tokens = [plan.tokenIn, ...(then ? [then.mid] : []), plan.tokenOut].map(({ address }) => address);
+      const mins = [...(then ? [applySlippage(then.midOut, plan.slippagePercent)] : []), least];
+      await this.lastTrial(plan, progress, () => this.poolTrial(chainId, then ? [first, then] : [first], tokens, plan.amountIn, mins, { wrap: plan.wrapIn, expected: then?.midOut, settleFirst }));
       if (plan.wrapIn) {
         progress(`${plan.symbolIn} in ${plan.tokenIn.symbol} umwandeln …`);
         hashes.push(await this.send(chainId, plan.tokenIn.address, weth9.encodeFunctionData('deposit'), plan.amountIn));
@@ -706,14 +1164,15 @@ export class Trader {
       try {
         if (next) {
           const { mid } = next;
-          const step = await this.swapInPool(chainId, first, plan.tokenIn, mid, plan.amountIn, applySlippage(next.midOut, plan.slippagePercent), progress, hashes, watch && stepWatch(watch, 'first'));
+          const step = await this.swapInPool(chainId, first, plan.tokenIn, mid, plan.amountIn, applySlippage(next.midOut, plan.slippagePercent), progress, hashes, watch && stepWatch(watch, 'first'), settleFirst);
           done = await this.secondStep(plan, next, step.received, progress, hashes, last);
         } else {
-          done = await this.swapInPool(chainId, first, plan.tokenIn, plan.tokenOut, plan.amountIn, plan.minOut, progress, hashes, last);
+          done = await this.swapInPool(chainId, first, plan.tokenIn, plan.tokenOut, plan.amountIn, least, progress, hashes, last, settleFirst);
         }
       } catch (error) {
         if (!plan.wrapIn || error instanceof HalfwayError || !(error instanceof Error)) throw error;
-        throw new TradeError(`${error.message} ${await this.unwrapAgain(plan, /Keine Bestätigung/.test(error.message))}`);
+        const text = `${error.message} ${await this.unwrapAgain(plan, /Keine Bestätigung/.test(error.message))}`;
+        throw error instanceof WayRefusedError ? new WayRefusedError(text, silence(error)) : new TradeError(text, silence(error));
       }
       const received = done.received;
       let note: string | undefined;
@@ -735,6 +1194,7 @@ export class Trader {
   private async secondStep(plan: SwapPlan, next: NonNullable<SwapPlan['next']>, amount: bigint, progress: Progress, hashes: string[], watch?: TxWatch): Promise<{ hash: string; received: bigint }> {
     const { chainId, tokenOut } = plan;
     const { mid } = next;
+    const least = plan.routerMin ?? plan.minOut;
     const left = `${formatAmount(amount, mid.decimals)} ${mid.symbol} liegen im Wallet; tausche sie neu, wenn du willst.`;
     let again: bigint | undefined;
     for (let tries = 0; tries < READ_TRIES && again === undefined; tries++) {
@@ -742,12 +1202,35 @@ export class Trader {
       again = await this.quoteLeg(chainId, next, mid.address, tokenOut.address, amount);
     }
     if (again === undefined) throw new HalfwayError(`Der erste Schritt ist durch, für den zweiten antwortet ${chainLabel(chainId)} gerade nicht. ${left}`);
-    if (again < plan.minOut) throw new HalfwayError(`Der erste Schritt ist durch, der zweite brächte jetzt weniger als das Minimum (der Kurs hat sich bewegt). ${left}`);
+    if (again < least) throw new HalfwayError(`Der erste Schritt ist durch, der zweite brächte jetzt weniger als das Minimum (der Kurs hat sich bewegt). ${left}`);
     try {
-      return await this.swapInPool(chainId, next, mid, tokenOut, amount, plan.minOut, progress, hashes, watch);
+      return await this.swapInPool(chainId, next, mid, tokenOut, amount, least, progress, hashes, watch, plan.settleFirst);
     } catch (error) {
       throw new HalfwayError(`Der erste Schritt ist durch, der zweite nicht: ${(error as Error).message} ${/Keine Bestätigung/.test((error as Error).message) ? 'Sieh im Wallet nach, ob er noch durchgeht.' : left}`);
     }
+  }
+
+  /**
+   * The way once more as it goes out now, before the coin is wrapped or an allowance paid: prices move and hooks change
+   * their mind. Stops it only where it is certain, or where it went when it was offered; a silent node stops nothing. The
+   * router's least does not count what a token keeps on the way into the wallet: what arrives there is held to the promise.
+   */
+  private async lastTrial(plan: SwapPlan, progress: Progress, trialOf: () => Promise<Trial>): Promise<void> {
+    progress('Probiere den Tausch an der Chain aus (kostet nichts) …');
+    const node = this.wallet.provider(plan.chainId) as unknown as Partial<RawCaller>;
+    let result: TrialResult | undefined;
+    try {
+      [result] = await tryWays(node, this.wallet.requireEngine().address, [await trialOf()], { exact: true, patienceMs: LAST_TRIAL_MS });
+    } catch {
+      return;
+    }
+    const reason =
+      result?.kind === 'fails' || (result?.kind === 'doubt' && plan.tried === 'goes')
+        ? `Der Tausch würde gerade scheitern: ${result.reason}`
+        : result?.kind === 'goes' && result.out < plan.minOut
+          ? `Es kämen jetzt nur ${formatAmount(result.out, plan.nativeOut ? 18 : plan.tokenOut.decimals)} ${plan.symbolOut} in der Wallet an, weniger als das Minimum`
+          : undefined;
+    if (reason) throw new NotSentError(`${reason}. Die App hat nichts gesendet, getauscht ist nichts und bezahlt auch nichts.`);
   }
 
   /** The coin was wrapped for a swap that did not happen: back into the coin, so the wallet is as before. */
@@ -782,6 +1265,7 @@ export class Trader {
     progress: Progress,
     hashes: string[],
     watch?: TxWatch,
+    settleFirst?: boolean,
   ): Promise<{ hash: string; received: bigint }> {
     const engine = this.wallet.requireEngine();
     const contracts = dexContractsOn(leg.dex, chainId, this.contracts);
@@ -798,7 +1282,7 @@ export class Trader {
     progress(`Tausche ${formatAmount(amountIn, tokenIn.decimals)} ${tokenIn.symbol} …`);
     const deadline = await this.deadline(chainId);
     const data = leg.v4Key
-      ? await this.v4SwapCall(chainId, leg.v4Key, tokenIn.address, amountIn, minOut, deadline, permit)
+      ? await this.v4SwapCall(chainId, leg.v4Key, tokenIn.address, amountIn, minOut, deadline, permit, settleFirst)
       : dexAdapter(leg.dex).swapData({
           tokenIn: tokenIn.address,
           tokenOut: tokenOut.address,
@@ -869,11 +1353,11 @@ export class Trader {
   }
 
   /**
-   * Best direct way through one token between, the wrapped gas coin or a stablecoin of the chain: the best pool to it,
-   * then the best pool from it for what the first one brings. For tokens that trade against one of them only (the
-   * stock tokens of Robinhood Chain against USDG or WETH).
+   * Direct ways through one token between, the wrapped gas coin or a stablecoin of the chain, the best first: the best
+   * pool to it, then the best pool from it for what the first one brings. For tokens that trade against one of them only
+   * (the stock tokens of Robinhood Chain against USDG or WETH). `byHand`: see poolQuotes.
    */
-  private async bestTwoStep(chainId: string, tokenIn: string, tokenOut: string, amountIn: bigint, weth: string | undefined, missed: unknown[]): Promise<TwoStep | undefined> {
+  private async twoSteps(chainId: string, tokenIn: string, tokenOut: string, amountIn: bigint, weth: string | undefined, missed: unknown[], byHand = false): Promise<TwoStep[]> {
     const exclude = new Set([getAddress(tokenIn), getAddress(tokenOut)]);
     // the oracle's stablecoins: the chain's known ones and those it learned from the wallet (test chains)
     const oracle = await this.wallet.oracle(chainId).catch(() => undefined);
@@ -890,18 +1374,21 @@ export class Trader {
       between.map(async (mid) => {
         const first = await this.bestQuote(chainId, tokenIn, mid, amountIn, missed);
         if (!first || first.amountOut === 0n) return undefined;
-        const second = await this.bestQuote(chainId, mid, tokenOut, first.amountOut, missed);
-        return second && second.amountOut > 0n ? { first, second, mid } : undefined;
+        const { quotes, silent } = await this.poolQuotes(chainId, mid, tokenOut, first.amountOut, missed, byHand);
+        const second = quotes.find(({ tooDear }) => !tooDear) ?? quotes[0];
+        if (second && second.amountOut > 0n) return { first, second, mid };
+        return silent[0] ? { first, second: { ...silent[0], amountOut: 0n }, mid, silent: true } : undefined;
       }),
     );
-    let best: { first: PoolQuote; second: PoolQuote; mid: string } | undefined;
-    for (const found of tries) if (found && (!best || found.second.amountOut > best.second.amountOut)) best = found;
-    if (!best) return undefined;
-    try {
-      return { first: best.first, second: best.second, mid: await this.tokenRef(chainId, best.mid) };
-    } catch {
-      return undefined;
-    }
+    const found = tries.filter((each) => each !== undefined).sort((a, b) => cmp(b.second.amountOut, a.second.amountOut));
+    const most = Number(found[0]?.second.amountOut ?? 0n);
+    const steps = await Promise.all(
+      found
+        .filter(({ second, silent }) => silent || Number(second.amountOut) >= most * WORTH_SHOWING)
+        .slice(0, BETWEEN_SHOWN)
+        .map(async ({ mid, ...way }) => this.tokenRef(chainId, mid).then((ref): TwoStep => ({ ...way, mid: ref }), () => undefined)),
+    );
+    return steps.filter((step) => step !== undefined);
   }
 
   /** An aggregator: the transaction is built now and checked (receiver, amount, minimum), then approve and swap. */
@@ -925,12 +1412,18 @@ export class Trader {
             recipient: engine.address,
             minOut: plan.minOut,
           },
-          plan.slippagePercent,
+          // (less arrives than the route names, as a token keeps part of a transfer: the least follows what arrives)
+          plan.quoteOut < plan.route!.amountOut ? Math.max(plan.slippagePercent, slippageTo(plan.route!.amountOut, plan.minOut)) : plan.slippagePercent,
           await this.deadline(chainId),
         );
       } catch (error) {
-        throw new TradeError((error as Error).message);
+        throw new NotSentError((error as Error).message, silence(error));
       }
+      const { to, data } = tx;
+      await this.lastTrial(plan, progress, async () => ({
+        amountIn: plan.amountIn,
+        swaps: [{ tokenIn: plan.nativeIn ? undefined : plan.tokenIn.address, tokenOut: plan.nativeOut ? undefined : plan.tokenOut.address, to, data: () => data, minOut: plan.minOut, bends: false }],
+      }));
       if (!plan.nativeIn) {
         const approve = await this.approve(chainId, plan.tokenIn, tx.to, plan.amountIn, progress);
         if (approve) hashes.push(approve);
@@ -959,48 +1452,32 @@ export class Trader {
     return native > reserve ? native - reserve : 0n;
   }
 
-  /** Best direct pool for a pair among the DEXes of the chain, by the quoted output. `missed` gets what the node did not answer, also not when asked again. */
-  private async bestQuote(
-    chainId: string,
-    tokenIn: string,
-    tokenOut: string,
-    amountIn: bigint,
-    missed: unknown[],
-  ): Promise<PoolQuote | undefined> {
+  /** Best direct pool for a pair among the DEXes of the chain, by the quoted output. `missed`: see poolQuotes. */
+  private async bestQuote(chainId: string, tokenIn: string, tokenOut: string, amountIn: bigint, missed: unknown[]): Promise<PoolQuote | undefined> {
+    return (await this.poolQuotes(chainId, tokenIn, tokenOut, amountIn, missed)).quotes[0];
+  }
+
+  /**
+   * What every direct pool of a pair among the DEXes of the chain brings. `missed` gets what the node did not answer, also
+   * not when asked again. `byHand`: also Uniswap V4 pools whose hook takes more than a bot may pay, and those whose hook
+   * refuses the quoter.
+   */
+  private async poolQuotes(chainId: string, tokenIn: string, tokenOut: string, amountIn: bigint, missed: unknown[], byHand = false): Promise<PoolQuotes> {
+    const silent: PoolLeg[] = [];
+    const dear: string[] = [];
     const provider = this.wallet.provider(chainId);
     const from = this.wallet.requireEngine().address;
     type Quote = PoolQuote;
     // all DEXes and all their pools at once (the reads are bundled by the provider); ties go to the earlier one
-    const v3Quotes = async (dex: DexId): Promise<(Quote | undefined)[]> => {
-      if (!isV3Style(dex)) return [];
-      const contracts = dexContractsOn(dex, chainId, this.contracts);
-      if (!contracts.positionManager || !contracts.quoter) return [];
-      const adapter = dexAdapter(dex);
-      let factory: Contract;
-      let keys: number[];
-      try {
-        const [code, address] = await Promise.all([
-          provider.getCode(contracts.positionManager),
-          factoryOf(adapter, contracts.positionManager, provider),
-        ]);
-        if (code === '0x') return [];
-        factory = new Contract(getAddress(address), adapter.factoryAbi, provider);
-        keys = await adapter.keys(factory);
-      } catch (error) {
-        if (isNoAnswer(error)) missed.push(error);
-        return [];
-      }
-      const quoter = new Contract(contracts.quoter, adapter.quoterAbi, provider);
+    const v3Quotes = async (): Promise<(Quote | undefined)[]> => {
+      const { pools, missed: silentPools } = await this.poolMap(chainId, provider).poolsOf(tokenIn, tokenOut);
+      missed.push(...silentPools);
+      const quoters = new Map([...new Set(pools.map(({ dex }) => dex))].map((dex) => [dex, new Contract(dexContractsOn(dex, chainId, this.contracts).quoter, dexAdapter(dex).quoterAbi, provider)]));
       return Promise.all(
-        keys.map(async (key) => {
+        pools.map(async ({ dex, pool, key }) => {
           try {
-            return await twice(async () => {
-              const pool = await adapter.poolOf(factory, tokenIn, tokenOut, key);
-              if (pool === ZeroAddress) return undefined;
-              if ((await adapter.pool(pool, provider).liquidity()) === 0n) return undefined;
-              const { amountOut } = await adapter.quote(quoter, { pool, tokenIn, tokenOut, key, amountIn }, from);
-              return { dex, pool, key, amountOut };
-            });
+            const { amountOut } = await twice(() => dexAdapter(dex).quote(quoters.get(dex)!, { pool, tokenIn, tokenOut, key, amountIn }, from));
+            return { dex, pool, key, amountOut };
           } catch (error) {
             // a pool without enough liquidity for the amount (the quote reverts) is skipped
             if (isNoAnswer(error)) missed.push(error);
@@ -1015,16 +1492,19 @@ export class Trader {
       const v4 = await this.v4(chainId);
       if (!v4) return [];
       const quoteOf = async (key: PoolKey): Promise<Quote | undefined> => {
+        const leg = { dex: 'uniswap-v4' as const, pool: poolIdOf(key), key: key.fee, v4Key: key };
         try {
           return await twice(async () => {
-            const pool = poolIdOf(key);
-            if ((await v4.stateView.getLiquidity(pool)) === 0n) return undefined;
+            if ((await v4.stateView.getLiquidity(leg.pool)) === 0n) return undefined;
             const zeroForOne = v4.bookToken(key.currency0) === getAddress(tokenIn);
-            const { amountOut } = await v4.quote(key, zeroForOne, amountIn, from, false);
-            return { dex: 'uniswap-v4' as const, pool, key: key.fee, amountOut, v4Key: key };
+            const { amountOut, hookCostPips, tooDear } = await v4.quote(key, zeroForOne, amountIn, from, false, byHand);
+            const costPips = tooDear ?? hookCostPips;
+            return { ...leg, amountOut, ...(costPips !== undefined ? { costPips } : {}), ...(tooDear !== undefined ? { tooDear: true } : {}) };
           });
         } catch (error) {
           if (isNoAnswer(error)) missed.push(error);
+          else if (error instanceof HookCostError) dear.push(error.message);
+          else if (byHand && key.hooks !== ZeroAddress) silent.push(leg);
           return undefined;
         }
       };
@@ -1032,10 +1512,25 @@ export class Trader {
       const more = this.marketKeys(chainId, v4, tokenIn, tokenOut, usual).then((keys) => Promise.all(keys.map(quoteOf)));
       return (await Promise.all([Promise.all(usual.map(quoteOf)), more])).flat();
     };
-    const all = await Promise.all([...BOT_DEX_IDS.map(v3Quotes), v4Quotes()]);
-    let best: Quote | undefined;
-    for (const quote of all.flat()) if (quote && (!best || quote.amountOut > best.amountOut)) best = quote;
-    return best;
+    const all = await Promise.all([v3Quotes(), v4Quotes()]);
+    const quotes = all.flat().filter((quote) => quote !== undefined);
+    return { quotes: quotes.sort((a, b) => cmp(b.amountOut, a.amountOut)), silent, dear };
+  }
+
+  /** The pools of the DEXes on a chain by pair, kept for a few minutes (a new provider: another node, asked anew). */
+  private poolMap(chainId: string, provider: Provider): PoolMap {
+    const known = this.poolMaps.get(chainId);
+    if (known?.provider === provider) return known.map;
+    const map = new PoolMap(
+      provider,
+      (dex) => {
+        const { positionManager, quoter } = dexContractsOn(dex, chainId, this.contracts);
+        return quoter ? positionManager : '';
+      },
+      twice,
+    );
+    this.poolMaps.set(chainId, { provider, map });
+    return map;
   }
 
   /** What a swap costs in the pools of a way that have a hook (the dearest of them); undefined without one. */
@@ -1070,16 +1565,24 @@ export class Trader {
         .sort((a, b) => b.liquidityUsd - a.liquidityUsd)
         .slice(0, MAX_MARKET_KEYS)
         .map(async (pool): Promise<PoolKey | undefined> => {
-          try {
-            return await v4.poolKey(pool.address);
-          } catch {
-            const parts = await this.options.v4KeyLookup?.(chainId, pool.address).catch(() => undefined);
-            const key = parts && pairKey(pool.tokens[0], pool.tokens[1], parts.fee, parts.tickSpacing, parts.hooks);
-            return key && poolIdOf(key).toLowerCase() === pool.address ? key : undefined;
-          }
+          // (an offer waits for others only so long: what they say later the next one has)
+          return v4.poolKey(pool.address).catch(() => Promise.race([this.unlistedKey(chainId, v4, pool), sleep(KEY_WAIT_MS).then(() => undefined)]));
         }),
     );
     return keys.filter((key): key is PoolKey => key !== undefined);
+  }
+
+  /**
+   * The key of a Uniswap V4 pool its PositionManager does not know (its positions were made by others): one of the usual
+   * ones, else what KyberSwap or the log of its creation says (V4Keys). Its hash proves it either way.
+   */
+  private async unlistedKey(chainId: string, v4: UniswapV4, { address: id, tokens, createdAt }: Pick<MarketPool, 'address' | 'tokens' | 'createdAt'>): Promise<PoolKey | undefined> {
+    for (const pair of nativePairs(...tokens, v4.weth)) {
+      const guessed = guessV4Key(id, pair);
+      if (guessed) return guessed;
+    }
+    const key = await this.options.v4KeyLookup?.(chainId, id, tokens, createdAt).catch(() => undefined);
+    return key && poolIdOf(key).toLowerCase() === id ? key : undefined;
   }
 
   /** Tokens the largest pools of two tokens trade against, to go through them. */
@@ -1111,6 +1614,7 @@ export class Trader {
     if (target.tokens.length !== 2) throw new TradeError('Die Token-Adressen des Pools sind nicht bekannt.');
     const provider = this.wallet.provider(chainId);
     const found = await this.locate(target, contracts.positionManager);
+    if (atScaleEnd(found.sqrtPriceX96)) throw new TradeError(SOLD_OUT);
     const { address0, address1 } = found;
     const [token0, token1] = await Promise.all([this.tokenRef(chainId, address0), this.tokenRef(chainId, address1)]);
     const [raw0, raw1, native, weth, { maxFee }] = await Promise.all([
@@ -1150,7 +1654,10 @@ export class Trader {
         : { farm: undefined, feesToVoters: undefined };
     const sqrtPriceX96 = found.sqrtPriceX96;
     const sqrtP = sqrtPriceX96ToNumber(sqrtPriceX96);
-    const [usd0, usd1] = await this.poolPrices(chainId, dex, found, token0.address, token1.address);
+    const [[usd0, usd1], elsewhere] = await Promise.all([
+      this.poolPrices(chainId, dex, found, token0.address, token1.address),
+      this.pricesElsewhere(chainId, found.pool, token0.address, token1.address),
+    ]);
     return {
       chainId,
       dex,
@@ -1174,14 +1681,15 @@ export class Trader {
       feesToVoters,
       usd0,
       usd1,
+      elsewhere,
     };
   }
 
   /**
    * The pool a source named (found like for "Im Bot anlegen") with its price, tick spacing and the liquidity at the
-   * price, for the finder's APR by range. Reads nothing of the wallet.
+   * price, for the finder's APR by range. Reads nothing of the wallet. `doubted`: also what the others say of its price.
    */
-  async poolDepth(target: PoolTarget): Promise<PoolDepth> {
+  async poolDepth(target: PoolTarget, doubted = false): Promise<PoolDepth> {
     const { chainId, dex } = target;
     const contracts = dexContractsOn(dex, chainId, this.contracts);
     if (!contracts.positionManager) throw new TradeError(`${dexInfo(dex).name} gibt es für den Bot auf ${chainLabel(chainId)} nicht.`);
@@ -1189,11 +1697,10 @@ export class Trader {
     const found = await this.locate(target, contracts.positionManager);
     const liquidity = isV3Style(dex)
       ? dexAdapter(dex).pool(found.pool, this.wallet.provider(chainId)).liquidity()
-      : this.v4(chainId).then((v4) => {
-          if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`, silentCause());
+      : this.needV4(chainId).then((v4) => {
           return v4.stateView.getLiquidity(found.pool) as Promise<bigint>;
         });
-    // what the pool holds now (Uniswap V4 keeps the tokens of all its pools in one place: not known there)
+    // what the pool holds now (Uniswap V4 keeps the tokens of all its pools in one place: DexScreener tells there, below)
     const holds = (token: string) =>
       isV3Style(dex) ? (new Contract(token, ERC20_ABI, this.wallet.provider(chainId)).balanceOf(found.pool) as Promise<bigint>).catch(() => undefined) : undefined;
     // what the positions get of the swap fee differs from pool to pool; in Uniswap V4 the fee of the key is all theirs
@@ -1214,7 +1721,16 @@ export class Trader {
       feeShare,
       dex === 'fables' ? [] : this.books.growth(chainId, this.wallet.provider(chainId), [{ address: found.pool, style: bookStyle(dex), stateView: contracts.stateView, tickSpacing: found.tickSpacing }]),
     ]);
-    const [usd0, usd1] = await this.poolPrices(chainId, dex, found, token0.address, token1.address);
+    const [[usd0, usd1], elsewhere, beside] = await Promise.all([
+      this.poolPrices(chainId, dex, found, token0.address, token1.address),
+      doubted ? this.pricesElsewhere(chainId, found.pool, token0.address, token1.address) : undefined,
+      // DexScreener goes on naming what lay in a Uniswap V4 pool everybody left (31.12.2026: 2.1 million $ in USDC/QUADRA
+      // on Base, whose hook lends its money only while somebody trades): with nothing at the price, its ticks tell
+      dex === 'uniswap-v4' && active === 0n && contracts.stateView
+        ? v4Held(contracts.stateView, this.wallet.provider(chainId), found.pool, found.tickSpacing, { beside: BESIDE_WORDS }).catch(() => undefined)
+        : undefined,
+    ]);
+    const [in0, in1] = beside ? [beside.held0, beside.held1].map((amount) => BigInt(Math.round(amount))) : [held0, held1];
     return {
       tick: found.tick,
       sqrtPriceX96: found.sqrtPriceX96,
@@ -1224,7 +1740,8 @@ export class Trader {
       decimals1: token1.decimals,
       ...(usd0 !== undefined ? { usd0 } : {}),
       ...(usd1 !== undefined ? { usd1 } : {}),
-      ...(held0 !== undefined && held1 !== undefined ? { held0, held1 } : {}),
+      ...(elsewhere ? { elsewhere: [elsewhere.usd0, elsewhere.usd1] } : {}),
+      ...(in0 !== undefined && in1 !== undefined ? { held0: in0, held1: in1 } : {}),
       address: found.pool,
       fee: found.fee,
       ...(found.hook ? { hook: found.hook } : {}),
@@ -1360,8 +1877,7 @@ export class Trader {
    * with native ETH the wallet's WETH stands for it (unwrapped for the deposit, see mintFables).
    */
   private async locateFables(target: PoolTarget): Promise<LocatedPool> {
-    const v4 = await this.v4(target.chainId);
-    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(target.chainId)} gerade nicht.`, silentCause());
+    const v4 = await this.needV4(target.chainId);
     const ledger = this.fablesLedger(target.chainId);
     const wanted = target.v4Key ? poolIdOf(target.v4Key) : target.address?.toLowerCase();
     const listed = (await ledger.poolsFor(target.tokens[0]!, target.tokens[1]!, v4.weth)).filter((pool) => !wanted || pool.poolId === wanted);
@@ -1392,8 +1908,7 @@ export class Trader {
   }
 
   private async locateV4(target: PoolTarget): Promise<LocatedPool> {
-    const v4 = await this.v4(target.chainId);
-    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(target.chainId)} gerade nicht.`, silentCause());
+    const v4 = await this.needV4(target.chainId);
     const keys = target.v4Key
       ? [target.v4Key]
       : target.address
@@ -1437,7 +1952,7 @@ export class Trader {
       fee = await v4.hookFee(key);
     } catch (error) {
       if (isNoAnswer(error)) throw error;
-      throw new HookedPoolError(`Was der Hook dieses Pools bei einem Tausch nimmt, lässt sich nicht messen (${shortError(error)}). Dort legt die App keine Position an.`, causeOfSilence(error));
+      throw new HookedPoolError(`Was der Hook dieses Pools bei einem Tausch nimmt, lässt sich nicht messen (${shortError(error)}). Dort legt die App keine Position an.`, silence(error));
     }
     if (fee && fee.totalPips > MAX_HOOK_SWAP_COST_PIPS) {
       throw new HookedPoolError(
@@ -1449,18 +1964,12 @@ export class Trader {
 
   /**
    * Key of the Uniswap V4 pool a source named by its id: stored in the PositionManager for pools with positions,
-   * else from the pool details of KyberSwap; checked against the id, and only without a hook or with one that has no say
-   * in deposits and withdrawals (hookLeavesLiquidityAlone).
+   * else unlistedKey; checked against the id, and only without a hook or with one that has no say in deposits and
+   * withdrawals (hookLeavesLiquidityAlone).
    */
   private async v4KeyOf(target: PoolTarget, v4: UniswapV4): Promise<PoolKey> {
     const id = target.address!.toLowerCase();
-    let key: PoolKey | undefined;
-    try {
-      key = await v4.poolKey(id);
-    } catch {
-      const parts = await this.options.v4KeyLookup?.(target.chainId, id).catch(() => undefined);
-      if (parts) key = pairKey(target.tokens[0]!, target.tokens[1]!, parts.fee, parts.tickSpacing, parts.hooks);
-    }
+    const key = await v4.poolKey(id).catch(() => this.unlistedKey(target.chainId, v4, { address: id, tokens: target.tokens as [string, string] }));
     if (!key || poolIdOf(key) !== id) throw new TradeError('Diesen Uniswap-V4-Pool findet die App nicht (sein Schlüssel ist unbekannt).');
     if (!hookLeavesLiquidityAlone(key.hooks)) {
       throw new HookedPoolError(
@@ -1564,7 +2073,7 @@ export class Trader {
         : undefined;
     const lines = [
       `${dexInfo(fresh.dex).name} ${t0.symbol}/${t1.symbol} ${keyLabel(fresh.dex, fresh.key)} auf ${chainLabel(chainId)}`,
-      `Einsatz: ${formatAmount(budget0, t0.decimals)} ${t0.symbol} + ${formatAmount(budget1, t1.decimals)} ${t1.symbol}${valueUsd !== undefined ? ` (≈ ${valueUsd.toLocaleString('de-DE', { style: 'currency', currency: 'USD' })})` : ''}`,
+      depositLine([budget0, budget1], [t0, t1], valueUsd),
       `Range ±${request.rangePercent.toLocaleString('de-DE')} %: ${formatPrice(priceLower)} – ${formatPrice(priceUpper)} ${t1.symbol} je ${t0.symbol} (jetzt ${formatPrice(fresh.price)})`,
       ...(gridNote ? [gridNote] : []),
     ];
@@ -1579,8 +2088,9 @@ export class Trader {
     const positionReward = dexContractsOn(fresh.dex, chainId, this.contracts).rewardToken ? dexInfo(fresh.dex).positionRewards : undefined;
     lines.push(stakeLine(fresh, stake, positionReward));
     lines.push(`Gas: ${mostText(gas * maxFee, gasSymbol, true)}`);
-    const gap = marketGap(fresh.price, fresh.usd0, fresh.usd1);
-    if (isOffMarket(gap, fresh.hook?.totalPips ?? fresh.fee)) warnings.push(offMarketWarning(gap!));
+    const doubt = poolDoubt(fresh);
+    if (doubt?.alone) lines.push(`${doubt.text}.`);
+    else if (doubt) warnings.push(doubt.warning);
     if (request.rangePercent < 1) warnings.push('Sehr enge Range: der Preis verlässt sie oft, jeder Rebalance kostet Gas und Tauschgebühren.');
     if (impact >= 1) {
       warnings.push(`Wenig Liquidität: Der Tausch ins Verhältnis bewegt den Preis im Pool ${impactText(impact)}; das kostet entsprechend.`);
@@ -1600,6 +2110,7 @@ export class Trader {
       rangePercent: request.rangePercent,
       lines,
       warnings,
+      ...(doubt ? { priceDoubt: doubt.text } : {}),
     };
   }
 
@@ -1673,7 +2184,7 @@ export class Trader {
           `Im Pool ${info.token0.symbol}/${info.token1.symbol} (${keyLabel(info.dex, info.key)}) von ${dexInfo(info.dex).name} liegt am aktuellen Kurs keine Liquidität: Ein Tausch dort geht nicht. Nimm eine andere Gebührenstufe oder einen anderen DEX mit Liquidität.`,
         );
       }
-      throw new TradeError(`Der Quoter von ${dexInfo(info.dex).name} antwortet nicht: ${shortError(error)}`, causeOfSilence(error));
+      throw new TradeError(`Der Quoter von ${dexInfo(info.dex).name} antwortet nicht: ${shortError(error)}`, silence(error));
     }
   }
 
@@ -1704,7 +2215,7 @@ export class Trader {
       let budget1 = plan.budget1;
       if (plan.wrap > 0n) {
         const weth = info.ethFor === 0 ? info.token0 : info.token1;
-        progress(`${formatAmount(plan.wrap, 18)} ETH in ${weth.symbol} umwandeln …`);
+        progress(wrapText(chainId, plan.wrap, weth.symbol));
         await this.send(chainId, weth.address, weth9.encodeFunctionData('deposit'), plan.wrap);
       }
       if (plan.swap) {
@@ -1851,7 +2362,7 @@ export class Trader {
     try {
       expected = await adapter.mintStatic(npm, params, me);
     } catch (error) {
-      throw new TradeError(`Die Position ließe sich so nicht anlegen: ${shortError(error)}`, causeOfSilence(error));
+      throw new TradeError(...refusal('Die Position ließe sich so nicht anlegen', 'ob sich die Position so anlegen lässt', error));
     }
     // a narrow range takes a different share of the tokens at the slightest price move: the minimums allow a price
     // move up to the slippage, not only that much less of each token
@@ -1881,8 +2392,7 @@ export class Trader {
     const key = info.v4Key!;
     const contracts = dexContractsOn(info.dex, chainId, this.contracts);
     const me = this.wallet.requireEngine().address;
-    const v4 = await this.v4(chainId);
-    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`, silentCause());
+    const v4 = await this.needV4(chainId);
     const permit0 = (await this.approveV4(chainId, info.token0, contracts.positionManager, amount0, progress)).permit;
     const permit1 = (await this.approveV4(chainId, info.token1, contracts.positionManager, amount1, progress)).permit;
     const { sqrtPriceX96 } = await v4.slot0(info.pool);
@@ -1912,7 +2422,7 @@ export class Trader {
     try {
       await this.wallet.provider(chainId).call({ to: contracts.positionManager, data, from: me });
     } catch (error) {
-      throw new TradeError(`Die Position ließe sich so nicht anlegen: ${shortError(error)}`, causeOfSilence(error));
+      throw new TradeError(...refusal('Die Position ließe sich so nicht anlegen', 'ob sich die Position so anlegen lässt', error));
     }
     progress('Position anlegen …');
     return this.sendForReceipt(chainId, contracts.positionManager, data, 0n, watch);
@@ -1928,8 +2438,7 @@ export class Trader {
     const chainId = info.chainId;
     const key = info.v4Key!;
     const me = this.wallet.requireEngine().address;
-    const v4 = await this.v4(chainId);
-    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`, silentCause());
+    const v4 = await this.needV4(chainId);
     const native = isNativeCurrency(key.currency0);
     if (!native) await this.approve(chainId, info.token0, key.hooks, amount0, progress);
     await this.approve(chainId, info.token1, key.hooks, amount1, progress);
@@ -1953,7 +2462,7 @@ export class Trader {
       await this.wallet.provider(chainId).call({ to: key.hooks, data, from: me, value });
     } catch (error) {
       if (value > 0n) await this.send(chainId, info.token0.address, weth9.encodeFunctionData('deposit'), value);
-      throw new TradeError(`Die Position ließe sich so nicht anlegen: ${shortError(error)}`, causeOfSilence(error));
+      throw new TradeError(...refusal('Die Position ließe sich so nicht anlegen', 'ob sich die Position so anlegen lässt', error));
     }
     progress('Position anlegen …');
     const receipt = await this.sendForReceipt(chainId, key.hooks, data, value, watch);
@@ -1994,6 +2503,13 @@ export class Trader {
     return entry.v4.catch(() => undefined);
   }
 
+  /** The chain's Uniswap V4 for what cannot go on without it; a bot waits for a silent node (isSilentService). */
+  private async needV4(chainId: string): Promise<UniswapV4> {
+    const v4 = await this.v4(chainId);
+    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`, { cause: new NoConnectionError('Uniswap V4') });
+    return v4;
+  }
+
   /** The UniversalRouter call of a swap in a V4 pool; `tokenIn` is a wallet token (WETH for the native coin). */
   private async v4SwapCall(
     chainId: string,
@@ -2003,11 +2519,11 @@ export class Trader {
     minOut: bigint,
     deadline: bigint,
     permit?: SignedPermit,
+    settleFirst?: boolean,
   ): Promise<string> {
-    const v4 = await this.v4(chainId);
-    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`, silentCause());
+    const v4 = await this.needV4(chainId);
     const zeroForOne = v4.bookToken(key.currency0) === getAddress(tokenIn);
-    return v4SwapData({ key, zeroForOne, amountIn, amountOutMinimum: minOut, weth: v4.weth, deadline, hopPrice: v4.hopPrice, permit });
+    return v4SwapData({ key, zeroForOne, amountIn, amountOutMinimum: minOut, weth: v4.weth, deadline, hopPrice: v4.hopPrice, permit, settleFirst });
   }
 
   /**
@@ -2025,8 +2541,7 @@ export class Trader {
     const hashes: string[] = [];
     const first = await this.approve(chainId, token, PERMIT2, amount, progress);
     if (first) hashes.push(first);
-    const v4 = await this.v4(chainId);
-    if (!v4) throw new TradeError(`Uniswap V4 antwortet auf ${chainLabel(chainId)} gerade nicht.`, silentCause());
+    const v4 = await this.needV4(chainId);
     const engine = this.wallet.requireEngine();
     const deadline = await this.deadline(chainId);
     const now = Number(deadline) - 600;
@@ -2069,9 +2584,8 @@ export class Trader {
   async wrapNative(chainId: string, amount: bigint, progress: Progress): Promise<string> {
     const weth = await this.wrappedGas(chainId);
     if (!weth) throw new TradeError(`Auf ${chainLabel(chainId)} kennt die App den verpackten Gas-Coin nicht.`);
-    const gasSymbol = chainInfo(chainId)?.gasSymbol ?? 'ETH';
     return this.wallet.requireEngine().sendLock(chainId).run(async () => {
-      progress(`${formatAmount(amount, 18)} ${gasSymbol} in ${weth.symbol} umwandeln …`);
+      progress(wrapText(chainId, amount, weth.symbol));
       return this.send(chainId, weth.address, weth9.encodeFunctionData('deposit'), amount);
     });
   }
@@ -2165,6 +2679,12 @@ export class Trader {
     return Promise.all([this.usd(chainId, token0), this.usd(chainId, token1)]);
   }
 
+  /** The same by everybody but the pool, whose own price is in question. */
+  private async pricesElsewhere(chainId: string, pool: string, token0: string, token1: string): Promise<PricesElsewhere> {
+    const oracle = await this.wallet.oracle(chainId).catch(() => undefined);
+    return oracle ? oracle.elsewhere(pool, token0, token1) : { silent: true };
+  }
+
   /** At the block of the wallet's last transaction while it is recent: a lagging node would show the amount before it. */
   private async balanceOf(chainId: string, token: string, account: string): Promise<bigint> {
     const blockTag = this.wallet.requireEngine().sendLock(chainId).readTag;
@@ -2209,12 +2729,10 @@ export class Trader {
 
   /** Signs and sends one transaction and waits until it is mined; throws if it failed. Inside the send lock. */
   private sendForReceipt(chainId: string, to: string, data: string, value = 0n, watch?: TxWatch) {
-    return sendAndWait(this.wallet, chainId, { to, data, value }, (message) => new TradeError(message), undefined, undefined, watch);
+    return sendAndWait(this.wallet, chainId, { to, data, value }, (message, refused) => (refused ? new WayRefusedError(message) : new TradeError(message)), undefined, undefined, watch);
   }
 }
 
-/** "0.3 %" for a fee tier, "CL100" for a tick spacing, "dyn. Gebühr" for Algebra's one pool per pair. */
-/** What the new position earns: in the gauge or farm, or not staked. */
 /**
  * The range a Fables deposit gave the wallet shares of: its hook's Deposited event for this wallet, checked against
  * the range the plan asked for (the id is the hash of pool and ticks).
@@ -2237,6 +2755,14 @@ function fablesDeposited(logs: readonly { address: string; topics: readonly stri
   return [];
 }
 
+/** What goes into a new position, and what that is worth where both tokens have a price. */
+export const depositLine = ([amount0, amount1]: readonly [bigint, bigint], [t0, t1]: readonly [TokenRef, TokenRef], usd: number | undefined): string =>
+  `Einsatz: ${formatAmount(amount0, t0.decimals)} ${t0.symbol} + ${formatAmount(amount1, t1.decimals)} ${t1.symbol}${usd === undefined ? '' : ` (≈ ${money(usd)})`}`;
+
+/** Said while the coin of a chain is wrapped: BNB on BNB Chain, not ETH. */
+export const wrapText = (chainId: string, amount: bigint, wrapped: string): string => `${formatAmount(amount, 18)} ${chainInfo(chainId)?.gasSymbol ?? 'ETH'} in ${wrapped} umwandeln …`;
+
+/** What the new position earns: in the gauge or farm, or not staked. */
 function stakeLine(info: PoolInfo, stake: boolean, positionReward?: string): string {
   if (info.dex === 'fables') {
     if (stake) return 'Danach staken: verdient FABLES statt Handelsgebühren (die Anteile bleiben in deinem Wallet, abziehen geht jederzeit)';
@@ -2269,6 +2795,7 @@ function stakeLine(info: PoolInfo, stake: boolean, positionReward?: string): str
   return stake ? 'Danach im Gauge staken: verdient Rewards statt Gebühren' : info.gauge ? 'Nicht staken: verdient Handelsgebühren' : 'Verdient Handelsgebühren (kein Gauge)';
 }
 
+/** "0.3 %" for a fee tier, "CL100" for a tick spacing, "dyn. Gebühr" for Algebra's one pool per pair. */
 export function keyLabel(dex: DexId, key: number): string {
   // Fables: every pool has a dynamic fee (the key holds V4's marker 0x800000)
   // Thena, KittenSwap: the pair's fee pool next to its farm pool
@@ -2308,7 +2835,6 @@ function impactText(percent: number): string {
   return percent > 100 ? 'um über 100 %' : `um etwa ${formatPercent(percent)}`;
 }
 
-
 /** 1.234 -> "1,2 %". */
 function formatPercent(value: number): string {
   return `${value.toLocaleString('de-DE', { maximumFractionDigits: value < 10 ? 1 : 0 })} %`;
@@ -2339,6 +2865,67 @@ export function leadText(best: SwapQuote, runnerUp: SwapQuote, afterGas: boolean
   // (a way through a nearly empty pool: "14.735.451 % mehr" says nothing)
   if (ours >= theirs * 10n) return ` (über ${runnerUp.label} käme nicht einmal ein Zehntel davon an)`;
   return ` (${percent((Number(ours) / Number(theirs) - 1) * 100)} mehr als ${runnerUp.label}${after})`;
+}
+
+/** What a way brings, before and after its gas. */
+export type Brings = Pick<SwapQuote, 'amountOut' | 'net'>;
+
+/** How much less a way brings than another ("2,00 $ weniger"): in dollars when the token bought has a price, else in percent. */
+export function gapText(way: Brings, other: Brings, afterGas: boolean, decimalsOut: number, usdOut: number | undefined): string {
+  const ours = (afterGas ? way.net : way.amountOut)!;
+  const theirs = (afterGas ? other.net : other.amountOut)!;
+  if (ours === theirs) return 'gleich viel';
+  const gap = ours > theirs ? ours - theirs : theirs - ours;
+  const word = ours > theirs ? 'mehr' : 'weniger';
+  if (usdOut !== undefined) return `${money(wholeTokens(gap, decimalsOut) * usdOut)} ${word}`;
+  // (nothing is left of the other one after its gas: no share to name)
+  return theirs > 0n ? `${percent((Number(gap) / Number(theirs)) * 100)} ${word}` : '';
+}
+
+/** What a way somebody chose brings less than the one the app would take. */
+export function behindText(chosen: SwapQuote, best: SwapQuote, afterGas: boolean, decimalsOut: number, usdOut: number | undefined): string {
+  const gap = gapText(chosen, best, afterGas, decimalsOut, usdOut);
+  return gap ? ` (${gap} ${gap === 'gleich viel' ? 'wie' : 'als'} ${best.label}${afterGas ? ', nach Gas' : ''})` : '';
+}
+
+/**
+ * Could a token be sold again that one way bought? `own` is the answer of its own pool. A hook can bar the sale in its
+ * pool alone: where another way of the offer brings the token back into money, it can be sold there.
+ */
+export function saleAnywhere(own: SaleResult | undefined, bought: bigint, ways: readonly { bought: bigint; sale?: SaleResult }[]): SaleResult | undefined {
+  if (!own || !isTrap(own)) return own;
+  let best = own.kind === 'sells' ? own : undefined;
+  for (const { bought: there, sale } of ways) {
+    if (sale?.kind !== 'sells') continue;
+    const back = Math.min(1, (sale.back * Number(bought)) / Number(there));
+    if (!best || back > best.back) best = { ...sale, back };
+  }
+  // (another way that gave no answer: nobody knows whether it goes there)
+  return best ?? (own.kind === 'fails' && ways.some(({ sale }) => !sale || sale.kind === 'unknown') ? { ...own, sure: false } : own);
+}
+
+/**
+ * A token nobody can sell again, or only for next to nothing: the app never buys one by itself. (Ink, 31.12.2026: a pool
+ * with 1.9 million $ of trading a day whose hook lets everybody buy at its price and keeps 99.9 % of a sale.)
+ */
+export function isTrap(sale: SaleResult | undefined): boolean {
+  return sale?.kind === 'fails' || (sale?.kind === 'sells' && sale.back < LEAST_BACK);
+}
+
+/** The part of the money lost by buying and selling at once, in whole percent; 100 only where nothing at all comes back. */
+export const lostPercent = (back: number): number => Math.floor((1 - back) * 100);
+
+/** What to say of selling the token bought again; undefined where nothing speaks against it. */
+export function saleWarning(sale: SaleResult, symbol: string): string | undefined {
+  if (sale.kind === 'fails') {
+    return sale.sure
+      ? `${symbol} ließ sich in der Probe an der Chain nach dem Kauf nicht wieder verkaufen, auch eine Stunde später nicht (${sale.reason}). Das ist sehr wahrscheinlich eine Falle: Dein Geld wäre weg.`
+      : `${symbol} ließ sich in der Probe an der Chain gleich nach dem Kauf nicht wieder verkaufen (${sale.reason}). Manche Token sperren das nur für kurze Zeit, bei einer Falle geht es nie.`;
+  }
+  if (sale.kind !== 'sells') return undefined;
+  if (isTrap(sale)) return `Verkaufst du ${symbol} gleich wieder, sind ${lostPercent(sale.back)} % deines Geldes weg. So war es in der Probe an der Chain. Das ist sehr wahrscheinlich eine Falle.`;
+  if (1 - sale.back > ROUND_TRIP_LOSS) return `Kaufen und gleich wieder verkaufen kostet bei ${symbol} zusammen etwa ${Math.round((1 - sale.back) * 100)} % (Gebühren, Hook und was der Token selbst einbehält).`;
+  return sale.later ? `${symbol} lässt sich direkt nach dem Kauf nicht verkaufen, eine Stunde später ging es in der Probe an der Chain.` : undefined;
 }
 
 /** The share an amount brings less than its smaller part's rate promises (0 where it brings as much or more). */

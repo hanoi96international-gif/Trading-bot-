@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { symbolOn } from '../src/buyable.ts';
 import { finderPools } from '../src/pools.ts';
 import type { YieldPool } from '../src/pools.ts';
-import { RWA_ISSUERS, RWA_NETWORKS, RWA_TOKENS, inRwaGroup, rankRwa, rwaLogoUrl, rwaTokenAt } from '../src/rwa.ts';
+import { geckoNetwork } from '../src/gecko-networks.ts';
+import { RWA_ISSUERS, RWA_TOKENS, inRwaGroup, rankRwa, rwaLogoUrl, rwaTokenAt } from '../src/rwa.ts';
 import { SOLANA_STOCKS } from '../src/solana-list-data.ts';
 import { assetLogoUrl, foundCoinbaseToken, solanaStock, stockName, stockTicker, stockTokenAt, stockTokens } from '../src/stock-tokens.ts';
 
@@ -43,7 +44,7 @@ test('the tokenized stocks: one entry per issuer and company, with all of its ch
     assert.ok(inRwaGroup(token, 'stocks'), `${token.id}: Gruppe Aktien`);
     token.chains.forEach((chain, index) => {
       assert.match(chain.address, /^0x[0-9a-f]{40}$/);
-      assert.ok(RWA_NETWORKS[chain.chainId], `${token.id}: Chain ${chain.chainId}`);
+      assert.ok(geckoNetwork(chain.chainId), `${token.id}: Chain ${chain.chainId}`);
       assert.equal(rwaTokenAt(chain.chainId, chain.address), undefined, `${token.id} steht schon im Katalog`);
       if (index) assert.ok(token.chains[index - 1]!.liquidityUsd >= chain.liquidityUsd);
       assert.ok(!places.has(`${chain.chainId}:${chain.address}`), `${token.id}: Adresse doppelt`);

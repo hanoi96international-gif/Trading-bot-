@@ -1,0 +1,22 @@
+[
+ [
+  "Alte Ablehnung bleibt",
+  "refused !== 'anderer DEX' || isSame(key.split(':')[0]!)",
+  "true"
+ ],
+ [
+  "Alles wird vergessen",
+  "refused !== 'anderer DEX' || isSame(key.split(':')[0]!)",
+  "isSame(key.split(':')[0]!)"
+ ],
+ [
+  "Nie vergleichbar",
+  "was[chainId] === dexesOn(chainId)",
+  "false"
+ ],
+ [
+  "Nur die Namen",
+  "return contracts ? [`${dex} ${contracts.positionManager.toLowerCase()}`] : [];",
+  "return contracts ? [dex] : [];"
+ ]
+]

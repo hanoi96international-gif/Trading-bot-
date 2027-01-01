@@ -1,0 +1,105 @@
+{
+ "data": [
+  {
+   "id": "arbitrum_0xf748b0d530842a820cada3feb7e006108810949e6fd2124e15b4be2e26e22e8b",
+   "type": "pool",
+   "attributes": {
+    "base_token_price_usd": "0.999960295678649",
+    "base_token_price_native_currency": "0.000607956210627891",
+    "quote_token_price_usd": "1.05785934467942",
+    "quote_token_price_native_currency": "0.000643157694708394",
+    "base_token_price_quote_token": "0.9452677246",
+    "quote_token_price_base_token": "1.0579013479",
+    "address": "0xf748b0d530842a820cada3feb7e006108810949e6fd2124e15b4be2e26e22e8b",
+    "name": "USDG / syrupUSDG 0.08%",
+    "pool_name": "USDG / syrupUSDG",
+    "pool_fee_percentage": "0.08",
+    "pool_created_at": "2026-10-02T19:27:16Z",
+    "fdv_usd": "74088851.4866663",
+    "market_cap_usd": "2541695541.81112",
+    "price_change_percentage": {
+     "m5": "0",
+     "m15": "0",
+     "m30": "0",
+     "h1": "0",
+     "h6": "0",
+     "h24": "0"
+    },
+    "transactions": {
+     "m5": {
+      "buys": 0,
+      "sells": 0,
+      "buyers": 0,
+      "sellers": 0,
+      "unique_traders": 0
+     },
+     "m15": {
+      "buys": 0,
+      "sells": 0,
+      "buyers": 0,
+      "sellers": 0,
+      "unique_traders": 0
+     },
+     "m30": {
+      "buys": 0,
+      "sells": 0,
+      "buyers": 0,
+      "sellers": 0,
+      "unique_traders": 0
+     },
+     "h1": {
+      "buys": 0,
+      "sells": 0,
+      "buyers": 0,
+      "sellers": 0,
+      "unique_traders": 0
+     },
+     "h6": {
+      "buys": 0,
+      "sells": 0,
+      "buyers": 0,
+      "sellers": 0,
+      "unique_traders": 0
+     },
+     "h24": {
+      "buys": 0,
+      "sells": 1,
+      "buyers": 0,
+      "sellers": 1,
+      "unique_traders": 1
+     }
+    },
+    "volume_usd": {
+     "m5": "0.0",
+     "m15": "0.0",
+     "m30": "0.0",
+     "h1": "0.0",
+     "h6": "0.0",
+     "h24": "36750.1504218347"
+    },
+    "reserve_in_usd": "958766.9417",
+    "locked_liquidity_percentage": null
+   },
+   "relationships": {
+    "base_token": {
+     "data": {
+      "id": "arbitrum_0x004b506865409877c9fa29bfb1eba929984b9bbc",
+      "type": "token"
+     }
+    },
+    "quote_token": {
+     "data": {
+      "id": "arbitrum_0xe1b0dc5a21b10f1634fbfbe9976fba2ee2e1c762",
+      "type": "token"
+     }
+    },
+    "dex": {
+     "data": {
+      "id": "uniswap-v4-arbitrum",
+      "type": "dex"
+     }
+    }
+   }
+  }
+ ]
+}

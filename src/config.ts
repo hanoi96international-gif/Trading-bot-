@@ -122,6 +122,12 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     'supernova-cl',
     'nest-cl',
     'alandale',
+    'community-v3',
+    'agni',
+    'aerodrome',
+    'aerodrome-2',
+    'aerodrome-3',
+    'velodrome',
     'up',
     'fables',
   ];

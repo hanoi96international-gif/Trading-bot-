@@ -5,7 +5,7 @@ import { AbiCoder, Interface, type Provider, ZeroAddress, getAddress, id, makeEr
 import { dexContracts, DEX_IDS } from '../src/dexes.ts';
 import { isV3Style } from '../src/dex-adapter.ts';
 import { contractSaysNo } from '../src/apr.ts';
-import { type KeptVerdict, PoolVerifier, guessV4Key, keptVerdict, verdictCounts } from '../src/pool-verify.ts';
+import { type KeptVerdict, PoolVerifier, dexesOn, guessV4Key, keptVerdict, lastVerdicts, verdictCounts } from '../src/pool-verify.ts';
 import { pairKey, poolIdOf } from '../src/uniswap-v4.ts';
 
 const INK = '57073';
@@ -74,6 +74,22 @@ test('verify: every other pool is refused with its reason, a silent node is no v
   assert.equal(await why(DEAD), 'stumm');
 });
 
+test('verify: a V4 pool with the chain\'s own coin is refused on Arc, where nothing wraps it, and nowhere else', async () => {
+  const BTC = at('8');
+  const v4 = new Interface(['function poolKeys(bytes25) view returns (address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks)']);
+  const verdict = async (chainId: string, coin: string) => {
+    const key = { currency0: coin, currency1: BTC, fee: 500, tickSpacing: 10, hooks: ZeroAddress };
+    const node = { call: async ({ data }: { data: string }) => {
+      if (v4.parseTransaction({ data })?.name === 'poolKeys') return v4.encodeFunctionResult('poolKeys', [key.currency0, key.currency1, key.fee, key.tickSpacing, key.hooks]);
+      throw nodeError('execution reverted');
+    }, resolveName: async (name: string) => name } as unknown as Provider;
+    return new PoolVerifier(() => node).verify(chainId, poolIdOf(key));
+  };
+  assert.deepEqual(await verdict('5042', ZeroAddress), { refused: 'andere Bauart', detail: 'die eigene Münze der Chain' });
+  assert.equal((await verdict('5042', '0x3600000000000000000000000000000000000000')).pool?.dex, 'uniswap-v4', 'mit dem Token USDC geht er');
+  assert.equal((await verdict(INK, ZeroAddress)).pool?.dex, 'uniswap-v4', 'ETH lässt sich einwickeln');
+});
+
 /** The way ethers hands on an error answer of the node to an eth_call: always as CALL_EXCEPTION. */
 const nodeError = (message: string, data: string | null = null) =>
   makeError('missing revert data', 'CALL_EXCEPTION', { action: 'call', data, reason: null, transaction: { to: null, data: '0x' }, invocation: null, revert: null, info: { error: { code: -32016, message } } } as never);
@@ -94,6 +110,23 @@ test('verify: a busy node is no verdict, although ethers reports it like a contr
   for (const words of ['execution reverted', 'invalid opcode: INVALID', 'out of gas', 'EVM error: StackUnderflow', 'OutOfGas']) assert.equal(contractSaysNo(nodeError(words)), true, words);
   assert.equal(contractSaysNo(nodeError('whatever', '0x08c379a0')), true, 'mit den Daten eines Reverts');
   assert.equal(contractSaysNo(makeError('HTTP 503', 'SERVER_ERROR', { request: 'x' } as never)), false);
+});
+
+test('verify: "another DEX" is forgotten where the app knows other DEXes since', () => {
+  // (31.12.2026: CommunityV3 was built in, its 66 pools with 19.7 million $ stayed out on the word of an earlier run)
+  const checked: Record<string, KeptVerdict> = {
+    '1:0xa': { at: 5, refused: 'anderer DEX', twice: true },
+    '1:0xb': { at: 5, refused: 'V2' },
+    '1:0xc': { at: 5, pool: { chainId: '1', address: '0xc', dex: 'uniswap-v3', fee: 500, tokens: ['0x1', '0x2'] } },
+    '8453:0xd': { at: 5, refused: 'anderer DEX', twice: true },
+  };
+  const now = { '1': dexesOn('1'), '8453': dexesOn('8453') };
+  assert.deepEqual(lastVerdicts(checked, now), checked);
+  assert.deepEqual(Object.keys(lastVerdicts(checked, { ...now, '1': now['1'].replace(/community-v3 0x[0-9a-f]{40}, /, '') })), ['1:0xb', '1:0xc', '8453:0xd']);
+  assert.deepEqual(Object.keys(lastVerdicts(checked, {})), ['1:0xb', '1:0xc'], 'der erste Lauf mit dieser Regel');
+  // what is remembered: each DEX with its contracts, so also a DEX that moved to new ones
+  assert.match(now['1'], /community-v3 0x[0-9a-f]{40}, .*uniswap-v4 0x[0-9a-f]{40}/);
+  assert.notEqual(now['1'], now['8453']);
 });
 
 test('verify: a refusal counts for long only once a second run got it too', () => {
@@ -149,6 +182,13 @@ test('verify: a pool id Uniswap V4 has no pool of belongs to another DEX', async
   const verifier = new PoolVerifier(() => node);
   assert.equal((await verifier.verify(INK, calamari)).refused, 'anderer DEX');
   assert.equal((await verifier.verify(INK, unknown)).refused, 'Schlüssel unbekannt');
+  // whoever may know the key hears what the source says of the pool; a key that is another pool's does not count
+  const asked: unknown[][] = [];
+  const wrong = pairKey(ZeroAddress, v4.stateView!, 500, 10, ZeroAddress);
+  const helped = new PoolVerifier(() => node, async (...said) => (asked.push(said), wrong));
+  assert.equal((await helped.verify(INK, unknown, [ZeroAddress, v4.stateView!], 1_798_387_239_000)).refused, 'Schlüssel unbekannt');
+  assert.equal((await helped.verify(INK, calamari, undefined, 1)).refused, 'anderer DEX');
+  assert.deepEqual(asked, [[INK, unknown, [ZeroAddress, v4.stateView!], 1_798_387_239_000]]);
 });
 
 test('verify: the key of a V4 pool is guessed from its tokens and proves itself by its hash', () => {

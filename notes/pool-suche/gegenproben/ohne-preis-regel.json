@@ -1,0 +1,5 @@
+[
+ ["Ohne Preis zaehlt doch", "return !priceUsd ||", "return"],
+ ["Geld allein entscheidet", "return !priceUsd ||", "return !liquidity ||"],
+ ["Bester Pool ohne Preis", "      !isUnpriced(pool) &&\n", ""]
+]

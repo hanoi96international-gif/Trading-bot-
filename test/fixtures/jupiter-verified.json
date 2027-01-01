@@ -1,0 +1,194 @@
+{
+ "_": "Echte Antworten vom 31.12.2026: lite-api.jup.ag/tokens/v2/tag?query=verified (acht von 3.880 Einträgen, ohne die Felder, die niemand liest) und api.dexscreener.com/tokens/v1/solana/…",
+ "verified": [
+  {
+   "id": "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",
+   "name": "SP500 xStock",
+   "symbol": "SPYx",
+   "icon": "https://static.datapi.jup.ag/token-icons/4d04cfdd8396f0c9274d49f135a458b7d4726cc098e3fc69bb3b4124eb24a2f2.webp",
+   "decimals": 8,
+   "tags": [
+    "verified",
+    "xstocks",
+    "stocks",
+    "rwa",
+    "moonshot-verified",
+    "token-2022"
+   ],
+   "liquidity": 2662983.716050486,
+   "mcap": 70041371.2044576
+  },
+  {
+   "id": "bbahNA5vT9WJeYft8tALrH1LXWffjwqVoUbqYa1ondo",
+   "name": "Alphabet Class A (Ondo Tokenized)",
+   "symbol": "GOOGLon",
+   "icon": "https://static.datapi.jup.ag/token-icons/fcd2416db9790974cd819a6e1334d32a6890e2d619f6b937372e138e31f59fd7.webp",
+   "decimals": 9,
+   "tags": [
+    "stocks",
+    "rwa",
+    "ondo",
+    "token-2022",
+    "verified"
+   ],
+   "mcap": 694772.3611170703
+  },
+  {
+   "id": "Xswbpc8UqU6e1j9QZEWCjBMjyvz4twqD7PCy6j2e7jj",
+   "name": "Sandisk Corporation xStock",
+   "symbol": "SNDKx",
+   "icon": "https://static.datapi.jup.ag/token-icons/0e60d4195670932d488cf24b20fb09dcc83f12462f7e3cd892035f0c855be70b.webp",
+   "decimals": 8,
+   "tags": [
+    "verified",
+    "stocks",
+    "rwa",
+    "xstocks",
+    "token-2022"
+   ],
+   "liquidity": 444.7178239552919,
+   "mcap": 28735065.717675112
+  },
+  {
+   "id": "XsHtf5RpxsQ7jeJ9ivNewouZKJHbPxhPoEy6yYvULr7",
+   "name": "Abbott xStock",
+   "symbol": "ABTx",
+   "icon": "https://xstocks-metadata.backed.fi/logos/tokens/ABTx.png",
+   "decimals": 8,
+   "tags": [
+    "token-2022",
+    "verified",
+    "xstocks",
+    "stocks",
+    "rwa",
+    "equities"
+   ],
+   "liquidity": 730.9410389566315,
+   "mcap": 16019561.454738852
+  },
+  {
+   "id": "AymATz4TCL9sWNEEV9Kvyz45CHVhDZ6kUgjTJPzLpU9P",
+   "name": "Tether Gold",
+   "symbol": "XAUt0",
+   "icon": "https://static.datapi.jup.ag/token-icons/a6a1454064e64f34824eec710948bb1fcc62b962b81fdae7804d08c55b6038bf.webp",
+   "decimals": 6,
+   "tags": [
+    "verified",
+    "rwa",
+    "commodities"
+   ],
+   "liquidity": 229046.19330471708,
+   "mcap": 8247055.46895136
+  },
+  {
+   "id": "Hyhxfb6riaqCV333GynmnCXCEQK3goTznFj7k4dSHFT",
+   "name": "Shift Semiconductor 3x Long",
+   "symbol": "SOX3L",
+   "icon": "https://static.datapi.jup.ag/token-icons/6c6805ae6f26c16cbd77cf644423e42d017f90d411d786d5ff46daf6fa306f27.webp",
+   "decimals": 8,
+   "tags": [
+    "verified",
+    "stocks",
+    "shift",
+    "rwa",
+    "token-2022"
+   ],
+   "liquidity": 5.552271784998853,
+   "mcap": 143805.85281314646
+  },
+  {
+   "id": "PrekqLJvJ3qVdXmBGDiexvwUTF4rLFDa6HWS4HJbw9S",
+   "name": "Neuralink PreStocks",
+   "symbol": "NEURALINK",
+   "icon": "https://static.datapi.jup.ag/token-icons/aad23409e18545f843dd9c36cfcf26b945e9f0bc0a5e1171ffbdb2fc7a3ce7ea.webp",
+   "decimals": 9,
+   "tags": [
+    "token-2022",
+    "verified",
+    "stocks",
+    "rwa",
+    "prestocks"
+   ],
+   "liquidity": 297083.20632683125,
+   "mcap": 875012.2175804882
+  },
+  {
+   "id": "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn",
+   "name": "Jito Staked SOL",
+   "symbol": "JitoSOL",
+   "icon": "https://static.datapi.jup.ag/token-icons/86932ec91f48cf380c8b694112b68ec9c18528deecfb82b11a88dadd927c2c6e.webp",
+   "decimals": 9,
+   "tags": [
+    "community",
+    "lst",
+    "original-lst",
+    "strict",
+    "verified"
+   ],
+   "liquidity": 594166874.350217,
+   "mcap": 594166874.350217
+  }
+ ],
+ "pairs": [
+  {
+   "chainId": "solana",
+   "dexId": "meteora",
+   "pairAddress": "2YAewxH8qce5g7Z6F139LcurXZDEFbWi56NFJjSKXzWS",
+   "baseToken": {
+    "address": "bbahNA5vT9WJeYft8tALrH1LXWffjwqVoUbqYa1ondo",
+    "name": "Alphabet Class A (Ondo Tokenized)",
+    "symbol": "GOOGLon"
+   },
+   "quoteToken": {
+    "address": "XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN",
+    "name": "Alphabet xStock",
+    "symbol": "GOOGLx"
+   },
+   "liquidity": {
+    "base": 3.7513,
+    "quote": 4.3896,
+    "usd": 2323.28
+   }
+  },
+  {
+   "chainId": "solana",
+   "dexId": "raydium",
+   "pairAddress": "8i7eHkYWCT6drxktZVSbJYHgbFjeYyz1q9mJRkvSokMQ",
+   "baseToken": {
+    "address": "Xswbpc8UqU6e1j9QZEWCjBMjyvz4twqD7PCy6j2e7jj",
+    "name": "Sandisk Corporation xStock",
+    "symbol": "SNDKx"
+   },
+   "quoteToken": {
+    "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "name": "USD Coin",
+    "symbol": "USDC"
+   },
+   "liquidity": {
+    "base": 19.3701,
+    "quote": 74.5783,
+    "usd": 13456.34
+   }
+  },
+  {
+   "chainId": "solana",
+   "dexId": "raydium",
+   "pairAddress": "8YQvLk8cuMuaQHGnkQfB7UyG6xYGJyDueFRmfjs9m3Qw",
+   "baseToken": {
+    "address": "XsHtf5RpxsQ7jeJ9ivNewouZKJHbPxhPoEy6yYvULr7",
+    "name": "Abbott xStock",
+    "symbol": "ABTx"
+   },
+   "quoteToken": {
+    "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "name": "USD Coin",
+    "symbol": "USDC"
+   },
+   "liquidity": {
+    "base": 11.746,
+    "quote": 651.6937,
+    "usd": 1988.61
+   }
+  }
+ ]
+}

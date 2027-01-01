@@ -114,6 +114,14 @@ test('volatility of a pool pair from Hyperliquid: one request per coin an hour, 
   assert.equal(await vol.of('USDC', 'USDT'), STABLE_PAIR_VOLATILITY);
   assert.equal(await vol.of('WETH', 'UNKNOWNX'), undefined);
   assert.equal(await vol.of('WETH', 'ETH'), 0);
+  // currencies: no exchange the app reads has them, their usual move of a year is known; the livelier of two tells
+  assert.equal(await vol.of('ZCHF', 'USDC'), 0.07);
+  assert.equal(await vol.of('USDC', 'EURC'), 0.054);
+  assert.equal(await vol.of('EURC', 'BRZ'), 0.174);
+  assert.equal(await vol.of('ZCHF', 'VCHF'), STABLE_PAIR_VOLATILITY);
+  assert.equal(await vol.of('USDC', 'WARS'), undefined, 'der argentinische Peso: nicht gemessen');
+  assert.equal(await vol.of('WETH', 'ZCHF'), undefined, 'gegen Krypto sagt die Währung allein nichts');
+  assert.deepEqual(asked, ['ETH', 'BTC']);
 });
 
 test('what a range earns depends on how the position earns', () => {

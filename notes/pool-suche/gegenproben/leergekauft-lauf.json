@@ -1,0 +1,12 @@
+[
+ [
+  "Was hinter dem Preis steht, zählt mit",
+  "(slot0 ?? 0n) & ((1n << 160n) - 1n)",
+  "(slot0 ?? 0n)"
+ ],
+ [
+  "Leer gekaufte Pools zählen",
+  "atScaleEnd(rootIn(slot0))",
+  "false"
+ ]
+]

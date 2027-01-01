@@ -1,0 +1,10 @@
+[
+["nicht geschrieben", "...(directory.blanks?.length ? { blanks: [...directory.blanks].sort() } : {})", "...{}"],
+["leer geschrieben", "...(directory.blanks?.length ? { blanks:", "...(directory.blanks ? { blanks:"],
+["nicht gelesen", "blanks: packed.blanks.filter((key) => typeof key === 'string' && BLANK.test(key))", "blanks: []"],
+["ungeprüft gelesen", "packed.blanks.filter((key) => typeof key === 'string' && BLANK.test(key))", "packed.blanks"],
+["die Reihenfolge der Token zählt", "pool.tokens.map((token) => token.toLowerCase()).sort().join('|')", "pool.tokens.map((token) => token.toLowerCase()).join('|')"],
+["Tick-Abstand vergessen", "${keyedByTickSpacing(pool.bot) ? pool.tickSpacing : onePoolPerPair(pool.bot)", "${onePoolPerPair(pool.bot)"],
+["Gebühren-Pool vergessen", "onePoolPerPair(pool.bot) ? (pool.feePool ? 1 : 0) : pool.fee", "onePoolPerPair(pool.bot) ? 0 : pool.fee"],
+["ein Pool je Paar vergessen", ": onePoolPerPair(pool.bot) ? (pool.feePool ? 1 : 0) : pool.fee", ": pool.fee"]
+]

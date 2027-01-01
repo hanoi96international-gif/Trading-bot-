@@ -2,9 +2,10 @@
 // buttons; adding by address or by searching the wallet) and the dialogs to open a position in a pool of Orca or
 // Raydium (from the ETF tab: "Pools auf Solana").
 import type { FinderPool, SolanaPoolRef } from '../pools.ts';
-import { emptiedWarning, isOffMarket, offMarketWarning } from '../pool-health.ts';
+import { type PoolDoubt, emptiedWarning, offMarketText } from '../pool-health.ts';
+import { DEPOSIT_LOSS, PRICE_LOSS } from '../price-trust.ts';
 import { formatUnits } from 'ethers';
-import { NATIVE_SOL, WSOL_MINT } from '../solana/programs.ts';
+import { NATIVE_SOL, SOLANA_DOLLARS, WSOL_MINT } from '../solana/programs.ts';
 import { knownPair } from '../state.ts';
 import { type Child, amount as amountText, clear, clock, compactUsd, dateTime, dotted, h, money, num, numInput, parseNumber, percent, price as priceText, relative, shortAddress, time } from './dom.ts';
 import { typedValue } from '../numbers.ts';
@@ -54,13 +55,12 @@ import {
   type SolanaPositions,
   type SolanaSlot,
   type TokenSide,
-  SOLANA_DOLLARS,
   SOLANA_USDC,
   rangeOf,
   solanaPoolRef,
 } from './solana-positions.ts';
 import { switchRow } from './rows.ts';
-import { transferFeeBox, transferFeeStrip, uncheckedText } from './hook-fee-ui.ts';
+import { doubtLine, transferFeeBox, transferFeeStrip, uncheckedText } from './hook-fee-ui.ts';
 import { AUTO_RANGE_WIDTHS } from '../range-economics.ts';
 import { gainLine, resultBox } from './result-ui.ts';
 import type { SolanaRangeTable } from './solana-market.ts';
@@ -307,8 +307,13 @@ export class SolanaPositionsView {
   private buttons(slot: SolanaSlot, live: SolanaPositionView | undefined): HTMLElement[] {
     if (slot.job && slot.retryAt) return [opButton('resume-position', 'Jetzt weiter', () => this.hooks.positions.resume(slot.id), true)];
     if (!live || slot.job || live.position!.liquidity === 0n) return [];
-    if (!live.inRange && slot.mode !== 'automatisch') return [opButton('rebalance-now', 'Neu aufstellen', () => this.rebalanceDialog(slot), true)];
+    if (this.waitsForUser(slot, live)) return [opButton('rebalance-now', 'Neu aufstellen', () => this.rebalanceDialog(slot), true)];
     return [opButton('claim-position', 'Abholen', () => this.claimDialog(live)), opButton('increase-position', 'Erhöhen', () => this.increaseDialog(live))];
+  }
+
+  /** Out of range, and the bot does not put it up anew by itself: switched off, only watching, or the pool's price is in doubt. */
+  private waitsForUser(slot: SolanaSlot, live: SolanaPositionView): boolean {
+    return !live.inRange && (slot.mode !== 'automatisch' || this.hooks.positions.holdOf(slot.id) === 'price');
   }
 
   /** Behind "Mehr": the result in its parts, the mode, what it earns, all settings and actions. */
@@ -318,7 +323,7 @@ export class SolanaPositionsView {
     const live = view?.position && !view.notOwned ? view : undefined;
     const idle = live && !slot.job;
     const held = idle && live.position!.liquidity > 0n;
-    const outside = held && !live.inRange && slot.mode !== 'automatisch';
+    const outside = held && this.waitsForUser(slot, live);
     const gone = positions.isGone(slot);
     return [
       idle
@@ -518,7 +523,9 @@ export class SolanaPositionsView {
         ? `Außerhalb seit ${time(slot.outSince)}. Tageslimit erreicht (${positions.rebalancesToday(slot)} Rebalances in 24 h): der Bot wartet. Höher stellen: Optionen → „Bot und Telegram“.`
         : hold === 'guard'
           ? `Außerhalb seit ${time(slot.outSince)}. Der Positions-Schutz prüft gerade, ob er die Position auflöst.`
-          : `Außerhalb seit ${time(slot.outSince)}; nach ${waitText(slot.waitSeconds)} stellt der Bot sie neu auf.`,
+          : hold === 'price'
+            ? `Außerhalb seit ${time(slot.outSince)}. Der Bot wartet: ${slot.doubt?.text}. ${PRICE_LOSS}.`
+            : `Außerhalb seit ${time(slot.outSince)}; nach ${waitText(slot.waitSeconds)} stellt der Bot sie neu auf.`,
     );
   }
 
@@ -616,12 +623,24 @@ export class SolanaPositionsView {
     );
   }
 
+  /** In a question about a position: its pool's price is off the market right now (said as soon as that is read). */
+  private offMarketNote(slot: SolanaSlot, loss: string): HTMLElement {
+    const note = h('div', { class: 'off-market' });
+    const show = (text: string) => note.replaceChildren(h('p', { class: 'warning small' }, `⚠ ${text}. ${loss}`));
+    if (this.hooks.positions.holdOf(slot.id) === 'price' && slot.doubt?.text) show(slot.doubt.text);
+    void this.hooks.positions.offMarket(slot.id).then((gap) => {
+      if (gap !== undefined) show(offMarketText(gap));
+    }, () => undefined);
+    return note;
+  }
+
   private rebalanceDialog(slot: SolanaSlot): void {
     this.hooks.openDialog(
       'Jetzt neu aufstellen?',
       [
         h('p', {}, `Der Bot zieht alles ab, tauscht ins Verhältnis einer neuen Range (${this.rangeText(slot)}) und zahlt wieder ein, auch wenn die Position gerade im Bereich ist.`),
         h('p', { class: 'small muted' }, slot.dex !== 'orca' ? `Bei ${DEX_NAMES[slot.dex]} entsteht dabei eine neue Position${slot.dex === 'raydium' ? ' (neues NFT)' : ''}.` : 'Bei Orca bleibt die Position (dasselbe NFT), nur ihre Range ändert sich.'),
+        this.offMarketNote(slot, `${PRICE_LOSS}.`),
       ],
       'Neu aufstellen',
       () => {
@@ -1008,16 +1027,14 @@ export class SolanaPositionsView {
       this.searching = true;
       this.hooks.toast('Suche Positionen der Solana-Wallet …');
       try {
-        const found = await positions.discover();
-        const added: string[] = [];
-        for (const entry of found) {
-          try {
-            added.push(positions.label(await positions.add(entry)));
-          } catch (error) {
-            this.hooks.toast(this.hooks.errorText(error), true);
-          }
-        }
-        this.hooks.toast(added.length ? `Gefunden und hinzugefügt (Nur beobachten): ${added.join(', ')}.` : 'Keine weitere Position von Orca, Raydium oder Meteora in der Wallet.');
+        const { added, gone, problems, failed, partial } = await positions.compare(true);
+        for (const problem of problems) this.hooks.toast(problem, true);
+        if (added.length) this.hooks.toast(`Gefunden und hinzugefügt (Nur beobachten): ${added.join(', ')}.`);
+        else if (gone.length) this.hooks.toast(`Nicht mehr da, aus der App genommen: ${gone.join(', ')}.`);
+        // (what could not be asked is not "none")
+        else if (failed) this.hooks.toast('Weder ein Solana-Knoten noch Jupiter liefern gerade alle Token-Konten und Transaktionen der Wallet. Füge die Position über ihre Adresse hinzu (auf orca.so, raydium.io bzw. app.meteora.ag unter der Position) oder such später noch einmal.', true);
+        else if (partial) this.hooks.toast('Noch keine weitere Position gefunden. Die Wallet hat viele Transaktionen: Die Suche nach Meteora-Positionen geht in einer Minute von selbst weiter.');
+        else if (!problems.length) this.hooks.toast('Keine weitere Position von Orca, Raydium oder Meteora in der Wallet.');
       } catch (error) {
         this.hooks.toast(this.hooks.errorText(error), true);
       } finally {
@@ -1036,21 +1053,30 @@ export class SolanaPositionsView {
 
   // ---------------------------------------------------------------- opening a position
 
-  /** Pools of a token on Raydium and Orca, each with "Anlegen". */
+  /** The first pools of a list, and a button for the next ones. */
+  private poolRows(pools: readonly SolanaPoolOffer[], step: number, row = (pool: SolanaPoolOffer) => this.poolRow(pool)): HTMLElement[] {
+    const rest = pools.slice(step);
+    if (!rest.length) return pools.map(row);
+    const more = h('button', { type: 'button', class: 'secondary more-pools', onclick: () => more.replaceWith(...this.poolRows(rest, step, row)) }, `Mehr anzeigen (${num(rest.length, 0)} weitere)`);
+    return [...pools.slice(0, step).map(row), more];
+  }
+
+  /** Pools of a token on Orca, Raydium and Meteora, each with "Anlegen". */
   poolsDialog(mint: string, symbol: string): void {
     if (!this.hooks.hasWallet()) {
       this.hooks.setupWallet();
       return;
     }
-    const list = h('div', { class: 'solana-pools' }, h('p', { class: 'small muted' }, 'Lese Pools von Raydium und Orca …'));
+    const list = h('div', { class: 'solana-pools' }, h('p', { class: 'small muted' }, 'Lese Pools von Orca, Raydium und Meteora …'));
     this.hooks.openDialog(`${symbol}: Pools auf Solana`, [list], 'Schließen', () => true, undefined, '');
     this.hooks.positions
       .poolsFor(mint)
-      .then((pools) => {
+      .then(({ pools, silent }) => {
+        const names = (dexes: readonly SolanaDex[]) => dexes.map((dex) => DEX_NAMES[dex]);
+        const answered = names((Object.keys(DEX_NAMES) as SolanaDex[]).filter((dex) => !silent.includes(dex)));
         list.replaceChildren(
-          ...(pools.length
-            ? pools.slice(0, 12).map((pool) => this.poolRow(pool))
-            : [h('p', { class: 'small muted' }, 'Kein Pool mit mindestens 1.000 $ Liquidität bei Raydium oder Orca.')]),
+          ...(silent.length ? [h('p', { class: 'small warning' }, `${names(silent).join(' und ')} ${silent.length > 1 ? 'antworten' : 'antwortet'} gerade nicht: Diese Pools fehlen hier.`)] : []),
+          ...(pools.length ? this.poolRows(pools, 12) : [h('p', { class: 'small muted' }, `Kein Pool mit mindestens 1.000 $ Liquidität bei ${answered.join(', ').replace(/, ([^,]*)$/, ' oder $1')}.`)]),
         );
       })
       .catch((error: unknown) => {
@@ -1099,7 +1125,7 @@ export class SolanaPositionsView {
                       ? 'Das ist der Pool aus dem Pool-Finder.'
                       : 'Der erste ist der Pool aus dem Pool-Finder; die anderen sind weitere Pools des Paars.',
                 ),
-                ...pools.slice(0, 8).map((pool) => this.poolRow(pool, pool.wanted ? { expectedApr: pair.expectedApr, countedUsd: pair.countedUsd } : undefined)),
+                ...this.poolRows(pools, 8, (pool) => this.poolRow(pool, pool.wanted ? { expectedApr: pair.expectedApr, countedUsd: pair.countedUsd } : undefined)),
               ]
             : [h('p', { class: 'small muted' }, `Kein Pool des Paars mit mindestens 1.000 $ Liquidität bei ${DEX_NAMES[pair.dex]}.`)]),
         );
@@ -1214,6 +1240,7 @@ export class SolanaPositionsView {
         worth,
         h('p', { class: 'small muted' }, 'Ein Token reicht: Der Bot tauscht den passenden Teil ins Verhältnis der Range und zahlt in dieselbe Position ein. Was nicht hineinpasst, bleibt im Wallet.'),
         view.inRange ? null : h('p', { class: 'small warning' }, 'Der Preis liegt außerhalb der Range: Die Position nimmt gerade nur einen der beiden Token.'),
+        this.offMarketNote(view.slot, DEPOSIT_LOSS),
         message,
       ],
       'Erhöhen',
@@ -1481,22 +1508,22 @@ export class SolanaPositionsView {
 
     const auto = h('input', { type: 'checkbox', 'aria-label': 'Automatisch rebalancen' });
     // the money goes in right after "Anlegen" (no second look as on the EVM chains): the pool's price is compared with
-    // the market's first, and one that is off needs a second tap
+    // the market's first, and one that is off, or that nobody can compare, needs a second tap
     const emptied = emptiedWarning(heldUsd(pool), card?.countedUsd);
     const health = h('div', { class: 'pool-health' }, emptied ? h('p', { class: 'small warning' }, `⚠ ${emptied}`) : null);
     const taken = h('div', { class: 'hook-fee-place' });
     let checking = true;
-    let offMarket: string | undefined;
+    let doubtful = false;
     let warned = false;
     void positions
-      .marketGap(pool.dex, pool.address)
-      .catch(() => undefined)
-      .then((gap) => {
+      .priceDoubt(pool.dex, pool.address, pool.feeRate)
+      .catch((): Pick<PoolDoubt, 'warning' | 'alone'> => ({ warning: 'Der Preis im Pool ließ sich gerade nicht mit dem Markt vergleichen. Vergleich ihn vorher mit dem Kurs auf einer anderen Seite.' }))
+      .then((doubt) => {
         checking = false;
         if (message.textContent === PRICE_CHECK) message.textContent = '';
-        if (!isOffMarket(gap, pool.feeRate)) return;
-        offMarket = offMarketWarning(gap!);
-        health.appendChild(h('p', { class: 'small warning' }, `⚠ ${offMarket}`));
+        if (!doubt) return;
+        doubtful = !doubt.alone;
+        health.appendChild(doubtLine(doubt));
       });
     void positions
       .askUnchecked([pool.mintA, pool.mintB])
@@ -1505,6 +1532,10 @@ export class SolanaPositionsView {
         const say = (text: string) => health.appendChild(h('p', { class: 'small warning pool-unchecked' }, `⚠ ${text}`));
         if (unchecked.length) say(`${uncheckedText(names(unchecked), true)} Vergleiche vorher die Adresse.`);
         if (silent.length) say(`Jupiter antwortet gerade nicht: Ob ${names(silent).join(' und ')} geprüft ${silent.length > 1 ? 'sind' : 'ist'}, ist offen.`);
+        if (!pool.unrated) return;
+        const why = 'Orca zeigt bei diesem Pool eine Warnung, weil es einen der beiden Token selbst nicht eingestuft hat.';
+        if (unchecked.length || silent.length) say(why);
+        else health.appendChild(h('p', { class: 'small muted pool-unrated' }, `${why} Jupiter hat beide geprüft.`));
       });
     void positions
       .transferFees(pool.mintA, pool.mintB)
@@ -1549,9 +1580,9 @@ export class SolanaPositionsView {
           message.textContent = PRICE_CHECK;
           return false;
         }
-        if (offMarket && !warned) {
+        if (doubtful && !warned) {
           warned = true;
-          message.textContent = 'Der Preis dieses Pools liegt neben dem Markt (siehe oben). Willst du trotzdem anlegen, tippe noch einmal auf „Anlegen“.';
+          message.textContent = 'Mit dem Preis dieses Pools stimmt etwas nicht, oder er ließ sich nicht prüfen (siehe oben). Willst du trotzdem anlegen, tippe noch einmal auf „Anlegen“.';
           return false;
         }
         this.trade('Solana-Position anlegen', async (progress) => {

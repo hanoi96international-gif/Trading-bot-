@@ -1,57 +1,51 @@
-// Live price, liquidity and volume for what the tab "ETF" shows besides the catalog's EVM tokens (rwa-market.ts):
-// the tokenized stocks on the EVM chains from DexScreener (30 tokens a call, one pool of each; a token whose pool does
-// not count or holds far less than is known of the token is asked for alone, with all of its pools: src/screener.ts;
-// X Layer, which DexScreener does not know, from GeckoTerminal) and everything on Solana, stocks, funds and metals, from
-// Jupiter (100 tokens a call). What the pools on Base hold is read from the chain, where DexScreener often loses count.
-// Read when the tab is shown and kept for an hour, also between starts of the app; what did not answer keeps its
-// numbers of the last reading.
+// The numbers of the tab "ETFs & Aktien": funds, metals, baskets and stocks. On the EVM chains DexScreener names the price
+// and the best pool of each token (30 tokens a call; a token whose pool does not count or holds far less than is known of
+// the token is asked for alone, with all of its pools: src/screener.ts), on X Layer, which it does not know, GeckoTerminal,
+// on Solana Jupiter (100 tokens a call). What the pools on Base hold is read from the chain, where DexScreener often loses
+// count. What lies in all pools of a token together the app's own directory has counted (pool-listing.ts): the money of
+// the best pool stands in for it until that is read.
+// Read when the tab is shown and kept for an hour, also between starts of the app. What did not answer keeps its numbers
+// of the last reading and is asked for again a minute later, by itself.
 // Once a day it also looks for new tokens of Coinbase: they come every few days, faster than the lists of the app, and
 // their addresses follow from a running number (src/coinbase-tokens.ts). Those a DEX trades join the tab.
-// And once a day it asks for the funds, metals and baskets of the catalog that had no pool when it was made: a pool can
-// open any day (on 23.12.2026 five of about 900 had got one, CETES on Base with 92,000 $). The others are read by
-// rwa-market.ts.
+// And once a day, while there is no directory of the day, it asks for the funds, metals and baskets of the catalog that
+// had no pool when it was made: a pool can open any day (on 23.12.2026 five of about 900 had got one, CETES on Base with
+// 92,000 $).
 import { savedPairs } from '../saved.ts';
 import { COINBASE_CHAIN, COINBASE_LAST_NUMBER, coinbaseTokenAddress, newestCoinbaseNumber } from '../coinbase-tokens.ts';
-import { type RwaLive, type RwaToken, RWA_LIVE_MIN_USD, RWA_SOLANA, RWA_TOKENS, parseRwaLive, rwaKey, rwaLiveUrls, rwaTokenAt } from '../rwa.ts';
-import { type PoolSide, bestPools, withReserves } from '../screener.ts';
+import { GECKO_API, geckoNetwork } from '../gecko-networks.ts';
 import { onLearned } from '../learned-tokens.ts';
+import { DEXSCREENER_API, DEXSCREENER_CHAINS } from '../pool-sources.ts';
+import { reasonOf } from '../readable.ts';
+import { type RwaLive, type RwaToken, RWA_SOLANA, RWA_TOKENS, rwaKey, rwaTokenAt, withCounted } from '../rwa.ts';
+import { bestPools, withReserves } from '../screener.ts';
 import { foundCoinbaseToken, stockTokenAt, stockTokens } from '../stock-tokens.ts';
 import { sleep } from '../timers.ts';
-import type { AppPlatform, ApiRequest } from './device.ts';
-import type { HttpResponse } from './platform.ts';
+import type { AppPlatform } from './device.ts';
 
 const STORAGE_KEY = 'stockMarket';
 export const STOCKS_MAX_AGE_MS = 60 * 60_000;
-/** After a reading that brought nothing, the next one waits this long (the tab asks at every drawing). */
+/** What did not answer is asked for again after this long at the earliest (the tab asks at every drawing). */
 const RETRY_AFTER_MS = 60_000;
 const TIMEOUT_MS = 30_000;
-/** Pause between two calls (DexScreener allows 300 a minute, Jupiter gets three calls). */
+/** Pause between two calls (DexScreener allows 300 a minute, the others get a few). */
 const PAUSE_MS = 250;
-const PER_SCREENER_CALL = 30;
-const PER_JUPITER_CALL = 100;
-/** Tokens asked for alone in one reading at most (about 45 of 244 on 22.12.2026). */
+/** Funds with at least this much in their pools when the catalog was made are asked for at each reading, the others once a day. */
+const LISTED_MIN_USD = 1_000;
+/** Tokens asked for alone in one reading at most (about 45 of 244 stocks on 22.12.2026); the others a minute later. */
 const MOST_ALONE = 60;
+/** A service that leaves this many calls in a row without an answer is not asked again in the same reading. */
+const MOST_SILENT = 3;
 /** Coinbase's new tokens are looked for this often … */
 const SEARCH_AFTER_MS = 24 * 60 * 60_000;
 /** … and listed from this liquidity on (below it a pool is one in name only). */
 export const FOUND_MIN_USD = 1_000;
 
-/** DexScreener's names of the chains with tokenized stocks. */
-const SCREENER_CHAINS: Record<string, string> = {
-  '1': 'ethereum',
-  '10': 'optimism',
-  '56': 'bsc',
-  '130': 'unichain',
-  '137': 'polygon',
-  '999': 'hyperevm',
-  '4663': 'robinhood',
-  '5000': 'mantle',
-  '5042': 'arc',
-  '8453': 'base',
-  '42161': 'arbitrum',
-  '43114': 'avalanche',
-  '57073': 'ink',
-};
+/** Who is asked, and for how many tokens at once. */
+const PER_CALL = { jupiter: 100, dexscreener: 30, geckoterminal: 30 } as const;
+type Service = keyof typeof PER_CALL;
+/** Whose silence the tab tells about (GeckoTerminal is asked for the few tokens on X Layer alone). */
+const NAMED: readonly [Service, string][] = [['dexscreener', 'DexScreener'], ['jupiter', 'Jupiter']];
 
 const finite = (value: unknown): number | undefined => {
   const number = typeof value === 'string' && value.trim() ? Number(value) : typeof value === 'number' ? value : NaN;
@@ -59,52 +53,70 @@ const finite = (value: unknown): number | undefined => {
 };
 
 export interface StockCall {
+  service: Service;
   chainId: string;
   url: string;
-  /** The tokens a call to DexScreener asks for (small letters). */
-  addresses?: readonly string[];
+  /** The tokens it asks for (on the EVM chains in small letters). */
+  addresses: readonly string[];
+  /** All pools of its one token, instead of one pool of each. */
+  alone?: boolean;
 }
 
 const chunks = <T>(list: readonly T[], size: number): T[][] =>
   Array.from({ length: Math.ceil(list.length / size) }, (_, index) => list.slice(index * size, (index + 1) * size));
 
-const screenerCalls = (chainId: string, addresses: readonly string[]): StockCall[] =>
-  chunks(addresses, PER_SCREENER_CALL).map((part) => ({
-    chainId,
-    url: `https://api.dexscreener.com/tokens/v1/${SCREENER_CHAINS[chainId]}/${part.join(',')}`,
-    addresses: part,
-  }));
+/** The calls for these tokens of an EVM chain. */
+function chainCalls(chainId: string, tokens: readonly string[]): StockCall[] {
+  const chain = DEXSCREENER_CHAINS[chainId];
+  const service = chain ? 'dexscreener' : 'geckoterminal';
+  const path = chain ? `${DEXSCREENER_API}/tokens/v1/${chain}` : `${GECKO_API}/networks/${geckoNetwork(chainId)}/tokens/multi`;
+  return chunks(tokens, PER_CALL[service]).map((addresses) => ({ service, chainId, url: `${path}/${addresses.join(',')}`, addresses }));
+}
 
-/** The funds, metals and baskets without a pool when the catalog was made (rwa-market.ts reads the others), by chain. */
+const aloneCall = (chainId: string, address: string): StockCall => ({
+  service: 'dexscreener',
+  chainId,
+  url: `${DEXSCREENER_API}/token-pairs/v1/${DEXSCREENER_CHAINS[chainId]}/${address}`,
+  addresses: [address],
+  alone: true,
+});
+
+/** The funds, metals and baskets without a pool when the catalog was made, by chain. */
 export function quietFunds(): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const { chains } of RWA_TOKENS) {
     for (const { chainId, address, liquidityUsd } of chains) {
-      if (liquidityUsd < RWA_LIVE_MIN_USD && SCREENER_CHAINS[chainId]) out.set(chainId, [...(out.get(chainId) ?? []), address].sort());
+      if (liquidityUsd < LISTED_MIN_USD && DEXSCREENER_CHAINS[chainId]) out.set(chainId, [...(out.get(chainId) ?? []), address].sort());
     }
   }
   return out;
 }
 
 /**
- * The calls of one reading: Jupiter's first (most of the trading in stocks is on Solana), then DexScreener's. `found`
- * are the addresses of Coinbase's tokens on Base the app found itself, `awake` the funds that have got a pool since the
- * catalog was made (by chain).
+ * The calls for the numbers of everything the tab lists: Jupiter's first (most of the trading in stocks is on Solana),
+ * then those for the tokens with the most money, so that the top of the list has its prices first. `more` are tokens the
+ * lists do not have or had no pool of (by chain), `wanted` leaves out what need not be asked for.
  */
-export function stockCalls(found: readonly string[] = [], awake: ReadonlyMap<string, readonly string[]> = new Map()): StockCall[] {
-  const mints = [...stockTokens(), ...RWA_TOKENS].flatMap((token) => (token.solana ? [token.solana.address] : []));
-  const calls: StockCall[] = chunks([...new Set(mints)].sort(), PER_JUPITER_CALL).map((part) => ({
-    chainId: RWA_SOLANA,
-    url: `https://lite-api.jup.ag/tokens/v2/search?query=${part.join(',')}`,
-  }));
-  // the few on a chain without DexScreener: one call to GeckoTerminal, which allows only some a minute
-  const others = stockTokens().map((token) => ({ ...token, chains: token.chains.filter(({ chainId }) => !SCREENER_CHAINS[chainId]) }));
-  for (const { chainId, url } of rwaLiveUrls(others, 0)) calls.push({ chainId, url });
-  const byChain = new Map<string, string[]>([...awake].map(([chainId, addresses]) => [chainId, [...addresses]]));
-  if (found.length) byChain.set(COINBASE_CHAIN, [...(byChain.get(COINBASE_CHAIN) ?? []), ...found]);
-  for (const token of stockTokens()) for (const { chainId, address } of token.chains) byChain.set(chainId, [...(byChain.get(chainId) ?? []), address]);
-  for (const [chainId, addresses] of byChain) if (SCREENER_CHAINS[chainId]) calls.push(...screenerCalls(chainId, addresses.sort()));
-  return calls;
+export function stockCalls(more: ReadonlyMap<string, readonly string[]> = new Map(), wanted: (key: string) => boolean = () => true): StockCall[] {
+  const mints = new Set([...stockTokens(), ...RWA_TOKENS].flatMap(({ solana }) => (solana && wanted(rwaKey(RWA_SOLANA, solana.address)) ? [solana.address] : [])));
+  const onSolana = chunks([...mints].sort(), PER_CALL.jupiter).map(
+    (addresses): StockCall => ({ service: 'jupiter', chainId: RWA_SOLANA, url: `https://lite-api.jup.ag/tokens/v2/search?query=${addresses.join(',')}`, addresses }),
+  );
+  const byChain = new Map<string, Map<string, number>>();
+  const want = (chainId: string, address: string, usd: number): void => {
+    if (!wanted(rwaKey(chainId, address))) return;
+    const tokens = byChain.get(chainId) ?? new Map<string, number>();
+    byChain.set(chainId, tokens.set(address, Math.max(usd, tokens.get(address) ?? 0)));
+  };
+  for (const { chains } of stockTokens()) for (const { chainId, address, liquidityUsd } of chains) want(chainId, address, liquidityUsd);
+  // (X Layer's few without a pool fit into the calls for the others)
+  for (const { chains } of RWA_TOKENS) for (const { chainId, address, liquidityUsd } of chains) if (liquidityUsd >= LISTED_MIN_USD || !DEXSCREENER_CHAINS[chainId]) want(chainId, address, liquidityUsd);
+  for (const [chainId, addresses] of more) for (const address of addresses) want(chainId, address, 0);
+  const onChains = [...byChain].flatMap(([chainId, tokens]) => {
+    const richest = [...tokens].sort(([a, first], [b, second]) => second - first || a.localeCompare(b)).map(([address]) => address);
+    return chainCalls(chainId, richest).map((call) => ({ call, usd: tokens.get(call.addresses[0]!)! }));
+  });
+  return [...onSolana, ...onChains.sort((a, b) => b.usd - a.usd).map(({ call }) => call)];
 }
 
 /** Addresses of Coinbase's tokens up to this number that neither the catalog nor the list of stocks holds. */
@@ -132,24 +144,58 @@ export function parseJupiterTokens(raw: unknown): Map<string, RwaLive> {
   return out;
 }
 
-const NO_POOL: PoolSide = { symbol: '', name: '', liquidityUsd: 0, counts: false, lopsided: false };
+/** GeckoTerminal's answer for the tokens of a chain: price, liquidity over all pools and the volume of a day. */
+export function parseGeckoTokens(raw: unknown, chainId: string): Map<string, RwaLive> {
+  const list = (raw as { data?: unknown } | undefined)?.data;
+  if (!Array.isArray(list)) throw new Error('unerwartete Antwort');
+  const out = new Map<string, RwaLive>();
+  for (const token of list as { attributes?: Record<string, unknown> }[]) {
+    const { address, price_usd, total_reserve_in_usd, volume_usd } = token?.attributes ?? {};
+    if (typeof address !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(address)) continue;
+    const price = finite(price_usd);
+    const volume = finite((volume_usd as Record<string, unknown> | undefined)?.h24);
+    out.set(rwaKey(chainId, address), {
+      liquidityUsd: finite(total_reserve_in_usd) ?? 0,
+      ...(price !== undefined && price > 0 ? { priceUsd: price } : {}),
+      ...(volume !== undefined ? { volumeUsd: volume } : {}),
+    });
+  }
+  return out;
+}
 
-const liveOf = ({ liquidityUsd, priceUsd, volumeUsd }: PoolSide): RwaLive => ({
+/** What was read of a token, with its name where DexScreener told it. */
+interface Quote extends RwaLive {
+  symbol?: string;
+  name?: string;
+}
+
+const liveOf = ({ liquidityUsd, priceUsd, volumeUsd }: Quote): RwaLive => ({
   liquidityUsd,
   ...(priceUsd !== undefined ? { priceUsd } : {}),
   ...(volumeUsd !== undefined ? { volumeUsd } : {}),
 });
+const livesOf = (read: ReadonlyMap<string, Quote>): [string, RwaLive][] => [...read].map(([key, quote]) => [key, liveOf(quote)]);
 
-type Request = (call: ApiRequest, timeoutMs: number) => Promise<HttpResponse>;
-
-/** What one reading or search knows, and what it has done so far. */
+/** What one reading knows of the tokens it asks for, and what happens to its answers. */
 interface Pass {
-  /** Liquidity to expect of a token (its rwaKey); `named`: the answer has a pool of it. */
+  /** The money to expect in the best pool of a token (its rwaKey); `named`: the answer has a pool of it. */
   expected: (key: string, named: boolean) => number;
-  /** Tokens asked for alone. */
-  alone: number;
+  /** What a call brought, right away. */
+  take: (read: ReadonlyMap<string, Quote>) => void;
+  /** So many calls are done, of so many known by now. */
+  step?: (done: number, total: number) => void;
   /** Base did not answer: not asked again. */
-  silent: boolean;
+  silentBase?: boolean;
+}
+
+/** What came of the calls of a reading. */
+interface Outcome {
+  /** The tokens somebody answered for (rwaKey), with or without a pool. */
+  heard: ReadonlySet<string>;
+  /** The services asked: undefined, or why none of their calls was answered. */
+  asked: ReadonlyMap<Service, string | undefined>;
+  /** Every call was answered. */
+  complete: boolean;
 }
 
 /** A token of Coinbase the app found itself: address (small letters), symbol, name, liquidity in dollars. */
@@ -159,14 +205,27 @@ export interface StockMarketState {
   live: ReadonlyMap<string, RwaLive>;
   /** Coinbase's tokens on Base the lists of the app do not have. */
   found: readonly RwaToken[];
-  updatedAt?: number;
+  /** When the numbers of each service were read; one that did not answer since keeps its time. */
+  readAt: ReadonlyMap<Service, number>;
   loading: boolean;
+  /** Calls done and planned of the running reading. */
+  done: number;
+  total: number;
+  /** Tokens nobody answered for yet, or too many of them had to be asked for alone: they are asked for a minute later. */
+  missing: number;
   error?: string;
+  /** False in an app whose Java side cannot make the calls. */
+  supported: boolean;
 }
 
 interface Saved {
+  /** When everything was read the last time. */
   updatedAt: number;
   live: [string, RwaLive][];
+  /** (Missing up to version 2.3.2: all of it at `updatedAt`.) */
+  readAt?: [Service, number][];
+  /** Somebody did not answer: the next start reads all of it again. */
+  open?: boolean;
   found?: FoundRow[];
   /** When Coinbase's new tokens were looked for, and the highest number then. */
   searchedAt?: number;
@@ -175,16 +234,28 @@ interface Saved {
   quietAt?: number;
 }
 
+const NOTHING: ReadonlyMap<string, RwaLive> = new Map();
+
 export class StockMarket {
   /** Changes with every new data (part of the tab's signature). */
   version = 0;
   private live = new Map<string, RwaLive>();
+  /** The live data with the directory's money, made again when one of the two changes. */
+  private shown?: { live: ReadonlyMap<string, RwaLive>; counted: ReadonlyMap<string, RwaLive>; both: ReadonlyMap<string, RwaLive> };
   private updatedAt?: number;
+  private readAt: ReadonlyMap<Service, number> = new Map();
+  /** When it last tried, or looked whether there is anything to ask for. */
+  private triedAt?: number;
+  /** The tokens somebody answered for since the last whole reading began (rwaKey); the others are asked for again. */
+  private heard: ReadonlySet<string> = new Set();
+  /** So many tokens are left to ask for. */
+  private missing = 0;
+  private readonly silent = new Map<Service, string>();
+  private done = 0;
+  private total = 0;
   private running?: Promise<void>;
   private searching?: Promise<void>;
   private asking?: Promise<void>;
-  private error?: string;
-  private failedAt?: number;
   private found: FoundRow[] = [];
   private foundTokens: readonly RwaToken[] = [];
   private searchedAt?: number;
@@ -194,10 +265,13 @@ export class StockMarket {
   constructor(
     /** The app's storage and its requests, those to Jupiter over the right door (jupiter.ts). */
     private readonly platform: Pick<AppPlatform, 'storage' | 'request'>,
-    private readonly onChange: () => void,
+    /** `inTurn`: something came in that nobody tapped for just now; it may wait for its turn (draw-pace.ts). */
+    private readonly onChange: (inTurn?: boolean) => void,
     private readonly pauseMs = PAUSE_MS,
     /** One eth_call on Base. */
     private readonly baseCall?: (to: string, data: string) => Promise<string>,
+    /** What lies in all pools of a token, where the directory of the day has counted it (PoolListing.counted). */
+    private readonly counted: () => ReadonlyMap<string, RwaLive> = () => NOTHING,
   ) {
     // what the directory of pools names from now on is in the lists, not here a second time
     onLearned(() => this.setFound(this.found));
@@ -205,7 +279,9 @@ export class StockMarket {
       const saved = JSON.parse(platform.storage.get(STORAGE_KEY) ?? 'null') as Saved | null;
       if (saved && Array.isArray(saved.live) && typeof saved.updatedAt === 'number') {
         this.live = new Map(savedPairs<RwaLive>(saved.live, { liquidityUsd: 'number' }));
+        if (!saved.open) this.heard = new Set(this.live.keys());
         this.updatedAt = saved.updatedAt;
+        this.readAt = new Map(Array.isArray(saved.readAt) ? saved.readAt.filter((entry) => typeof entry?.[1] === 'number') : NAMED.map(([service]) => [service, saved.updatedAt] as const));
         this.lastNumber = Math.max(COINBASE_LAST_NUMBER, saved.lastNumber ?? 0);
         this.searchedAt = saved.searchedAt;
         this.quietAt = saved.quietAt;
@@ -217,57 +293,101 @@ export class StockMarket {
   }
 
   state(): StockMarketState {
-    return { live: this.live, found: this.foundTokens, updatedAt: this.updatedAt, loading: this.running !== undefined, error: this.error };
+    const counted = this.counted();
+    if (this.shown?.live !== this.live || this.shown.counted !== counted) this.shown = { live: this.live, counted, both: withCounted(this.live, counted) };
+    return {
+      live: this.shown.both,
+      found: this.foundTokens,
+      readAt: this.readAt,
+      loading: this.running !== undefined,
+      done: this.done,
+      total: this.total,
+      missing: this.missing,
+      error: this.problem(),
+      supported: this.platform.request !== undefined,
+    };
   }
 
-  /** One call: the body of the answer. */
-  private async ask(request: Request, url: string): Promise<unknown> {
-    const response = await request({ method: 'GET', url }, TIMEOUT_MS);
+  private problem(): string | undefined {
+    if (!this.platform.request) return 'Diese App-Version kann die Kurse noch nicht laden. Bitte die App aktualisieren.';
+    const silent = NAMED.flatMap(([service, name]) => (this.silent.has(service) ? [reasonOf(name, this.silent.get(service)!)] : []));
+    return silent.length ? `Kurse nicht geladen (${silent.join(' · ')}).` : undefined;
+  }
+
+  /** One call: the body of the answer, on Base with what the pools hold on the chain, where it answers. */
+  private async ask({ service, chainId, url }: StockCall, pass: Pass): Promise<unknown> {
+    const response = await this.platform.request!({ method: 'GET', url }, TIMEOUT_MS);
     if (response.status !== 200) throw new Error(`HTTP ${response.status || 'ohne Antwort'}`);
-    return JSON.parse(response.body) as unknown;
-  }
-
-  /** One call to DexScreener; on Base with what the pools hold on the chain, where it answers. */
-  private async askPools(request: Request, chainId: string, url: string, pass: Pass): Promise<unknown> {
-    const raw = await this.ask(request, url);
-    if (chainId !== COINBASE_CHAIN || !this.baseCall || pass.silent) return raw;
+    const raw = JSON.parse(response.body) as unknown;
+    if (service !== 'dexscreener' || chainId !== COINBASE_CHAIN || !this.baseCall || pass.silentBase) return raw;
     try {
       return await withReserves(raw, this.baseCall);
     } catch {
-      pass.silent = true;
+      pass.silentBase = true;
       return raw;
     }
   }
 
   /**
-   * One call to DexScreener: the best pool of each asked token, without liquidity where it has none that counts. Where
-   * the answer names a doubtful pool, or one with less than half of the liquidity to expect, all pools of that token are
-   * looked at; without an answer to that the token is missing in the result, if nothing is sure about it.
+   * One call to DexScreener: the best pool of each asked token, without liquidity where it has none that counts. `doubtful`
+   * are the tokens to ask for alone: the answer names a pool of theirs that does not count, or one with less than half of
+   * the money to expect. Nothing is said of the latter until then.
    */
-  private async screen(request: Request, call: StockCall, pass: Pass): Promise<Map<string, PoolSide>> {
-    const asked = call.addresses!;
-    const { best, unsure } = bestPools(await this.askPools(request, call.chainId, call.url, pass), call.chainId, asked);
+  private async screen(call: StockCall, pass: Pass): Promise<{ read: Map<string, Quote>; doubtful: string[] }> {
+    const { best, unsure } = bestPools(await this.ask(call, pass), call.chainId, call.addresses);
+    const read = new Map<string, Quote>();
+    const doubtful: string[] = [];
     // an answer without any token is no news about them
-    if (!best.size && !unsure.size) return best;
-    for (const address of asked) {
+    if (!call.alone && !best.size && !unsure.size) return { read, doubtful };
+    for (const address of call.addresses) {
+      const key = rwaKey(call.chainId, address);
       const pool = best.get(address);
-      const low = (pool?.liquidityUsd ?? 0) < pass.expected(rwaKey(call.chainId, address), pool !== undefined || unsure.has(address)) / 2;
-      if (!low && !unsure.has(address)) {
-        if (!pool) best.set(address, NO_POOL);
-        continue;
-      }
-      if (low) best.delete(address);
-      if (pass.alone >= MOST_ALONE) continue;
-      pass.alone++;
-      await sleep(this.pauseMs);
-      try {
-        const raw = await this.askPools(request, call.chainId, `https://api.dexscreener.com/token-pairs/v1/${SCREENER_CHAINS[call.chainId]}/${address}`, pass);
-        best.set(address, bestPools(raw, call.chainId, [address]).best.get(address) ?? NO_POOL);
-      } catch {
-        // the number of the last reading stays, or that of the first answer
-      }
+      const low = !call.alone && (pool?.liquidityUsd ?? 0) < pass.expected(key, pool !== undefined || unsure.has(address)) / 2;
+      const unclear = !call.alone && unsure.has(address);
+      if (low || unclear) doubtful.push(address);
+      if (!low && (pool || !unclear)) read.set(key, pool ?? { liquidityUsd: 0 });
     }
-    return best;
+    return { read, doubtful };
+  }
+
+  private async answer(call: StockCall, pass: Pass): Promise<{ read: ReadonlyMap<string, Quote>; doubtful: readonly string[] }> {
+    if (call.service === 'dexscreener') return this.screen(call, pass);
+    const raw = await this.ask(call, pass);
+    return { read: call.service === 'jupiter' ? parseJupiterTokens(raw) : parseGeckoTokens(raw, call.chainId), doubtful: [] };
+  }
+
+  /** Makes the calls one after the other, at last those for the doubtful tokens. */
+  private async read(calls: readonly StockCall[], pass: Pass): Promise<Outcome> {
+    const queue = [...calls];
+    const heard = new Set<string>();
+    const asked = new Map<Service, string | undefined>();
+    const inVain = new Map<Service, number>();
+    let [alone, complete] = [0, true];
+    for (let index = 0; index < queue.length; index++) {
+      const call = queue[index]!;
+      if ((inVain.get(call.service) ?? 0) >= MOST_SILENT) continue;
+      if (index > 0) await sleep(this.pauseMs);
+      try {
+        const { read, doubtful } = await this.answer(call, pass);
+        for (const address of call.addresses) if (!doubtful.includes(address)) heard.add(rwaKey(call.chainId, address));
+        for (const address of doubtful) if (alone++ < MOST_ALONE) queue.push(aloneCall(call.chainId, address));
+        asked.set(call.service, undefined);
+        inVain.delete(call.service);
+        pass.take(read);
+      } catch (error) {
+        complete = false;
+        inVain.set(call.service, (inVain.get(call.service) ?? 0) + 1);
+        // (one answer is enough for a service that is there)
+        if (!asked.has(call.service) || asked.get(call.service) !== undefined) asked.set(call.service, error instanceof Error ? error.message : String(error));
+      }
+      pass.step?.(index + 1, queue.length);
+    }
+    return { heard, asked, complete };
+  }
+
+  private keep(read: Iterable<[string, RwaLive]>): void {
+    this.live = new Map([...this.live, ...read]);
+    this.version++;
   }
 
   private setFound(rows: readonly FoundRow[]): void {
@@ -282,6 +402,8 @@ export class StockMarket {
       const saved: Saved = {
         updatedAt: this.updatedAt,
         live: [...this.live],
+        readAt: [...this.readAt],
+        ...(this.missing ? { open: true } : {}),
         ...(this.found.length ? { found: this.found } : {}),
         ...(this.searchedAt !== undefined ? { searchedAt: this.searchedAt, lastNumber: this.lastNumber } : {}),
         ...(this.quietAt !== undefined ? { quietAt: this.quietAt } : {}),
@@ -292,101 +414,92 @@ export class StockMarket {
     }
   }
 
-  /** Reads the numbers unless they are younger than `maxAgeMs` or a reading failed a minute ago (0: now). */
+  /**
+   * Reads the numbers of all tokens if they are older than `maxAgeMs`, else those nobody answered for or that came to the
+   * lists since; at most once a minute (0: all of them, now).
+   */
   refresh(maxAgeMs = STOCKS_MAX_AGE_MS): Promise<void> {
     if (this.running) return this.running;
     const now = Date.now();
-    if (this.updatedAt !== undefined && now - this.updatedAt < maxAgeMs) return Promise.resolve();
-    if (maxAgeMs > 0 && this.failedAt !== undefined && now - this.failedAt < RETRY_AFTER_MS) return Promise.resolve();
-    const request = this.platform.request?.bind(this.platform);
-    // an app too old for the calls says so already (rwa-market.ts)
-    if (!request) return Promise.resolve();
+    if (!this.platform.request || (maxAgeMs > 0 && this.triedAt !== undefined && now - this.triedAt < RETRY_AFTER_MS)) return Promise.resolve();
+    this.triedAt = now;
+    const young = this.heard.size > 0 && this.updatedAt !== undefined && now - this.updatedAt < maxAgeMs;
+    const calls = stockCalls(this.more(), young ? (key) => !this.heard.has(key) : undefined);
+    if (!calls.length) return Promise.resolve();
+    const listed = new Map([...stockTokens(), ...RWA_TOKENS].flatMap(({ chains }) => chains.map(({ chainId, address, liquidityUsd }) => [rwaKey(chainId, address), liquidityUsd] as const)));
+    const counted = this.counted();
+    const pass: Pass = {
+      expected: (key) => counted.get(key)?.pool?.tvlUsd ?? Math.max(listed.get(key) ?? 0, this.live.get(key)?.liquidityUsd ?? 0),
+      take: (read) => this.keep(livesOf(read)),
+      step: (done, total) => {
+        [this.done, this.total] = [done, total];
+        this.version++;
+        this.onChange(true);
+      },
+    };
+    [this.done, this.total] = [0, calls.length];
     this.running = (async () => {
-      const read = new Map<string, RwaLive>();
-      const listed = new Map(stockTokens().flatMap((token) => token.chains.map((chain) => [rwaKey(chain.chainId, chain.address), chain.liquidityUsd] as const)));
-      const pass: Pass = { expected: (key) => Math.max(listed.get(key) ?? 0, this.live.get(key)?.liquidityUsd ?? 0), alone: 0, silent: false };
-      let answered = 0;
-      let failed: string | undefined;
       try {
-        for (const [index, call] of stockCalls(this.found.map(([address]) => address), this.awake()).entries()) {
-          if (index > 0) await sleep(this.pauseMs);
-          try {
-            if (call.addresses) {
-              for (const [address, pool] of await this.screen(request, call, pass)) read.set(rwaKey(call.chainId, address), liveOf(pool));
-            } else {
-              const raw = await this.ask(request, call.url);
-              for (const [key, value] of call.chainId === RWA_SOLANA ? parseJupiterTokens(raw) : parseRwaLive(raw, call.chainId)) read.set(key, value);
-            }
-            answered++;
-          } catch (error) {
-            failed = error instanceof Error ? error.message : String(error);
-          }
-        }
-        if (!answered) {
-          this.error = `Kurse der Aktien nicht geladen: ${failed ?? 'keine Antwort'}.`;
-          this.failedAt = Date.now();
-          return;
-        }
-        this.live = new Map([...this.live, ...read]);
-        this.error = undefined;
-        this.failedAt = undefined;
-        this.updatedAt = Date.now();
+        const { heard, asked } = await this.read(calls, pass);
+        this.triedAt = Date.now();
+        // the few asked for later say nothing of a service that answered for the others, nor of the age of their prices
+        const whole = [...asked].filter(([service]) => !young || this.silent.has(service));
+        this.readAt = new Map([...this.readAt, ...whole.filter(([, why]) => why === undefined).map(([service]) => [service, this.triedAt!] as const)]);
+        for (const [service, why] of whole) why === undefined ? this.silent.delete(service) : this.silent.set(service, why);
+        if (!heard.size) return;
+        this.heard = young ? new Set([...this.heard, ...heard]) : heard;
+        this.missing = calls.flatMap(({ chainId, addresses }) => addresses.filter((address) => !heard.has(rwaKey(chainId, address)))).length;
+        if (!young) this.updatedAt = this.triedAt;
         this.save();
+        // in the background: the numbers above are shown already
+        void this.search().then(() => this.askQuiet());
       } finally {
         this.running = undefined;
         this.version++;
         this.onChange();
       }
-      // in the background: the numbers above are shown already
-      void this.search().then(() => this.askQuiet());
     })();
     this.version++;
     this.onChange();
     return this.running;
   }
 
-  /** The funds without a pool in the catalog that have one now, by chain. */
-  private awake(): Map<string, string[]> {
-    const out = new Map<string, string[]>();
+  /** Tokens to ask for beside those of the lists: Coinbase's the app found itself, and the funds that have got a pool since. */
+  private more(): Map<string, string[]> {
+    const counted = this.counted();
+    const out = new Map<string, string[]>([[COINBASE_CHAIN, this.found.map(([address]) => address)]]);
     for (const [chainId, addresses] of quietFunds()) {
-      const now = addresses.filter((address) => (this.live.get(rwaKey(chainId, address))?.liquidityUsd ?? 0) >= FOUND_MIN_USD);
-      if (now.length) out.set(chainId, now);
+      const awake = addresses.filter((address) => {
+        const key = rwaKey(chainId, address);
+        return Math.max(this.live.get(key)?.liquidityUsd ?? 0, counted.get(key)?.liquidityUsd ?? 0) >= FOUND_MIN_USD;
+      });
+      if (awake.length) out.set(chainId, [...(out.get(chainId) ?? []), ...awake]);
     }
     return out;
   }
 
-  /** Asks for the funds the catalog knows without a pool, unless it did so within a day: those with one now show it. */
+  /**
+   * Asks for the funds the catalog knows without a pool, unless it did so within a day: those with one now show it. Not
+   * while the directory is of today: it knows them all.
+   */
   askQuiet(maxAgeMs = SEARCH_AFTER_MS): Promise<void> {
     if (this.asking) return this.asking;
-    const request = this.platform.request?.bind(this.platform);
-    if (!request || (this.quietAt !== undefined && Date.now() - this.quietAt < maxAgeMs)) return Promise.resolve();
+    if (!this.platform.request || this.counted().size || (this.quietAt !== undefined && Date.now() - this.quietAt < maxAgeMs)) return Promise.resolve();
     this.asking = (async () => {
-      const pass: Pass = { expected: () => 0, alone: 0, silent: false };
-      const read = new Map<string, RwaLive>();
-      let complete = true;
       try {
-        for (const [chainId, addresses] of quietFunds()) {
-          for (const call of screenerCalls(chainId, addresses)) {
-            await sleep(this.pauseMs);
-            try {
-              for (const [address, pool] of await this.screen(request, call, pass)) {
-                const key = rwaKey(chainId, address);
-                // the hundreds without a pool are not kept
-                if (pool.liquidityUsd >= FOUND_MIN_USD || this.live.has(key)) read.set(key, liveOf(pool));
-              }
-            } catch {
-              // asked again after the next reading
-              complete = false;
-            }
-          }
-        }
+        const { heard, complete } = await this.read([...quietFunds()].flatMap(([chainId, addresses]) => chainCalls(chainId, addresses)), {
+          expected: () => 0,
+          // the hundreds without a pool are not kept
+          take: (read) => this.keep(livesOf(read).filter(([key, { liquidityUsd }]) => liquidityUsd >= FOUND_MIN_USD || this.live.has(key))),
+        });
+        this.heard = new Set([...this.heard, ...heard]);
+        // (else it asks again after the next reading)
         if (complete) this.quietAt = Date.now();
-        this.live = new Map([...this.live, ...read]);
         this.save();
       } finally {
         this.asking = undefined;
         this.version++;
-        this.onChange();
+        this.onChange(true);
       }
     })();
     return this.asking;
@@ -395,41 +508,35 @@ export class StockMarket {
   /** Looks for Coinbase's new tokens on Base unless it did so within a day; those a DEX trades join the state. */
   search(maxAgeMs = SEARCH_AFTER_MS): Promise<void> {
     if (this.searching) return this.searching;
-    const request = this.platform.request?.bind(this.platform);
-    if (!request || (this.searchedAt !== undefined && Date.now() - this.searchedAt < maxAgeMs)) return Promise.resolve();
+    if (!this.platform.request || (this.searchedAt !== undefined && Date.now() - this.searchedAt < maxAgeMs)) return Promise.resolve();
     this.searching = (async () => {
       try {
         // without the chain's answer: the numbers known so far
         const lastNumber = this.baseCall ? await newestCoinbaseNumber(this.baseCall, this.lastNumber).catch(() => this.lastNumber) : this.lastNumber;
-        const before = new Map(this.found.map((row) => [row[0], row]));
-        const rows: FoundRow[] = [];
-        const read = new Map<string, RwaLive>();
-        // a token with too little in the named pool may have a better one
-        const pass: Pass = { expected: (key, named) => Math.max(this.live.get(key)?.liquidityUsd ?? 0, named ? 2 * FOUND_MIN_USD : 0), alone: 0, silent: false };
-        let complete = true;
-        for (const call of screenerCalls(COINBASE_CHAIN, unlistedCoinbase(lastNumber))) {
-          await sleep(this.pauseMs);
-          try {
-            for (const [address, pool] of await this.screen(request, call, pass)) {
-              if (pool.liquidityUsd < FOUND_MIN_USD || !pool.symbol) continue;
-              rows.push([address, pool.symbol, pool.name, pool.liquidityUsd]);
-              read.set(rwaKey(COINBASE_CHAIN, address), liveOf(pool));
+        const traded = new Map<string, { row: FoundRow; live: RwaLive }>();
+        const { heard, complete } = await this.read(chainCalls(COINBASE_CHAIN, unlistedCoinbase(lastNumber)), {
+          // a token with too little in the named pool may have a better one
+          expected: (key, named) => Math.max(this.live.get(key)?.liquidityUsd ?? 0, named ? 2 * FOUND_MIN_USD : 0),
+          take: (read) => {
+            for (const [key, quote] of read) {
+              const { symbol, name, liquidityUsd } = quote;
+              if (liquidityUsd >= FOUND_MIN_USD && symbol) traded.set(key, { row: [key.split(':')[1]!, symbol, name ?? symbol, liquidityUsd], live: liveOf(quote) });
+              else traded.delete(key);
             }
-          } catch {
-            // these keep what the last search found; the next reading looks again
-            complete = false;
-            for (const address of call.addresses!) if (before.has(address)) rows.push(before.get(address)!);
-          }
-        }
+          },
+        });
+        // those nobody answered for keep what the last search found; the next reading looks again
+        const kept = this.found.filter(([address]) => !heard.has(rwaKey(COINBASE_CHAIN, address)) && !traded.has(rwaKey(COINBASE_CHAIN, address)));
         this.lastNumber = lastNumber;
+        this.heard = new Set([...this.heard, ...heard]);
         if (complete) this.searchedAt = Date.now();
-        this.live = new Map([...this.live, ...read]);
-        this.setFound(rows);
+        this.keep([...traded].map(([key, { live }]) => [key, live]));
+        this.setFound([...[...traded.values()].map(({ row }) => row), ...kept]);
         this.save();
       } finally {
         this.searching = undefined;
         this.version++;
-        this.onChange();
+        this.onChange(true);
       }
     })();
     return this.searching;

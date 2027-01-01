@@ -1,0 +1,5 @@
+[
+["ohne Währungen", "...currencyCoins(chainId), ", ""],
+["Seiten eines DEX ohne Sortierung", "&sort=h24_volume_usd_desc", ""],
+["Seiten eines DEX: immer die erste", "pools?page=${page}", "pools?page=1"]
+]

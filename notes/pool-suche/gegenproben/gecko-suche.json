@@ -1,0 +1,27 @@
+[
+ [
+  "Suche: Pools von X Layer fehlen",
+  "const pairs = [...unseen.pools, ...screened];",
+  "const pairs = [...screened];"
+ ],
+ [
+  "Suche: DexScreener schweigt, und X Layer zaehlt nicht",
+  "if (!raw && !unseen.pools.length) return",
+  "if (!raw) return"
+ ],
+ [
+  "Suche: GeckoTerminal schweigt, und das heisst kein Pool",
+  "        if (!raw) silent.push(chainId);\n",
+  ""
+ ],
+ [
+  "Suche: 404 gilt als Schweigen",
+  "      if (orNone && response.status === 404) return {};\n",
+  ""
+ ],
+ [
+  "Suche: der Pruefer hoert nicht, wann der Pool entstand",
+  "verify(chainId, address, tokens, numbers.createdAt)",
+  "verify(chainId, address, tokens)"
+ ]
+]

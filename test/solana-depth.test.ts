@@ -4,9 +4,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { DEPTH_FRESH_MS, RangeReader, depthReadable } from '../src/app/range-reader.ts';
-import { SolanaPositions, WarnedPoolError, parseOrcaPools } from '../src/app/solana-positions.ts';
+import { ShutPoolError, SolanaPositions, parseOrcaPools } from '../src/app/solana-positions.ts';
 import type { SolanaTokenInfo, SolanaTokens } from '../src/app/solana-wallet.ts';
 import { type BinDepth, type PoolDepth, binDepthGauge, poolDepthGauge } from '../src/gauge-pools.ts';
+import { isSilentService } from '../src/no-connection.ts';
 import { checkedPool } from '../src/pool-check.ts';
 import { type FinderPool, earningPools, emptyAtPrice, meteoraBinStep, rangeApr, staysOut } from '../src/pools.ts';
 import { decodeBase64 } from '../src/solana/base.ts';
@@ -51,6 +52,7 @@ function fakeTokens(prices: Record<string, number>): SolanaTokens {
     info: async (mints: string[]) =>
       new Map(mints.filter((mint) => prices[mint] !== undefined).map((mint) => [mint, { mint, symbol: '', usdPrice: prices[mint] } as SolanaTokenInfo])),
     known: () => undefined,
+    unchecked: () => false,
   } as unknown as SolanaTokens;
 }
 
@@ -160,7 +162,12 @@ test('a Meteora pair read for the finder: found by its preset, the median of the
   const pair = parseDlmmPair(SPYX_SOL, account(SPYX_SOL)!.data);
   assert.ok(depth.binUsd > 0 && depth.binUsd < 2_000_000, `binUsd ${depth.binUsd}`);
   assert.ok(asked.includes(SPYX_SOL));
-  assert.equal(urls.length, 0, 'found without Jupiter');
+  assert.deepEqual(urls, [`https://dlmm.datapi.meteora.ag/pools/${SPYX_SOL}`], 'found without Jupiter; Meteora is asked for the fees of the day alone');
+  assert.equal(depth.live, undefined);
+  // what Meteora says its positions got in the last 24 hours (the part of the fee that moves with the market in it)
+  const meteora = (JSON.parse(readFileSync(new URL('./fixtures/meteora-dlmm-pools.json', import.meta.url), 'utf8')) as { data: { address: string; fees: Record<string, number> }[] }).data.find((entry) => entry.address === SPYX_SOL)!;
+  const paid = (await positionsWith({ storage, tokens: fakeTokens({ [WSOL_MINT]: 130 }), api: (url) => (url.endsWith(`/pools/${SPYX_SOL}`) ? meteora : undefined) }).positions.poolDepth('meteora', SPYX, WSOL_MINT, { feeRate: 2_000, binStep: 20 })) as BinDepth;
+  assert.deepEqual(paid.live, { feesUsd1d: meteora.fees['24h'] });
   // the same dollars when only SPYx had a price (derived from the active bin's price)
   const solPerSpyx = 130; // any price: SOL from SPYx at the bin's price
   const price = Math.pow(1 + 20 / 10_000, pair.activeId) * 10 ** (8 - 9);
@@ -282,6 +289,8 @@ test("Meteora's pools of a pair when Jupiter knows no route: the finder's pool c
   assert.deepEqual(await none.positions.poolsForPair(SPYX, WSOL_MINT, 'meteora', { tvlUsd: 140_000 }), []);
   const down = positionsWith({ storage: withPresets(), tokens: prices, status: 500 });
   await assert.rejects(() => down.positions.poolsForPair(SPYX, WSOL_MINT, 'meteora'), /Jupiter antwortet gerade nicht/);
+  // the chain has none of this bin step: without Jupiter nobody knows about others of the pair
+  await assert.rejects(() => down.positions.poolsForPair(SPYX, WSOL_MINT, 'meteora', { ...card, binStep: 1 }), (error: Error) => /Jupiter antwortet gerade nicht/.test(error.message) && isSilentService(error));
   // a route in only one direction is enough
   const one = positionsWith({
     storage: withPresets(),
@@ -328,43 +337,71 @@ test("the price of a Solana pool against Jupiter's: the pool switcher stays out 
   const solPerSpyx = Math.pow(1 + 20 / 10_000, pair.activeId) * 10 ** (8 - 9);
   const card = { feeRate: 2_000, tvlUsd: 140_000, binStep: 20 };
   const at = (factor: number) => positionsWith({ storage: withPresets(), tokens: fakeTokens({ [WSOL_MINT]: 130, [SPYX]: 130 * solPerSpyx * factor }), status: 400 }).positions;
-  assert.ok(Math.abs((await at(1).marketGap('meteora', SPYX_SOL))!) < 0.02);
+  assert.equal(await at(1).priceDoubt('meteora', SPYX_SOL), undefined);
   assert.equal(await at(1).findPool('meteora', SPYX, WSOL_MINT, card), SPYX_SOL);
-  assert.ok(Math.abs((await at(0.8).marketGap('meteora', SPYX_SOL))! - 0.25) < 0.03);
+  assert.match((await at(0.8).priceDoubt('meteora', SPYX_SOL))!.warning, /^Der Preis im Pool liegt etwa 2\d % über dem Marktpreis\. Was du hier einzahlst, /);
   await assert.rejects(() => at(0.8).findPool('meteora', SPYX, WSOL_MINT, card), /Der Preis im Pool liegt etwa 2\d % über dem Marktpreis\./);
-  // no price of a token: nothing to compare with, no reason to stay out
+  // no price of a token: nobody can say whether the pool's is right, so the position stays where it is
   const { positions } = positionsWith({ storage: withPresets(), tokens: fakeTokens({ [WSOL_MINT]: 130 }), status: 400 });
-  assert.equal(await positions.marketGap('meteora', SPYX_SOL), undefined);
-  assert.equal(await positions.findPool('meteora', SPYX, WSOL_MINT, card), SPYX_SOL);
+  assert.match((await positions.priceDoubt('meteora', SPYX_SOL))!.text, /^Den Marktkurs von \S+ kennt die App gerade nicht: Ob der Preis im Pool stimmt, kann sie nicht prüfen$/);
+  await assert.rejects(() => positions.findPool('meteora', SPYX, WSOL_MINT, card), /Den Marktkurs von \S+ kennt die App gerade nicht: .* nicht prüfen\./);
   // Raydium's by its square root price: SOL at the pool's own price fits, at half of it it does not
   const r = fixture.raydium;
   const solUsd = ((await positionsWith({ storage: withPresets(), api: () => ({ data: { data: [{ programId: 'CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK', id: r.pool, mintA: { address: r.mintA }, mintB: { address: r.mintB }, feeRate: r.feeRate / 1e6, tvl: r.tvlUsd }] } }) }).positions.poolDepth('raydium', WSOL_MINT, USDC_MINT, { feeRate: r.feeRate, tvlUsd: r.tvlUsd })) as PoolDepth);
   const price = (Number(solUsd.sqrtPriceX96) / 2 ** 96) ** 2 * 1e3;
-  const ray = (usd: number) => positionsWith({ tokens: fakeTokens({ [WSOL_MINT]: usd }) }).positions.marketGap('raydium', r.pool);
-  assert.ok(Math.abs((await ray(price))!) < 1e-6);
-  assert.ok(Math.abs((await ray(price / 2))! - 1) < 1e-6);
+  const ray = (usd: number, feeRate?: number) => positionsWith({ tokens: fakeTokens({ [WSOL_MINT]: usd }) }).positions.priceDoubt('raydium', r.pool, feeRate);
+  assert.equal(await ray(price), undefined);
+  assert.equal((await ray(price / 2))!.text, 'Der Preis im Pool liegt etwa 100 % über dem Marktpreis');
+  // 2.5 % off: too much for a cheap pool, nothing to earn from in one that takes 1 %
+  assert.equal((await ray(price / 1.025))!.text, 'Der Preis im Pool liegt etwa 2,5 % über dem Marktpreis');
+  assert.equal(await ray(price / 1.025, 10_000), undefined);
 });
 
-test('a pool Orca warns of: the finder says so and offers no position, its card never says "not readable"', async () => {
+test('the pools of a token: a DEX that does not answer is named, its pools are not said to be none', async () => {
+  const orca = { data: [{ address: SPYX, feeRate: 10_000, tvlUsdc: '90000', tokenA: { address: WSOL_MINT, symbol: 'SOL' }, tokenB: { address: USDC_MINT, symbol: 'USDC' }, stats: { '24h': { yieldOverTvl: '0.001' } } }] };
+  const of = (orcaSays: unknown, raydiumSays: unknown, meteoraSays: unknown, status = 503) =>
+    positionsWith({ status, api: (url) => (url.startsWith('https://api.orca.so/') ? orcaSays : url.startsWith('https://api-v3.raydium.io/') ? raydiumSays : meteoraSays) }).positions.poolsFor(WSOL_MINT);
+  const [none, empty] = [{ data: { data: [] } }, { data: [] }];
+  assert.deepEqual((await of(orca, undefined, empty)).silent, ['raydium']);
+  assert.deepEqual((await of(orca, undefined, empty)).pools.map((pool) => pool.address), [SPYX]);
+  assert.deepEqual(await of(empty, undefined, empty), { pools: [], silent: ['raydium'] });
+  assert.deepEqual(await of(undefined, none, undefined), { pools: [], silent: ['orca', 'meteora'] });
+  assert.deepEqual(await of(empty, none, empty), { pools: [], silent: [] });
+  await assert.rejects(of(undefined, undefined, undefined), (error: Error) => /Orca, Raydium und Meteora antworten gerade nicht/.test(error.message) && isSilentService(error));
+});
+
+test('a pool whose tokens Orca has not rated is one like the others: its warning is no word about the pool', async () => {
   const [a, b] = [WSOL_MINT, USDC_MINT];
-  const offer = (address: string, tvl: number, hasWarning: boolean) => ({
+  const offer = (address: string, tvl: number, hasWarning: boolean) => ({ address, feeRate: 10_000, protocolFeeRate: 1_300, tvlUsdc: String(tvl), hasWarning, tokenA: { address: a, symbol: 'SOL' }, tokenB: { address: b, symbol: 'USDC' } });
+  const list = [offer(SPYX, 90_000, false), offer(SPYX_SOL, 20_500, true)];
+  const { positions } = positionsWith({ api: (url) => (url.startsWith('https://api.orca.so/') ? { data: list } : undefined) });
+  assert.deepEqual(parseOrcaPools({ data: list }).map((pool) => pool.unrated), [undefined, true]);
+  assert.deepEqual((await positions.poolsForPair(a, b, 'orca')).map(({ address, unrated }) => [address, unrated]), [[SPYX, undefined], [SPYX_SOL, true]]);
+  // (the account at this address is Meteora's: what its price is has a test of its own)
+  positions.priceDoubt = async () => undefined;
+  assert.equal(await positions.findPool('orca', a, b, { tvlUsd: 20_000 }), SPYX_SOL);
+  assert.deepEqual((await positions.poolsFor(a)).pools.map((pool) => pool.address), [SPYX, SPYX_SOL]);
+});
+
+test('a pool the app puts no money into: the finder says why and offers no position, its card never says "not readable"', async () => {
+  const [a, b] = [WSOL_MINT, USDC_MINT];
+  const offer = (address: string, tvl: number, poolType: string) => ({
     address,
     feeRate: 10_000,
     protocolFeeRate: 1_300,
     tvlUsdc: String(tvl),
-    hasWarning,
+    poolType,
     tokenA: { address: a, symbol: 'SOL' },
     tokenB: { address: b, symbol: 'USDC' },
     stats: { '24h': { yieldOverTvl: '0.001' } },
   });
-  // (two of the same fee: the finder's 20,000 $ are the one Orca warns of)
-  const list = [offer(SPYX, 90_000, false), offer(SPYX_SOL, 20_500, true)];
+  // (two of the same fee: the finder's 20,000 $ are the one without a range)
+  const list = [offer(SPYX, 90_000, 'whirlpool'), offer(SPYX_SOL, 20_500, 'splashpool')];
   const { positions } = positionsWith({ api: (url) => (url.startsWith('https://api.orca.so/') ? { data: list } : undefined) });
-  assert.deepEqual(parseOrcaPools({ data: list }).map((pool) => pool.warned), [undefined, true]);
-  const warned = /^Orca warnt vor diesem Pool\. Die App zahlt dort nicht ein\.$/;
-  await assert.rejects(() => positions.poolDepth('orca', a, b, { tvlUsd: 20_000 }), (error: Error) => error instanceof WarnedPoolError && warned.test(error.message));
-  await assert.rejects(() => positions.findPool('orca', a, b, { tvlUsd: 20_000 }), WarnedPoolError);
-  await assert.rejects(() => positions.poolsForPair(a, b, 'orca', { tvlUsd: 20_000 }), WarnedPoolError);
+  const why = 'In einem Splash-Pool von Orca gilt jede Position für alle Preise: Eine Range gibt es dort nicht.';
+  await assert.rejects(() => positions.poolDepth('orca', a, b, { tvlUsd: 20_000 }), (error: Error) => error instanceof ShutPoolError && error.message === `${why} Die App zahlt dort nicht ein.`);
+  await assert.rejects(() => positions.findPool('orca', a, b, { tvlUsd: 20_000 }), ShutPoolError);
+  await assert.rejects(() => positions.poolsForPair(a, b, 'orca', { tvlUsd: 20_000 }), ShutPoolError);
   // the others of the pair without it
   assert.deepEqual((await positions.poolsForPair(a, b, 'orca')).map((pool) => pool.address), [SPYX]);
   assert.deepEqual((await positions.poolsForPair(a, b, 'orca', { tvlUsd: 90_000 })).map((pool) => pool.address), [SPYX]);
@@ -381,18 +418,43 @@ test('a pool Orca warns of: the finder says so and offers no position, its card 
   reader.want([card]);
   await reader.settled();
   const [shown] = reader.checkedAll([card]);
-  assert.equal(shown?.warnedBy, 'Orca');
+  assert.equal(shown?.shut, why);
   assert.equal(reader.checkedAll([card])[0], shown, 'dieselbe Karte, nicht jedes Mal eine neue');
   assert.equal(reader.checked(shown!), shown);
   assert.equal(staysOut(shown!), true);
   assert.deepEqual(earningPools([shown!]), []);
   assert.equal(earningPools([card]).length, 1);
-  // Orca is silent later: the warning stays, and nothing is drawn again
+  // Orca is silent later: the reason stays, and nothing is drawn again
   const version = reader.version;
   answers = false;
   now += DEPTH_FRESH_MS;
   reader.want([card]);
   await reader.settled();
-  assert.equal(reader.checked(card).warnedBy, 'Orca');
+  assert.equal(reader.checked(card).shut, why);
   assert.equal(reader.version, version);
+});
+
+test('Orca\'s Splash pools know no range: the app offers none, neither from the finder nor for a pair', async () => {
+  const [a, b] = [WSOL_MINT, USDC_MINT];
+  const offer = (address: string, tvl: number, more: object) => ({
+    address,
+    feeRate: 10_000,
+    protocolFeeRate: 1_300,
+    tvlUsdc: String(tvl),
+    tokenA: { address: a, symbol: 'SOL' },
+    tokenB: { address: b, symbol: 'USDC' },
+    stats: { '24h': { yieldOverTvl: '0.001' } },
+    ...more,
+  });
+  // (told by its kind, and by the tick spacing its program knows no range from)
+  const list = [offer(SPYX, 90_000, { poolType: 'whirlpool', tickSpacing: 64 }), offer(SPYX_SOL, 20_500, { poolType: 'splashpool', tickSpacing: 32_896 }), offer(a, 5_000, { tickSpacing: 32_896 })];
+  assert.deepEqual(parseOrcaPools({ data: list }).map((pool) => pool.splash), [undefined, true, true]);
+  const { positions } = positionsWith({ api: (url) => (url.startsWith('https://api.orca.so/') ? { data: list } : undefined) });
+  const noRange = /^In einem Splash-Pool von Orca gilt jede Position für alle Preise: Eine Range gibt es dort nicht\. Die App zahlt dort nicht ein\.$/;
+  const refused = (error: Error) => error instanceof ShutPoolError && noRange.test(error.message);
+  await assert.rejects(() => positions.poolDepth('orca', a, b, { tvlUsd: 20_000 }), refused);
+  await assert.rejects(() => positions.findPool('orca', a, b, { tvlUsd: 20_000 }), refused);
+  await assert.rejects(() => positions.poolsForPair(a, b, 'orca', { address: SPYX_SOL }), refused);
+  assert.deepEqual((await positions.poolsForPair(a, b, 'orca')).map((pool) => pool.address), [SPYX]);
+  assert.deepEqual((await positions.poolsFor(a)).pools.map((pool) => pool.address), [SPYX]);
 });

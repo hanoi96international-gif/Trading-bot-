@@ -63,7 +63,7 @@ function plan(request: SwapRequest, gasUsd = 0.05, loss = 0): SwapPlan {
     usdIn,
     usdOut,
     wayLabel: 'Aero CL100',
-    quotes: [{ via: 'pool', label: 'Aero CL100', amountOut: quoteOut, gasUsd, best: true }],
+    quotes: [{ id: 'pool:aero:0x1', via: 'pool', label: 'Aero CL100', amountOut: quoteOut, gasUsd, best: true, chosen: true }],
     lines: [],
     warnings: [],
   };

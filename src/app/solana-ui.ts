@@ -4,12 +4,13 @@
 import { amountHint } from '../numbers.ts';
 import { formatUnits } from 'ethers';
 import type { PostFn } from '../http.ts';
+import type { MarketPrice } from '../market-price.ts';
 import type { FinderPool, SolanaPoolRef } from '../pools.ts';
 import { RWA_TOKENS } from '../rwa.ts';
 import { isSolanaAddress } from '../solana/base.ts';
 import { exportPrivateKey, newSolanaKeypair, solanaFromMnemonic, solanaFromPrivateKey, type SolanaKeypair } from '../solana/keys.ts';
 import { NATIVE } from '../bots.ts';
-import { NATIVE_SOL, SOL_DECIMALS, USDC_MINT, USDT_MINT, WSOL_MINT } from '../solana/programs.ts';
+import { NATIVE_SOL, SOLANA_DOLLARS, SOL_DECIMALS, USDC_MINT, USDT_MINT, WSOL_MINT } from '../solana/programs.ts';
 import { SolanaRpc } from '../solana/rpc.ts';
 import type { SolLend } from '../solana/lending.ts';
 import { SOL_STAKE_TOKENS, type SolStaking } from '../solana/staking.ts';
@@ -29,10 +30,11 @@ import { type RelayClient, type Requester, SOLANA_CHAIN_ID } from './relay.ts';
 import type { TaxToken } from './tax-ui.ts';
 import type { KeyValueStorage } from './platform.ts';
 import { SolanaBotWallet } from './solana-bot.ts';
-import { SOLANA_DOLLARS, SolanaPositions } from './solana-positions.ts';
+import { SolanaPositions } from './solana-positions.ts';
 import type { Proven } from './unproven.ts';
 import { SolanaPositionsView } from './solana-positions-ui.ts';
-import { SOURCE_NAMES, type SolanaSwapPlan, SolanaTrader } from './solana-swap.ts';
+import { SOURCE_NAMES, SolanaRefusedError, type SolanaSwapPlan, type SolanaSwapSource, SolanaTrader, takenQuote } from './solana-swap.ts';
+import { type WayLine, behindBest, waysList } from './swap-ways-ui.ts';
 import {
   type SolanaBalances,
   type SolanaHolding,
@@ -59,10 +61,8 @@ export function isNft(holding: SolanaHolding): boolean {
 }
 
 const BALANCES_MAX_AGE_MS = 60_000;
-/** Mark of the automatic search for positions per Solana wallet ("done:<time>" or "try:<n>"). */
-const POSITION_SEARCH_KEY = 'solanaPositionSearch';
-/** The search for the wallet's Solana positions runs at every start, but not twice within this time (a reload). */
-const SEARCH_AGAIN_MS = 2 * 60_000;
+/** When the positions were last searched for, per wallet (up to 2.3.2). */
+const OLD_SEARCH_KEY = 'solanaPositionSearch';
 /** A plan older than this is asked for again before it is sent. */
 const PLAN_MAX_AGE_MS = 30_000;
 /** SOL that "Max" leaves for fees and new token accounts. */
@@ -89,6 +89,8 @@ export interface SolanaViewHooks {
   /** What worked with real money already (src/app/unproven.ts). */
   proven?: Proven;
   requester: Requester | undefined;
+  /** DexScreener's prices of Solana's tokens (src/market-price.ts). */
+  market?: MarketPrice;
   /** Relay's client of the app (one of the sources of a swap), with the user's API key. */
   relay: RelayClient;
   post: PostFn;
@@ -148,6 +150,8 @@ export interface SolanaViewHooks {
   dailyLimit(): number;
   /** A protection of the position is about to close it. */
   guarded(id: string): boolean;
+  /** A position goes on as another one (`name`), opened anew elsewhere. */
+  succeeded(before: string, now: string, name: string): void;
   /** A message on the phone (a Solana position needs SOL, was closed …). */
   notify(text: string): void;
   /** Annual volatility of a pair by its symbols, where GeckoTerminal has no candles of the pool. */
@@ -267,12 +271,12 @@ export interface SolanaBotChoice {
 
 /** Dollars both sides of a swap are worth: the market's by the trader's offer, else by Jupiter's prices. */
 function planWorth(plan: SolanaSwapPlan): { usdIn?: number; usdOut?: number } {
-  const best = plan.quotes[0]!;
-  if (best.usd) return { usdIn: best.usd.in, usdOut: best.usd.out };
+  const taken = takenQuote(plan);
+  if (taken.usd) return { usdIn: taken.usd.in, usdOut: taken.usd.out };
   const { output: out } = plan;
   return {
     ...(plan.input.usd !== undefined ? { usdIn: plan.input.usd } : {}),
-    ...(out.usdPrice !== undefined ? { usdOut: Number(formatUnits(best.outAmount, out.decimals)) * (out.uiMultiplier ?? 1) * out.usdPrice } : {}),
+    ...(out.usdPrice !== undefined ? { usdOut: Number(formatUnits(taken.outAmount, out.decimals)) * (out.uiMultiplier ?? 1) * out.usdPrice } : {}),
   };
 }
 
@@ -303,7 +307,7 @@ function costBox(usdIn: number | undefined, usdOut: number | undefined): HTMLEle
 /** What a swap costs, how thin its pool is for the amount, and that nobody can tell where a price is missing. */
 function worthNotes(plan: SolanaSwapPlan): (HTMLElement | null)[] {
   const { usdIn, usdOut } = planWorth(plan);
-  const impact = plan.quotes[0]!.priceImpactPct;
+  const impact = takenQuote(plan).priceImpactPct;
   return [
     costBox(usdIn, usdOut),
     impact !== undefined && impact > 1
@@ -330,13 +334,13 @@ export class SolanaView {
   private failedAt = 0;
   private readonly form = { from: NATIVE_SOL, to: USDC_MINT, amount: '', slippageBps: 50 };
   private plan?: SolanaSwapPlan;
+  /** The way somebody chose for these two tokens (undefined: the best one), and those that were just tried in vain. */
+  private way?: SolanaSwapSource;
+  private readonly refused = new Set<SolanaSwapSource>();
   private quoting = false;
   private swapMessage = '';
   private search = '';
   private searching = false;
-  /** The search for the wallet's Solana positions is under way. */
-  /** The wallet whose positions are searched now. */
-  private findingPositions?: string;
   private found: Choice[] = [];
   /** Interest on dollars (Jupiter Lend), read again after half an hour. */
   private lend: SolLend[] = [];
@@ -366,8 +370,10 @@ export class SolanaView {
       changed: () => hooks.changed(),
       dailyLimit: () => hooks.dailyLimit(),
       guarded: (id) => hooks.guarded(id),
+      succeeded: (before, slot) => hooks.succeeded(before, slot.id, this.positions.label(slot)),
       notify: (text) => hooks.notify(text),
       volatility: (a, b) => hooks.volatility(a, b),
+      ...(hooks.market ? { market: hooks.market } : {}),
     });
     this.botWallet = new SolanaBotWallet(() => (this.wallet && this.trader ? { wallet: this.wallet, trader: this.trader } : undefined), this.positions);
     this.positionsView = new SolanaPositionsView({
@@ -534,46 +540,32 @@ export class SolanaView {
       this.plan = undefined;
     }
     this.positions.attach(this.wallet, this.trader);
-    if (this.wallet && this.wallet.address !== old) setTimeout(() => this.autoFindPositions(), 0);
+    if (this.wallet && this.wallet.address !== old) setTimeout(() => this.comparePositions(), 0);
   }
 
   /**
-   * At every start, and when the app comes back after a while: the Solana wallet's positions of Orca and Raydium that
-   * are not in the app yet (opened in Phantom, on another device) come in as "Nur beobachten". Positions removed here
-   * by hand stay out. Not again within `minAgeMs` of the last search.
+   * At every start, when the app comes back to the front and every minute while it is open: what the app shows is
+   * compared with the chain (`SolanaPositions.compare`). Positions opened in Phantom or on another device come in as
+   * "Nur beobachten", those closed there leave. Ones removed here by hand stay out.
    */
-  autoFindPositions(minAgeMs = SEARCH_AGAIN_MS): void {
+  comparePositions(): void {
     const wallet = this.wallet;
-    if (!wallet || this.findingPositions === wallet.address) return;
-    const key = `${POSITION_SEARCH_KEY}:${wallet.address}`;
-    const last = Number(this.hooks.storage.get(key)?.match(/^(?:done|at):(\d+)$/)?.[1]);
-    if (Number.isFinite(last) && Date.now() - last < minAgeMs) return;
-    this.hooks.storage.set(key, `at:${Date.now()}`);
-    this.findingPositions = wallet.address;
+    if (!wallet) return;
+    // (up to 2.3.2: when the positions were last searched for)
+    this.hooks.storage.remove(`${OLD_SEARCH_KEY}:${wallet.address}`);
     void this.positions
-      .discover()
-      .then(async (found) => {
-        const added: string[] = [];
-        for (const entry of found) {
-          // another key was entered meanwhile
-          if (this.wallet?.address !== wallet.address) return;
-          try {
-            added.push(this.positions.label(await this.positions.add(entry)));
-          } catch {
-            // the NFT is no longer in this wallet, or the position was added meanwhile
-          }
-        }
-        if (added.length) {
-          this.hooks.toast(`${added.length === 1 ? '1 Solana-Position' : `${added.length} Solana-Positionen`} gefunden und hinzugefügt (Modus „Nur beobachten“): ${added.join(', ')}.`);
-        }
+      .compare()
+      .then(({ added, gone }) => {
+        if (this.wallet?.address !== wallet.address) return;
+        if (added.length) this.hooks.toast(`${added.length === 1 ? '1 Solana-Position' : `${added.length} Solana-Positionen`} gefunden und hinzugefügt (Modus „Nur beobachten“): ${added.join(', ')}.`);
+        else if (gone.length) this.hooks.toast(`Nicht mehr da, aus der App genommen: ${gone.join(', ')}.`);
       })
-      .catch(() => {
-        // no node and no Jupiter: the next start searches again
-        this.hooks.storage.remove(key);
-      })
-      .finally(() => {
-        if (this.findingPositions === wallet.address) this.findingPositions = undefined;
-      });
+      .catch(() => undefined); // no wallet any more
+  }
+
+  /** When the positions were last compared with the chain (ms), and what is still open; undefined without a wallet. */
+  get compared(): { at?: number; open: boolean; searching: boolean } | undefined {
+    return this.wallet && { at: this.positions.comparedAt, open: this.positions.compareOpen, searching: this.positions.compareSearching };
   }
 
   get address(): string | undefined {
@@ -1380,8 +1372,7 @@ export class SolanaView {
     if (target.pay) this.form.from = target.pay;
     if (this.form.from === target.mint) this.form.from = NATIVE_SOL;
     if (this.form.from !== paid) this.form.amount = '';
-    this.plan = undefined;
-    this.swapMessage = '';
+    this.changed(true);
     // the kept form still names the token of before: it is built anew (see swapCard)
     this.version++;
   }
@@ -1396,9 +1387,12 @@ export class SolanaView {
     return [...out.values()];
   }
 
-  private changed(): void {
+  /** The offer on the screen is for something else now; `tokens`: also the way chosen was for others. */
+  private changed(tokens = false): void {
     this.plan = undefined;
     this.swapMessage = '';
+    this.refused.clear();
+    if (tokens) this.way = undefined;
   }
 
   /** The swap form, kept while nothing in it changed (a redraw of the page would else take the focus while typing). */
@@ -1430,7 +1424,7 @@ export class SolanaView {
     fromSelect.addEventListener('change', () => {
       this.form.from = fromSelect.value;
       this.form.amount = '';
-      this.changed();
+      this.changed(true);
       this.bump();
     });
     const choices = this.choices().filter((choice) => choice.mint !== this.form.from);
@@ -1444,7 +1438,7 @@ export class SolanaView {
     );
     toSelect.addEventListener('change', () => {
       this.form.to = toSelect.value;
-      this.changed();
+      this.changed(true);
       this.bump();
     });
     const amountInput = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0', 'aria-label': 'Betrag', autocomplete: 'off', value: this.form.amount });
@@ -1459,7 +1453,7 @@ export class SolanaView {
       }
     });
     const target = choices.find((choice) => choice.mint === this.form.to);
-    const best = this.plan?.quotes[0];
+    const taken = this.plan && takenQuote(this.plan);
     const back = holdings.find((holding) => holding.mint === this.form.to);
     const boxes = swapBoxes({
       pay: {
@@ -1486,13 +1480,13 @@ export class SolanaView {
         symbol: target?.symbol ?? '',
         avatar: target ? solanaAvatar(target, false) : null,
         select: toSelect,
-        side: 'bester Weg, automatisch',
-        ...(this.plan && best ? { amount: units(best.outAmount, this.plan.output.decimals, this.plan.output.uiMultiplier), usd: planWorth(this.plan).usdOut } : {}),
+        side: this.way ? 'Weg selbst gewählt' : this.plan?.chosen ? 'nächster Weg' : 'bester Weg, automatisch',
+        ...(this.plan && taken ? { amount: units(taken.outAmount, this.plan.output.decimals, this.plan.output.uiMultiplier), usd: planWorth(this.plan).usdOut } : {}),
       },
       turn: back
         ? () => {
             [this.form.from, this.form.to, this.form.amount] = [this.form.to, this.form.from, ''];
-            this.changed();
+            this.changed(true);
             this.bump();
           }
         : undefined,
@@ -1539,7 +1533,7 @@ export class SolanaView {
                       onclick: () => {
                         this.extra = choice;
                         this.form.to = choice.mint;
-                        this.changed();
+                        this.changed(true);
                         this.bump();
                       },
                     },
@@ -1584,7 +1578,8 @@ export class SolanaView {
       });
   }
 
-  private getQuote(): void {
+  /** `said`: what stands over the new offer (why the last one came to nothing). */
+  private getQuote(said = ''): void {
     const trader = this.trader;
     const holding = this.balances?.holdings.find((entry) => entry.mint === this.form.from);
     if (!trader || this.quoting) return;
@@ -1603,16 +1598,28 @@ export class SolanaView {
       return;
     }
     this.quoting = true;
-    this.swapMessage = '';
+    this.swapMessage = said;
+    if (!said) this.refused.clear();
     this.plan = undefined;
     this.bump();
+    const inputs = () => Object.values(this.form).join('|');
+    const asked = inputs();
     trader
       .prepare(holding, this.form.to, raw, this.form.slippageBps, { traders: true })
       .then((plan) => {
+        // (typed on meanwhile: these offers are for something else)
+        if (asked !== inputs()) return;
+        // the way chosen before, else the best one that was not just tried in vain
+        const wanted = plan.quotes.find((quote) => (this.way ? quote.source === this.way : !this.refused.has(quote.source)));
+        if (wanted && wanted !== plan.quotes[0]) plan.chosen = wanted.source;
+        if (this.way && !wanted) {
+          this.way = undefined;
+          this.swapMessage = 'Den Weg, den du gewählt hattest, gibt es dafür gerade nicht. Jetzt steht hier der beste.';
+        }
         this.plan = plan;
       })
       .catch((error: unknown) => {
-        this.swapMessage = this.hooks.errorText(error);
+        if (asked === inputs()) this.swapMessage = this.hooks.errorText(error);
       })
       .finally(() => {
         this.quoting = false;
@@ -1623,34 +1630,54 @@ export class SolanaView {
   private planBox(): HTMLElement | null {
     const plan = this.plan;
     if (!plan) return null;
-    const best = plan.quotes[0];
+    const taken = takenQuote(plan);
     const out = plan.output;
     const choice = this.choices().find((entry) => entry.mint === out.mint);
     return h(
       'div',
       { class: 'solana-plan' },
-      h('p', { class: 'small muted' }, `Mindestens ${units(best.minOut, out.decimals, out.uiMultiplier)} ${out.symbol} · bester Weg: ${SOURCE_NAMES[best.source]}${best.route ? ` (${best.route})` : ''}`),
+      h('p', { class: 'small muted' }, `Mindestens ${units(taken.minOut, out.decimals, out.uiMultiplier)} ${out.symbol} · über ${SOURCE_NAMES[taken.source]}${taken.route ? ` (${taken.route})` : ''}`),
       ...worthNotes(plan),
       this.taxNote(plan),
-      best.source === 'traders'
+      taken.source === 'traders'
         ? h('div', {}, this.hooks.proven?.note('traders') ?? null, h('p', { class: 'small muted' }, 'Fester Preis eines Händlers, gilt etwa eine Minute; beim Tauschen holt die App ihn frisch und prüft ihn. Der Händler zahlt die Gebühr des Netzes.'))
         : null,
       choice?.verified === false ? h('p', { class: 'small warning' }, 'Jupiter hat diesen Token nicht geprüft. Es gibt viele Fälschungen mit echten Namen: Adresse prüfen.') : null,
-      h(
-        'table',
-        { class: 'swap-quotes solana-quotes' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Weg'), h('th', {}, out.symbol))),
-        h(
-          'tbody',
-          {},
-          ...plan.quotes.map((quote, i) =>
-            h('tr', { class: i === 0 ? 'swap-quote best' : 'swap-quote' }, h('td', {}, i === 0 ? icon('check') : '', ` ${SOURCE_NAMES[quote.source]}`), h('td', {}, units(quote.outAmount, out.decimals, out.uiMultiplier))),
-          ),
-          ...plan.failed.map((failure) => h('tr', { class: 'swap-quote failed' }, h('td', {}, SOURCE_NAMES[failure.source]), h('td', { class: 'small muted' }, failure.reason))),
-        ),
-      ),
-      h('button', { type: 'button', class: 'primary wide', onclick: () => this.confirmSwap() }, `Tauschen über ${SOURCE_NAMES[best.source]}`),
+      waysList(this.ways(plan), {
+        symbol: out.symbol,
+        pick: (source) => {
+          const best = plan.quotes[0]!.source;
+          this.way = source === best ? undefined : (source as SolanaSwapSource);
+          plan.chosen = this.way;
+          this.bump();
+        },
+        fold: (_key, summary, ...rows) => h('details', { class: 'solana-ways-refused' }, h('summary', {}, summary), ...rows),
+      }),
+      h('button', { type: 'button', class: 'primary wide', onclick: () => this.confirmSwap() }, `Tauschen über ${SOURCE_NAMES[taken.source]}`),
     );
+  }
+
+  /** The ways of an offer for the list. */
+  private ways(plan: SolanaSwapPlan): WayLine[] {
+    const { quotes, failed, output: out } = plan;
+    const taken = takenQuote(plan);
+    const [best] = quotes;
+    const usdOut = out.usdPrice === undefined ? undefined : out.usdPrice * (out.uiMultiplier ?? 1);
+    return [
+      ...quotes.map((quote): WayLine => {
+        const refused = this.refused.has(quote.source);
+        return {
+          id: quote.source,
+          label: SOURCE_NAMES[quote.source],
+          out: units(quote.outAmount, out.decimals, out.uiMultiplier),
+          facts: [quote === best ? '' : behindBest({ amountOut: quote.outAmount }, { amountOut: best.outAmount }, false, out.decimals, usdOut), quote.source === 'traders' ? 'fester Preis' : ''].filter(Boolean),
+          warnings: refused ? ['eben gescheitert'] : [],
+          best: quote === best && !refused,
+          chosen: quote === taken,
+        };
+      }),
+      ...failed.map(({ source, reason }): WayLine => ({ id: source, label: SOURCE_NAMES[source], facts: [reason], warnings: [], best: false, chosen: false })),
+    ];
   }
 
   private taxNote(plan: SolanaSwapPlan): HTMLElement | null {
@@ -1668,30 +1695,38 @@ export class SolanaView {
       this.getQuote();
       return;
     }
-    const best = plan.quotes[0];
+    const taken = takenQuote(plan);
     const out = plan.output;
     this.hooks.openDialog(
       'Tauschen auf Solana',
       [
         h('p', {}, `${units(plan.input.amount, plan.input.decimals, plan.input.uiMultiplier)} ${plan.input.symbol}${plan.input.usd !== undefined ? ` (≈ ${money(plan.input.usd)})` : ''}`),
-        h('p', {}, '→ ', h('strong', {}, `${units(best.outAmount, out.decimals, out.uiMultiplier)} ${out.symbol}`), ` (mindestens ${units(best.minOut, out.decimals, out.uiMultiplier)})`),
+        h('p', {}, '→ ', h('strong', {}, `${units(taken.outAmount, out.decimals, out.uiMultiplier)} ${out.symbol}`), ` (mindestens ${units(taken.minOut, out.decimals, out.uiMultiplier)})`),
         ...worthNotes(plan),
         this.taxNote(plan),
         h(
           'p',
           { class: 'small muted' },
-          `Über ${SOURCE_NAMES[best.source]}. Vor dem Senden simuliert die App die Transaktion auf der Chain und prüft, dass nicht mehr abgeht und mindestens das Minimum ankommt. ` +
-            (best.source === 'traders' ? 'Die Gebühr zahlt der Händler; ein neues Token-Konto kostet einmalig ≈ 0,002 SOL.' : 'Gebühr meist unter 0,001 SOL; ein neues Token-Konto kostet einmalig ≈ 0,002 SOL.'),
+          `Über ${SOURCE_NAMES[taken.source]}${this.way ? ', selbst gewählt' : ''}. Vor dem Senden simuliert die App die Transaktion auf der Chain und prüft, dass nicht mehr abgeht und mindestens das Minimum ankommt. ` +
+            (taken.source === 'traders' ? 'Die Gebühr zahlt der Händler; ein neues Token-Konto kostet einmalig ≈ 0,002 SOL.' : 'Gebühr meist unter 0,001 SOL; ein neues Token-Konto kostet einmalig ≈ 0,002 SOL.'),
         ),
       ],
       'Tauschen',
       () => {
         void this.hooks.runTrade('Tauschen auf Solana', async (progress) => {
           const given = `${units(plan.input.amount, plan.input.decimals, plan.input.uiMultiplier)} ${plan.input.symbol}`;
-          const expected = { kind: 'swap' as const, title: `${given} → ≈ ${units(best.outAmount, out.decimals, out.uiMultiplier)} ${out.symbol}`, detail: `über ${SOURCE_NAMES[best.source]}` };
+          const expected = { kind: 'swap' as const, title: `${given} → ≈ ${units(taken.outAmount, out.decimals, out.uiMultiplier)} ${out.symbol}`, detail: `über ${SOURCE_NAMES[taken.source]}` };
           let result!: Awaited<ReturnType<typeof trader.swap>>;
           await this.onRecord(expected, async (signed) => {
-            result = await trader.swap(plan, progress, signed);
+            result = await trader.swap(plan, progress, signed).catch((error: unknown) => {
+              // nothing was swapped: the others with the numbers of now
+              if (error instanceof SolanaRefusedError && this.plan === plan) {
+                for (const source of error.sources) this.refused.add(source);
+                this.way = undefined;
+                this.getQuote(error.message);
+              }
+              throw error;
+            });
             return { kind: 'swap', title: `${given} → ${units(result.received, out.decimals, out.uiMultiplier)} ${out.symbol}`, detail: `über ${SOURCE_NAMES[result.source]}`, signature: result.signature };
           });
           const got = `${units(result.received, out.decimals, out.uiMultiplier)} ${out.symbol}`;
@@ -1702,7 +1737,7 @@ export class SolanaView {
           );
           if (result.source === 'traders') this.hooks.proven?.mark('traders');
           this.hooks.toast(`Getauscht über ${SOURCE_NAMES[result.source]}: ${got}.`);
-          this.plan = undefined;
+          this.changed(true);
           this.form.amount = '';
           this.balances = undefined;
           this.refresh(0);

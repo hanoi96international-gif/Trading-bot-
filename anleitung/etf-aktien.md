@@ -10,6 +10,14 @@ Solana) oder Industrieländer ohne USA (MSCI EAFE: IEFAon, EFAon) zusammen mit e
 gut 70 % aus US-Aktien. Wer einen Fonds wie diesen über einen Sparplan beim Broker kauft, besitzt echte Fondsanteile; ein
 Token ist nur eine Forderung gegen seinen Emittenten.
 
+**Neu in 2.3.3: Kurse schneller da, und das Geld in allen Pools gezählt**
+
+- **Kurse:** Die App fragt jetzt für alles auf dieser Seite dieselben Quellen: DexScreener, auf Solana Jupiter, auf X Layer GeckoTerminal. Die Token mit dem meisten Geld kommen zuerst, und jede Antwort steht sofort da. Vorher kamen
+  Fonds und Metalle von GeckoTerminal, das nur wenige Abfragen in der Minute erlaubt: Das dauerte Minuten.
+- **Geld in den Pools:** Was in allen Pools eines Tokens zusammen liegt und gehandelt wird, zählt das eigene Verzeichnis der App (siehe [Pools finden](pools-und-vaults.md)). Es kennt auch Pools, in denen gerade niemand handelt.
+- **Der größte Pool jeder Chain** steht auf der aufgeklappten Karte; ein Tipp öffnet ihn zum Anlegen, wenn der Bot ihn verwalten kann, sonst seine Seite.
+- **Antwortet eine Quelle nicht,** steht da, welche, und von wann die Zahlen sind. Nach einer Minute fragt die App von selbst noch einmal, und nur nach dem, was fehlt.
+
 **Neu in 2.1.1:** „Pools mit Ertrag“ auf der aufgeklappten Karte zeigt jeden Pool wie im Pool-Finder: Paar, DEX, Gebühr und Chain, darunter die APR je Range über die ganze Breite.
 
 **Neu in 1.67.0: Sparplan auf ETFs, Aktien, Metalle und Körbe.** Jede Karte, deren Token handelt, hat den Knopf **„Sparplan“**: Er
@@ -108,9 +116,10 @@ HyperSwap V3 und Ramses V3 (siehe [Weitere Chains](dexe.md)).
   Uniswaps Liste, an der Chain geprüft); der Bot kann dort Positionen anlegen und rebalancen.
 - **Solana im Pool-Finder** (siehe dort): auch die Pools der xStocks bei Orca und Raydium (QQQx/USDC 2,3 Mio. $,
   SPYx/USDC 1,9 Mio. $, GLDx/USDC 0,6 Mio. $ …).
-- **Warum so wenige?** Von 480 Token des Katalogs (423 Fonds) haben am 17.12.2026 nur 49 überhaupt einen DEX-Pool bei
-  DefiLlama, 36 ab 100 Tsd. $. Je Emittent mit Pool ab 10 Tsd. $: Ondo 4 von 135, Reality 0 von 99, Dinari 5 von 78,
-  xStocks 4 von 34, Robinhood 7 von 24, bStocks 1 von 15, Backed 0 von 9. Die meisten Fonds-Token werden beim
+- **Warum so viele ohne Pool?** Von 540 Fonds, Metallen und Körben des Katalogs hatten am 31.12.2026 nur 121 einen Pool, in dem der Bot
+  Positionen verwalten kann, 87 davon mit zusammen mindestens 10 Tsd. $. Je Emittent ab 10 Tsd. $: Ondo 7 von 138, Reality 0 von 99, Dinari 0 von 78,
+  xStocks 4 von 34, Robinhood 8 von 24, bStocks 7 von 21, Backpack 10 von 11, Backed 0 von 9. Bei den Aktien ist es umgekehrt: 387 von 445 haben einen.
+  Die meisten Fonds-Token werden beim
   Emittenten zum Fondspreis ausgegeben und zurückgenommen (mit KYC, nicht für US-Personen) und an Börsen wie Kraken,
   Bybit oder Bitget gehandelt; eine DEX-Liquidität gibt es nur, wo ein Market-Maker oder Anreize sie stellen. Für
   Liquiditätsanbieter ist sie riskant: Die Aktie handelt nur zu Börsenzeiten, der Token rund um die Uhr, und
@@ -194,17 +203,16 @@ HyperSwap V3 und Ramses V3 (siehe [Weitere Chains](dexe.md)).
   Fonds der Emittenten Ondo, xStocks, Robinhood, bStocks, Anchored, Reality, Dinari, Backpack, WisdomTree und Superstate;
   seit 1.20.0 auch die ganze Liste der Coins), der Fabrik von Robinhood und dem Vertrag von Coinbase an der Chain und
   Jupiters geprüfter Liste (Solana), mit Adressen je Chain; die Liquidität vom Stand des Katalogs und alle Pools der Token
-  von DexScreener. Die Aktien kommen aus denselben Quellen. Live in der App: Fonds und Metalle von **GeckoTerminal**
-  (mit dem größten Pool jedes Tokens), Aktien von **DexScreener** (auf X Layer GeckoTerminal), alles auf Solana von
-  **Jupiter**, die Zahlen der Pools für den Bot von DexScreener. Die App fragt nacheinander mit Pausen (GeckoTerminal
-  erlaubt ohne Schlüssel nur wenige Abfragen in der Minute) und hält die Daten eine Stunde.
+  von DexScreener. Die Aktien kommen aus denselben Quellen. Live in der App (ab 2.3.3): alle Kurse von **DexScreener**, auf
+  Solana von **Jupiter**, auf X Layer von **GeckoTerminal**; was in den Pools liegt und was sie verdienen, aus dem eigenen
+  Verzeichnis der App. Die App hält die Kurse eine Stunde.
 - **Auswahl:** Gruppen Aktien, Welt, USA, Europa, Länder, Branchen, Anleihen, Krypto-ETFs, Krypto-Körbe, Edelmetalle,
   Rohstoffe; Chips „Handelbar“ (nur Token mit mindestens 10 Tsd. $ Liquidität auf einer Chain; seit 1.18.0 nicht mehr
   vorgewählt), „Mit Ertrag“,
   Krypto-Körbe, Edelmetalle, S&P 500; Chain, Fonds, Emittent, Suche (auch nach Ticker, Anbieter, Emittent,
   Bestandteil eines Korbs oder Adresse), Sortierung nach Liquidität, APR, Volumen, Marktwert oder Name.
 - **Karte:** Kurs, Liquidität, Volumen, Marktwert, Emittent, welchem Fonds er folgt (oder „Korb“), Anbieter, der
-  Korb, die Chains mit ihrem größten Pool (Link zu GeckoTerminal), die Liquidität auf Solana (nur Info), die Pools mit
+  Korb, die Chains mit ihrem größten Pool (antippen öffnet ihn), die Liquidität auf Solana, die Pools mit
   Ertrag und zugeklappt, was der Token beim Emittenten ist (Deckung, wer kaufen darf, Rücknahme).
 - **Kaufen** öffnet den Swap mit dem Token als Ziel und dem größten Guthaben auf seiner Chain zum Bezahlen (der
   beste Weg wird wie immer gewählt, auf der Robinhood Chain auch über USDG oder WETH). Ohne Guthaben auf der Chain

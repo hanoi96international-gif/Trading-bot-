@@ -1,6 +1,6 @@
 // "Steuer-Übersicht" in the tab Verlauf: the year of the ledger in euros (src/tax.ts), with what the app cannot know
 // asked for instead of guessed, and a table for the tax adviser. And the euro's price, kept with every transaction.
-import { isDollarToken } from '../pegs.ts';
+import { currencyAt } from '../currencies.ts';
 import { fundWords } from '../fund-tokens.ts';
 import { FREE_INCOME_EUR, FREE_SALES_EUR, type KnownCost, type OpenLot, type TaxReport, assetOf, openLots, taxCsv, taxReport, taxYears } from '../tax.ts';
 import { type HeldAsset, losses, saleHint } from '../tax-hint.ts';
@@ -71,19 +71,14 @@ export interface TaxToken {
   usd?: number;
 }
 
-/**
- * Whether the year of holding is a question at all: not for dollars and euros, and not for tokens of funds and stocks
- * (notes on a security are taxed like the security: no time makes them free).
- */
-const yearCounts = ({ chainId, token, symbol }: Pick<TaxToken, 'chainId' | 'token' | 'symbol'>): boolean =>
-  !isDollarToken(symbol) && !/^EUR/i.test(symbol) && (token === undefined || !fundWords(chainId === SOLANA_ID ? undefined : chainId, [token]));
-
 export interface TaxHooks {
   storage: KeyValueStorage;
   ledger: Pick<Ledger, 'entries' | 'months'>;
   euro: EuroRate;
   /** What the wallet of the ledger holds now. */
   held?(): TaxToken[];
+  /** A token that counts as a dollar (`token` undefined: the gas coin). */
+  isDollar(chainId: string, token: string | undefined, symbol: string): boolean;
   saveFile?(name: string, type: string, text: string): Promise<boolean>;
   openDialog(title: string, content: Child[], action: string, onAction: () => boolean): void;
   toast(text: string, error?: boolean): void;
@@ -107,6 +102,15 @@ export class TaxView {
 
   constructor(private readonly hooks: TaxHooks) {}
 
+  /**
+   * Whether the year of holding is a question at all: not for dollars and the coins of other currencies, and not for tokens
+   * of funds and stocks (notes on a security are taxed like the security: no time makes them free).
+   */
+  private yearCounts({ chainId, token, symbol }: Pick<TaxToken, 'chainId' | 'token' | 'symbol'>): boolean {
+    if (this.hooks.isDollar(chainId, token, symbol) || currencyAt(chainId, token)) return false;
+    return token === undefined || !fundWords(chainId === SOLANA_ID ? undefined : chainId, [token]);
+  }
+
   /** What the ledger knows is held; undefined without a euro rate or without transactions. */
   private open(): ReadonlyMap<string, readonly OpenLot[]> | undefined {
     const now = Date.now();
@@ -125,7 +129,7 @@ export class TaxView {
   /** Before a sale: that a few days of waiting make it free of tax, that a loss soon counts no more, or that it is free. */
   saleNote(sale: TaxToken): HTMLElement | null {
     const rate = this.hooks.euro.last?.usd;
-    if (!rate || !sale.usd || !yearCounts(sale)) return null;
+    if (!rate || !sale.usd || !this.yearCounts(sale)) return null;
     const lots = this.open()?.get(assetOf(sale.chainId, { token: sale.token ?? 'native', symbol: sale.symbol }));
     const hint = lots && saleHint(lots, sale.amount, sale.usd / rate, Date.now());
     if (!hint) return null;
@@ -152,7 +156,7 @@ export class TaxView {
     if (now.getMonth() !== 11 || report.year !== now.getFullYear()) return null;
     const held = new Map<string, HeldAsset>();
     for (const token of this.hooks.held?.() ?? []) {
-      if (!token.usd || !yearCounts(token)) continue;
+      if (!token.usd || !this.yearCounts(token)) continue;
       const asset = assetOf(token.chainId, { token: token.token ?? 'native', symbol: token.symbol });
       const line = held.get(asset) ?? { asset, amount: 0, euros: 0 };
       line.amount += token.amount;

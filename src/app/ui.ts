@@ -6,17 +6,18 @@ import qrcode from 'qrcode-generator';
 import LOGO from '../assets/logo.webp';
 import { CHAINS, SOLANA_RELAY_ID, chainInfo, chainLabel, explorerOf } from '../chains.ts';
 import { MarketPrices, mergedPools } from '../market-price.ts';
-import { isStableSymbol, knownStables, knownTokens, knownWeth, poolStableIndex, setStablePrice } from '../prices.ts';
+import { knownStables, knownTokens, knownWeth, poolStableIndex, setStablePrice } from '../prices.ts';
 import { isDollarToken } from '../pegs.ts';
 import { PegUi } from './peg-ui.ts';
 import { type PegHolding, type PegPosition, PegWatch } from './peg-watch.ts';
 import {
-  LISTED_KINDS,
-  LISTED_KIND_NAMES,
-  type ListedKind,
+  LISTED_GROUPS,
+  LISTED_GROUP_NAMES,
+  type ListedGroup,
   type ListedToken,
   TOKEN_LIST_DATE,
   issuerName,
+  listedGroup,
   listedToken,
   listedTokens,
   searchListed,
@@ -48,6 +49,7 @@ import { type Holding,
   fablesPoolApr,
   nestPoolApr,
   comparableApy,
+  currencyCounts,
   earnsText,
   earnsThat,
   dailyPer1000,
@@ -67,12 +69,14 @@ import { type Holding,
   windowApy,
   staysOut,
 } from '../pools.ts';
-import { DEX_NAMES as SOLANA_DEX_NAMES, SOLANA_DOLLARS, SOLANA_USDC, type SolanaDex, solanaPoolRef } from './solana-positions.ts';
+import { SOLANA } from '../screener.ts';
+import { SOLANA_DOLLARS } from '../solana/programs.ts';
+import { DEX_NAMES as SOLANA_DEX_NAMES, SOLANA_USDC, type SolanaDex, type SolanaPlace, solanaPoolRef } from './solana-positions.ts';
 import { pipsText } from '../uniswap-v4.ts';
-import { feeStrips, hookFeeBox, hookFeeOfPlan, uncheckedText } from './hook-fee-ui.ts';
+import { doubtLine, falseDollarText, falseDollars, feeStrips, hookFeeBox, hookFeeOfPlan, uncheckedText } from './hook-fee-ui.ts';
 import { EMPTY_AT_PRICE, aprSplit, bigPercent, hasBooks, liveRangeStrip, rangeAprBox, rangeChoice, rangeStrip } from './range-apr-ui.ts';
 import { SOLANA_DEXES, poolUrl as solanaPoolUrl } from './solana-positions-ui.ts';
-import { BOT_DEX_IDS, DEXES, type DexId, type DexInfo, OTHER_DEX_IDS, dexInfo, keyedByTickSpacing, onePoolPerPair, isDexId } from '../dexes.ts';
+import { DEXES, type DexId, type DexInfo, SHOWN_DEX_IDS, dexInfo, firstSlipstream, isDexId, keyedByTickSpacing, onePoolPerPair, setsOf, shownDex } from '../dexes.ts';
 import { AUTO_RANGE_WIDTHS, type AprRange, type AprView, type BotStatus, type OperationKind, type PositionView } from '../rebalancer.ts';
 import { bestNetRange, earningApr as rangeEarningApr, netRange, rebalanceCosts } from '../range-economics.ts';
 import { PairVolatility } from './pair-volatility.ts';
@@ -83,7 +87,7 @@ import { KyberClient } from './aggregator.ts';
 import { VeloraClient } from './velora.ts';
 import { type TokenSafety, tokenSafety } from './token-safety.ts';
 import { BookMemory } from '../pool-books.ts';
-import { dexPoolUrl, kyberPoolUrl, parseKyberV4Key } from '../pool-sources.ts';
+import { dexPoolUrl } from '../pool-sources.ts';
 import { isWalletOrigin } from './browser-wallet.ts';
 import { PoolDetailsClient } from './pool-details.ts';
 import { VaultBook } from './my-vaults.ts';
@@ -95,6 +99,7 @@ import { type BotPosition, BotsView } from './bots-ui.ts';
 import { type GuardBot, type SwitchBot, botSummary } from '../bots.ts';
 import { signed } from '../signed.ts';
 import { readable, reasonOf } from '../readable.ts';
+import { currencyAt, currencyLabel } from '../currencies.ts';
 import { euroShown, fromShown, showEuros, shownSign } from '../currency.ts';
 import { amountHint, typedAmount, typedValue } from '../numbers.ts';
 import { isSolanaAddress } from '../solana/base.ts';
@@ -129,7 +134,8 @@ import { later, stages } from './stages.ts';
 import { showOut } from './swap-boxes.ts';
 import { type Engine, type EngineStatus, type FoundPosition, type LogBuffer, type LogEntry, type PositionPayout, type SlotStatus, isGone } from './engine.ts';
 import { ZAP_MAX_LOSS_PERCENT, ZapQueue } from './zap.ts';
-import { countedBefore, dollars, emptiedWarning, isOffMarket, marketGap, offMarketWarning, poolLook } from '../pool-health.ts';
+import { countedBefore, dollars, emptiedWarning, offMarketText, poolLook } from '../pool-health.ts';
+import { DEPOSIT_LOSS, PRICE_LOSS } from '../price-trust.ts';
 import { MerklRewardsBook } from './merkl-rewards.ts';
 import { MerklView } from './merkl-ui.ts';
 import { MERKL_DISTRIBUTOR } from '../merkl.ts';
@@ -137,7 +143,8 @@ import { sleep } from '../timers.ts';
 import { minedOf, neverOut, sendAndWait } from './tx.ts';
 import { WORTH_KEY, WORTH_SPANS, type WorthHistory, type WorthNow, addWorth, parseWorth, withUnread, worthChange } from './worth-history.ts';
 import { historyView } from './apy-chart.ts';
-import { type ActiveFilter, FilterPanel, earnsPick, finderField, finderPick, listHead, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
+import { type ActiveFilter, FilterPanel, currencyChips, earnsPick, finderField, finderPick, listHead, refreshButton, showReading, sortBar, tagChip } from './finder-controls.ts';
+import { foundBox } from './found-ui.ts';
 import { type IconName, icon } from './icons.ts';
 import { logParts, readableAmounts } from './log-text.ts';
 import { type HomeRow, type HomeToken, homeRow, homeRows, rowsUsd } from './home-tokens.ts';
@@ -186,12 +193,13 @@ import { chainLogoUrl, dexLogoUrl, inlineLogo, pairLogos, pairSymbols, protocolL
 import type { PoolFinder, PoolFinderState } from './pool-finder.ts';
 import type { PoolLookup } from './pool-lookup.ts';
 import type { PoolListing } from './pool-listing.ts';
+import type { V4Keys } from './v4-keys.ts';
 import type { UnmanagedPool } from '../pool-directory.ts';
 import { unmanagedBox } from './unmanaged-ui.ts';
-import { famousName, fundWords, isStranger, strangers, trustedToken } from '../fund-tokens.ts';
+import { famousName, isDollarAt, isStranger, movesAsNamed, poolWords, strangers, trustedToken, watchedDollar } from '../fund-tokens.ts';
 import { RangeReader, depthReadable } from './range-reader.ts';
 import { LIVE_FRESH_MS, LIVE_SOLANA, LiveTradingReader } from './live-trading.ts';
-import type { RwaMarket, RwaMarketState } from './rwa-market.ts';
+import type { CatalogPools } from './catalog-pools.ts';
 import type { StockMarket } from './stock-market.ts';
 import { RWA_SOLANA, RWA_TOKENS, type RwaLive, type RwaToken } from '../rwa.ts';
 import { assetsOf, placesOf, planPlace, symbolOn } from '../buyable.ts';
@@ -215,22 +223,27 @@ import { Scanner, canScan } from './scanner.ts';
 import { IncomingWatch, LookClock, arrivalsOf } from './incoming.ts';
 import { pullToRefresh, sheetGesture } from './gestures.ts';
 import { type BrowserSite, BrowserView, openText } from './browser-ui.ts';
+import { siteHost } from './sites.ts';
 import { APP_PROJECT_ID, WalletConnectView, type WalletConnectViewHooks } from './walletconnect-ui.ts';
 import type { JupiterAccess } from './jupiter.ts';
 import { Proven } from './unproven.ts';
 import { NATIVE, RELAY_KEY_HELP, RelayClient, SOLANA_CHAIN_ID, isFinal } from './relay.ts';
+import { SwapChoice, planWarnings, wayLines, waysList } from './swap-ways-ui.ts';
 import {
   DEFAULT_SLIPPAGE,
   type CreatePlan,
   type CreateRequest,
   type CreateResult,
+  NotSentError,
   type PoolInfo,
   type SwapPlan,
   type TokenRef,
   TradeError,
   Trader,
+  WayRefusedError,
   keyLabel,
   parseAmount,
+  poolDoubt,
 } from './trader.ts';
 import { SendError, type WalletBalances, type WalletToken, WalletHome, formatAmount, pastNodes, shownTotal, withoutText } from './wallet-home.ts';
 import { type WalletTx, WalletHistory, onRecord } from './wallet-history.ts';
@@ -246,16 +259,16 @@ const holdingOf = (token: RwaToken): Holding => ({
 const STATUS_MS = 2000;
 /** The euro's price is asked for again after this (what was read counts for hours, see EuroRate). */
 const EURO_ASK_MS = 60_000;
-/** Storage key (with the wallet address): when the search for the wallet's positions last ran on this device. */
-const POSITION_SEARCH_KEY = 'positionSearch';
+/** Storage key (with the wallet address): when the wallet's positions were last searched for (up to 2.3.2). */
+const OLD_SEARCH_KEY = 'positionSearch';
+/** While the app is on the screen, what it shows is compared with the chains this often (`Engine.compare`). */
+const COMPARE_MS = 60_000;
+/** A transaction of the app still counts as on its way for so long when the app compares itself with the chains. */
+const SENDING_MS = 10 * 60_000;
 /** A transaction without a block for this long is looked up by its number: did it ever go out? */
 const NEVER_OUT_MS = 30 * 60_000;
 /** After this long nobody says "läuft" any more of one whose end is not known. */
 const STILL_RUNNING_MS = 6 * 60 * 60_000;
-/** The search for the wallet's positions runs at every start, but not twice within this time (a reload). */
-const SEARCH_AGAIN_MS = 2 * 60_000;
-/** ... and when the app comes back to the screen after this long (the web app stays open for days). */
-const SEARCH_ON_RETURN_MS = 30 * 60_000;
 const APR_MS = 30_000;
 /** APR younger than this is not read again by the timer (each check reads it anyway). */
 const APR_FRESH_MS = 25_000;
@@ -333,9 +346,11 @@ export interface UiHooks {
   /** Looks for more pools of what the user searches for. */
   poolLookup: PoolLookup;
   poolListing: PoolListing;
-  /** Live data of the tokenized ETFs, metals and commodities (the ETF finder). */
-  rwaMarket: RwaMarket;
-  /** Live data of the tokenized stocks and of what the ETF finder shows on Solana. */
+  /** The keys of Uniswap V4 pools their position manager does not know. */
+  v4Keys: V4Keys;
+  /** The pools the app was made with, for the time without the directory. */
+  catalogPools: CatalogPools;
+  /** Prices of the tokenized funds, metals and stocks, and the money in their pools (the ETF finder). */
   stockMarket: StockMarket;
   /** Jupiter's right door for every request of the app (undefined: an app too old for requests). */
   jupiter?: JupiterAccess;
@@ -379,10 +394,12 @@ export class AppUi {
   private addChain = CHAINS[0]!.id;
   private found?: FoundPosition[];
   private adding = false;
-  /** The search over all DEXes and chains runs (button "Positionen suchen", or by itself on a new device). */
+  /** The user has the wallet's positions searched for on all DEXes and chains (button "Positionen suchen"). */
   private searchingAll = false;
-  /** The DEX the search for the wallet's positions is asking right now (shown on its button). */
-  private searchingDex: DexId | undefined;
+  /** The app compares itself with the chains; when it last began to, and which chains did not answer then (said once). */
+  private comparing = false;
+  private comparedFrom = 0;
+  private silentTold = '';
   /** The app's browser covers the page: dialogs wait until it is closed. */
   private browserOpen = false;
   /** "Nach Updates suchen" was tapped: its answer comes as a message. */
@@ -486,7 +503,7 @@ export class AppUi {
   /** The token "Kaufen" in the ETF finder chose: the swap form takes it as the target. */
   private swapPreset?: { chainId: string; address: string; symbol: string };
   /** What is chosen and typed in the swap form: it outlives the form, which is built anew when the balances change. */
-  private swapDraft?: { account: string; chainId: string; from?: string; to: string; toLabel: string; custom: string; amount: string; slippage: string };
+  private swapDraft?: { account: string; chainId: string; from?: string; to: string; toLabel: string; custom: string; amount: string; slippage: string; way?: string };
   /** The app's bots (savings plan, price orders, gas guard, yield optimizer, harvest), run after each pass. */
   private readonly bots: BotRunner;
   /** Zap out: what a position paid out, swapped into the token the user chose (kept until done). */
@@ -553,15 +570,10 @@ export class AppUi {
       const trader = new Trader(wallet, hooks.contracts, [new KyberClient(requester), new VeloraClient(requester)], {
         pastNode: pastNodes(hooks.settings, hooks.platform.post),
         bookMemory: new BookMemory(hooks.platform.storage, 'poolBooks'),
-        // a Uniswap V4 pool the PositionManager does not know yet: its key from KyberSwap's pool details
-        v4KeyLookup: requester
-          ? async (chainId, poolId) => {
-              const response = await requester({ method: 'GET', url: kyberPoolUrl(chainId, poolId), headers: { accept: 'application/json' } }, 20_000);
-              return response.status === 200 ? parseKyberV4Key(JSON.parse(response.body)) : undefined;
-            }
-          : undefined,
+        v4KeyLookup: (chainId, poolId, tokens, createdAt) => hooks.v4Keys.of(chainId, poolId, tokens, createdAt),
         // (the app's own directory has the pools DexScreener leaves out because nobody traded there lately)
         marketPools: async (chainId, token) => mergedPools(...(await Promise.all([market?.poolsOf(chainId, token) ?? [], hooks.poolListing.poolsOf(chainId, token)]))),
+        marketSilent: (chainId, token) => market?.silentAbout(chainId, token) ?? false,
         apiGet: requester
           ? async (url) => {
               const response = await requester({ method: 'GET', url }, 30_000);
@@ -634,6 +646,8 @@ export class AppUi {
         ...(this.balances?.tokens ?? []).map((token) => ({ chainId: token.chainId, token: token.address, symbol: token.symbol, amount: Number(token.amount) / 10 ** token.decimals, usd: token.usd })),
         ...this.solanaView.held(),
       ],
+      isDollar: (chainId, token, symbol) =>
+        token === undefined ? isDollarToken(symbol) : chainId === SOLANA_CHAIN_ID ? this.solanaView.positions.isDollar({ mint: token, symbol }) : this.isDollar(chainId, token, symbol),
       saveFile: platform.saveFile ? (name, type, text) => platform.saveFile!(name, type, text) : undefined,
       openDialog: (title, content, action, onAction) => this.openDialog(title, content, action, onAction),
       toast: (text, error) => this.toast(text, error),
@@ -674,6 +688,7 @@ export class AppUi {
     this.browserView = new BrowserView({
       platform,
       sites: () => this.browserSites(),
+      names: () => [...this.browserSites().map((site) => site.url), ...Object.values(DEXES).map((dex) => dex.url)].flatMap((url) => siteHost(url) ?? []),
       known: (origin) => isWalletOrigin(origin),
       account: () => this.accounts.active()?.name ?? 'deinem Konto',
       wallet: () => [this.accounts.active()?.address, ...this.accounts.list().map((account) => account.address), this.solanaView.address].join(' '),
@@ -875,16 +890,16 @@ export class AppUi {
       errorText: (error) => tradeErrorText(error),
     });
     this.etfView = new EtfView({
-      market: () => hooks.rwaMarket.state(),
+      market: () => hooks.stockMarket.state(),
+      countedAt: () => (hooks.poolListing.counted().size ? hooks.poolListing.at : undefined),
       refresh: () => {
-        void hooks.rwaMarket.refresh(0);
         void hooks.stockMarket.refresh(0);
+        void hooks.poolListing.refresh(0).then(() => hooks.catalogPools.refresh(0));
         void hooks.hlFunds.refresh(0);
       },
-      stocks: () => hooks.stockMarket.state(),
       hl: () => hooks.hlFunds.state(),
       // after the drawing that asks (a reading tells its start at once, which would draw the page within the drawing)
-      loadStocks: () => void Promise.resolve().then(() => hooks.stockMarket.refresh()),
+      loadMarket: () => void Promise.resolve().then(() => hooks.stockMarket.refresh()),
       loadHl: () => void Promise.resolve().then(() => hooks.hlFunds.refresh()),
       buy: (token, market) => this.buyToken(symbolOn(token, market.chainId, market.address), market.chainId, market.address),
       solanaPools: (token, mint) => this.solanaView.poolsDialog(mint, token.symbol),
@@ -897,6 +912,7 @@ export class AppUi {
         this.poolFilter.query = '';
         this.poolFilter.holding = holdingOf(token);
         this.poolFilter.group = 'all';
+        this.poolFilter.currency = undefined;
         this.poolFilter.chain = undefined;
         this.poolFilter.dex = undefined;
         this.poolFilter.tag = undefined;
@@ -1001,6 +1017,7 @@ export class AppUi {
     this.solanaView = new SolanaView({
       proven,
       requester,
+      market: market?.on(SOLANA),
       relay,
       post: platform.post,
       storage: platform.storage,
@@ -1056,6 +1073,7 @@ export class AppUi {
       openNfts: () => this.nftView.open(this.botPurse()),
       dailyLimit: () => hooks.settings.maxRebalancesPerDay,
       guarded: (id) => this.guarded(id),
+      succeeded: (before, now, name) => this.succeeded(before, now, name),
       notify: (text) => this.botMessage('Solana-Position', text),
       volatility: async (a, b) => this.volatilities()?.of(a, b),
       guard: (slotId) => {
@@ -1184,6 +1202,7 @@ export class AppUi {
       wallet: this.wallet,
       finder: () => hooks.poolFinder.state(),
       walletTokens: () => this.balances?.tokens ?? [],
+      isDollar: (chainId, address, symbol) => this.isDollar(chainId, address, symbol),
       positionChains: () => [...new Set(hooks.settings.slots.map((slot) => slot.chainId))],
       coreUsdc: () => this.hyperCore?.usdcFree(),
       merklRewards: () => this.merkl.state().chains,
@@ -1216,7 +1235,7 @@ export class AppUi {
   private assets(): { tokens: readonly RwaToken[]; live: ReadonlyMap<string, RwaLive> } {
     const { found, live } = this.hooks.stockMarket.state();
     if (this.assetList?.found !== found || this.assetList.catalog !== RWA_TOKENS) this.assetList = { found, catalog: RWA_TOKENS, tokens: assetsOf(found) };
-    return { tokens: this.assetList.tokens, live: new Map([...live, ...this.hooks.rwaMarket.state().live]) };
+    return { tokens: this.assetList.tokens, live };
   }
 
   /** The savings plan's form with this fund, share or metal, on the chain where the wallet can pay for it. */
@@ -1228,7 +1247,7 @@ export class AppUi {
     const dollars = (chainId: string) =>
       chainId === SOLANA_RELAY_ID
         ? (solana ?? []).reduce((sum, choice) => sum + (choice.stable ? (choice.usd ?? 0) : 0), 0)
-        : (this.balances?.tokens ?? []).reduce((sum, held) => sum + (held.chainId === chainId && held.address && isStableSymbol(held.symbol) && !this.imitates(chainId, held.address, held.symbol) ? (held.usd ?? 0) : 0), 0);
+        : (this.balances?.tokens ?? []).reduce((sum, held) => sum + (held.chainId === chainId && held.address && this.isDollar(chainId, held.address, held.symbol) ? (held.usd ?? 0) : 0), 0);
     const place = planPlace(usable, dollars);
     if (!place) {
       this.toast(places.length ? `${token.symbol} handelt nur auf Solana: Dafür braucht die App eine Solana-Wallet (Übersicht → Solana).` : `${token.symbol} hat keinen Pool, in dem ein Sparplan kaufen könnte.`, true);
@@ -1261,6 +1280,11 @@ export class AppUi {
   /** A protection of the position has reached its limit: no rebalance any more, it closes the position. */
   guarded(slotId: string): boolean {
     return this.bots.blocksRebalance(slotId);
+  }
+
+  /** A position goes on as another one (opened anew on another device or on the DEX's page): its bots follow it. */
+  succeeded(before: string, now: string, name: string): void {
+    this.bots.follow(before, now, name);
   }
 
   /** A transaction of the wallet is in its chain (or a name for one): into the ledger. */
@@ -1309,7 +1333,8 @@ export class AppUi {
       const view = slot.bot?.position;
       if (view) view.inRange ? inRange++ : outOfRange++;
       const label = `${pairName(slot)} (${slot.chainName})`;
-      const reason = slot.bot?.rebalance?.retryReason ?? slot.bot?.paused ?? slot.lastError;
+      const doubt = slot.settings.mode === 'automatisch' ? slot.bot?.priceDoubt : undefined;
+      const reason = slot.bot?.rebalance?.retryReason ?? slot.bot?.paused ?? slot.lastError ?? (doubt && `wartet mit dem Rebalance. ${doubt}`);
       if (reason) problems.push(`${label}: ${reason}`);
     }
     for (const slot of positions.list) {
@@ -1532,115 +1557,102 @@ export class AppUi {
     this.startTimers();
     void this.refreshAprAll();
     this.refreshLive(0);
-    this.autoFindPositions();
     this.walletConnect?.wake();
     setTimeout(() => this.openedLink(), 0);
     this.settleAll();
   }
 
   /**
-   * At every start of the app, and when it comes back after a while: looks for the wallet's positions on all DEXes and
-   * chains (also staked and farmed ones) and adds the new ones in "Nur beobachten" (positions opened elsewhere, on
-   * another device, in another wallet app). Positions removed here by hand stay out (the engine remembers them). Not
-   * again within `minAgeMs` of the last search (a reload, a quick switch to another app).
+   * The same wallet may be in the app on another device, or be used on the page of a DEX: at every start, when the app
+   * comes back to the front and every minute while it is open, what it shows is compared with the chains
+   * (`Engine.compare`). Positions of the wallet it does not have come in in "Nur beobachten" (on a second device the bot
+   * must not rebalance the same position as on the first), closed ones leave. Positions removed here by hand stay out.
+   * `byHand`: searches every DEX on every chain, whatever changed, and says what came of it.
    */
-  private autoFindPositions(minAgeMs = SEARCH_AGAIN_MS): void {
+  private async compareWithWallet(byHand = false): Promise<void> {
     const engine = this.engine;
-    if (!engine || this.searchingAll) return;
-    const key = `${POSITION_SEARCH_KEY}:${engine.status().address.toLowerCase()}`;
-    const last = Number(this.hooks.platform.storage.get(key)?.match(/^(?:done|at):(\d+)$/)?.[1]);
-    if (Number.isFinite(last) && Date.now() - last < minAgeMs) return;
-    this.hooks.platform.storage.set(key, `at:${Date.now()}`);
-    void this.findAndAddAll(true);
-  }
-
-  /**
-   * Searches every DEX on every chain for positions of the wallet (also staked ones) and adds the new ones. They
-   * start in "Beobachten": on a second device the bot must not rebalance the same position as the first. True if every
-   * chain answered.
-   */
-  private async findAndAddAll(auto: boolean): Promise<boolean> {
-    const engine = this.engine;
-    if (!engine || this.searchingAll) return false;
-    this.searchingAll = true;
-    this.drawWhenDone();
-    if (!auto) this.toast('Suche Positionen der Wallet auf allen DEXen und Chains …');
-    let complete = false;
+    if (!engine || (byHand ? this.searchingAll : this.comparing)) return;
+    this.comparedFrom = Date.now();
+    if (byHand) {
+      this.searchingAll = true;
+      this.drawWhenDone();
+      this.toast('Suche Positionen der Wallet auf allen DEXen und Chains …');
+    } else {
+      this.comparing = true;
+      this.hooks.platform.storage.remove(`${OLD_SEARCH_KEY}:${engine.status().address.toLowerCase()}`);
+    }
     try {
-      // one DEX after the other (Aero first), each found position added at once: it shows before the slow DEXes
-      // (Uniswap V4 reads logs) have answered, and a search cut short by iOS keeps what it found
-      const added: string[] = [];
-      const problems: string[] = [];
-      const failedSet = new Set<string>();
-      const partialSet = new Set<string>();
-      for (const dex of BOT_DEX_IDS) {
-        this.searchingDex = dex;
-        // only the button says which DEX it is: drawing the whole page again some twenty times at every start is a lot of work
-        for (const button of this.main.querySelectorAll('.search-all-positions')) button.textContent = this.searchText();
-        this.update();
-        const result = await engine.findPositions(dex);
-        for (const label of result.failed) failedSet.add(label);
-        for (const label of result.partial) partialSet.add(label);
-        for (const entry of result.found) {
-          try {
-            await engine.addPosition(entry.chainId, entry.id, entry.dex);
-            added.push(`${entry.pair} (${dexInfo(entry.dex).name}, ${entry.chainName})`);
-          } catch (error) {
-            problems.push(`#${positionLabel(entry.id)} ${entry.pair}: ${errorText(error)}`);
-          }
-        }
-      }
-      const failed = [...failedSet];
-      const partial = [...partialSet];
-      complete = !failed.length;
+      const { added, gone, problems, failed, partial } = await engine.compare({ all: byHand });
+      if (this.engine !== engine) return;
+      const log = this.hooks.log;
       if (added.length) {
         void this.refreshAprAll();
         this.found = undefined;
-        this.hooks.log.push(
+        log.push(
           'meldung',
           undefined,
-          `${added.length === 1 ? 'Position der Wallet gefunden und hinzugefügt' : `${added.length} Positionen der Wallet gefunden und hinzugefügt`}: ${added.join(', ')}. Der Bot beobachtet sie nur; „Automatisch“ bitte nur auf einem Gerät einschalten.`,
-        );
-        this.toast(
-          `${added.length === 1 ? '1 Position' : `${added.length} Positionen`} gefunden und hinzugefügt (Modus „Nur beobachten“). Automatisch rebalancen nur auf einem Gerät.`,
-        );
-      } else if (!auto) {
-        this.toast(failed.length ? `Keine Position gefunden. Nicht erreichbar: ${failed.join(', ')}.` : 'Keine Position der Wallet gefunden.', failed.length > 0);
-      }
-      if (problems.length) this.hooks.log.push('warnung', undefined, `Nicht hinzugefügt: ${problems.join('; ')}.`);
-      if (auto && failed.length) {
-        this.hooks.log.push(
-          'info',
-          undefined,
-          `Suche nach Positionen der Wallet: ${failed.join(', ')} nicht erreichbar. ${added.length ? 'Positionen dort später im Reiter Positionen über „Anlegen“ → „In der Wallet suchen“ holen.' : 'Die App sucht beim nächsten Start noch einmal.'}`,
+          `${added.length === 1 ? 'Position der Wallet gefunden und hinzugefügt' : `${added.length} Positionen der Wallet gefunden und hinzugefügt`}: ${added.map((entry) => `${entry.pair} (${dexInfo(entry.dex).name}, ${entry.chainName})`).join(', ')}. Der Bot beobachtet sie nur; „Automatisch“ bitte nur auf einem Gerät einschalten.`,
         );
       }
-      this.hooks.log.flush();
-      if (partial.length && !auto) {
-        this.toast(`Uniswap V4 auf ${partial.join(', ')}: noch nicht alle Positionen gefunden, die nächste Suche macht dort weiter.`, true);
+      const count = (list: readonly unknown[], one: string, many: string) => `${list.length} ${list.length === 1 ? one : many}`;
+      if (added.length && gone.length) {
+        this.toast(`Mit der Wallet abgeglichen: ${count(added, 'neue Position', 'neue Positionen')} (Modus „Nur beobachten“), ${count(gone, 'geschlossene', 'geschlossene')} herausgenommen. Automatisch rebalancen nur auf einem Gerät.`);
+      } else if (added.length) {
+        this.toast(`${count(added, 'Position', 'Positionen')} gefunden und hinzugefügt (Modus „Nur beobachten“). Automatisch rebalancen nur auf einem Gerät.`);
+      } else if (gone.length) {
+        this.toast(`Mit der Wallet abgeglichen: ${gone.join(', ')} gibt es nicht mehr.`);
+      } else if (byHand) {
+        this.toast(failed.length ? `Keine Position gefunden. Nicht erreichbar: ${failed.join(', ')}.` : 'Keine weitere Position der Wallet gefunden.', failed.length > 0);
       }
+      if (problems.length) log.push('warnung', undefined, `Nicht hinzugefügt: ${problems.join('; ')}.`);
+      // (every minute the same chains: said once)
+      const silent = failed.join(', ');
+      if (silent && silent !== this.silentTold) log.push('info', undefined, `Abgleich mit der Wallet: ${silent} nicht erreichbar. Was die App dort zeigt, kann alt sein; sie versucht es von selbst wieder.`);
+      this.silentTold = silent;
+      log.flush();
+      if (partial.length && byHand) this.toast(`Uniswap V4 auf ${partial.join(', ')}: noch nicht alle Positionen gefunden, die Suche macht dort von selbst weiter.`, true);
     } catch (error) {
-      if (!auto) this.toast(errorText(error), true);
+      if (byHand) this.toast(errorText(error), true);
     } finally {
-      this.searchingAll = false;
-      this.searchingDex = undefined;
-      this.drawWhenDone();
+      if (byHand) this.searchingAll = false;
+      else this.comparing = false;
+      if (byHand) this.drawWhenDone();
+      else this.update();
     }
-    return complete;
+  }
+
+  /** The app has a transaction of its wallet out on this chain: what that opens or closes it enters itself. */
+  sendingOn(chainId: string): boolean {
+    return this.history.list().some((tx) => tx.status === 'pending' && tx.chainId === chainId && Date.now() - tx.at < SENDING_MS) || this.bots.sendingOn(chainId);
+  }
+
+  /** Whether what the app shows of the positions is what the chains say, and since when: a line under them. */
+  private compareLine(status: EngineStatus): HTMLElement {
+    const { at, open, searching } = status.compared;
+    const solana = this.solanaView.compared;
+    const silent = [...open, ...(solana?.open ? ['Solana'] : [])];
+    const search = [...searching, ...(solana?.searching ? ['Solana'] : [])];
+    const times = [at, solana?.at].filter((each) => each !== undefined);
+    const names = (chains: readonly string[]) => (chains.length > 3 ? `${chains.length} Chains` : chains.join(' und '));
+    const since = times.length ? `Mit der Wallet abgeglichen: ${time(Math.min(...times))} Uhr` : '';
+    if (silent.length) {
+      const text = `${since || 'Noch nicht mit der Wallet abgeglichen'}. ${names(silent)} ${silent.length > 1 ? 'antworten' : 'antwortet'} gerade nicht: Was dort steht, kann alt sein.`;
+      return h('p', { class: 'small compare-line warning' }, text);
+    }
+    return h('p', { class: 'small compare-line muted' }, search.length ? `${since ? `${since}. ` : ''}Suche neue Positionen auf ${names(search)} …` : since || 'Gleiche mit der Wallet ab …');
   }
 
   /** Button "Positionen suchen" where no position is shown yet. */
   private searchAllButton(): HTMLElement {
     return h(
       'button',
-      { type: 'button', class: 'link search-all-positions', disabled: this.searchingAll, onclick: () => void this.findAndAddAll(false) },
+      { type: 'button', class: 'link search-all-positions', disabled: this.searchingAll, onclick: () => void this.compareWithWallet(true) },
       this.searchText(),
     );
   }
 
   private searchText(): string {
-    if (!this.searchingAll) return 'Positionen der Wallet suchen (alle DEXe, auch gestakte)';
-    return `Suche Positionen der Wallet …${this.searchingDex ? ` (${dexInfo(this.searchingDex).name})` : ''}`;
+    return this.searchingAll ? 'Suche Positionen der Wallet …' : 'Positionen der Wallet suchen (alle DEXe, auch gestakte)';
   }
 
   /** Shows the current state (after each check, every few seconds and when the app comes to the front). */
@@ -1737,6 +1749,11 @@ export class AppUi {
   private refreshLive(maxAgeMs = LIVE_MS - 2000): void {
     const engine = this.engine;
     if (!engine || this.hidden() || this.browserOpen) return;
+    // (after a start, a return or a pull at once)
+    if (Date.now() - this.comparedFrom >= (maxAgeMs < LIVE_MS - 2000 ? maxAgeMs : COMPARE_MS)) {
+      void this.compareWithWallet();
+      this.solanaView.comparePositions();
+    }
     // (on every page of the app; it holds itself back to every few minutes)
     void this.lookForMoney();
     this.settleAll();
@@ -1811,7 +1828,12 @@ export class AppUi {
     if (this.tab === 'start' || (this.tab === 'pools' && this.finderMode === 'vaults')) this.vaultView.holdings();
     if (this.tab === 'pools' && this.finderMode !== 'vaults') this.askSolana([...this.solanaShown].filter((mint) => !this.solanaView.positions.logoOf(mint)));
     if (this.tab === 'pools' && this.finderMode !== 'vaults') this.rangeReader.retry();
-    if (this.tab === 'pools' && this.finderMode === 'etfs') for (const { chains } of this.fundsLookedUp.values()) void this.hooks.poolLookup.ofTokens(chains);
+    if (this.tab === 'pools') this.hooks.poolListing.keepFresh();
+    if (this.tab === 'pools' && this.finderMode === 'etfs') {
+      void this.hooks.stockMarket.refresh();
+      void this.hooks.hlFunds.refresh();
+      for (const { chains } of this.fundsLookedUp.values()) void this.hooks.poolLookup.ofTokens(chains);
+    }
     if (this.tab === 'swap' && this.swapMode === 'bridge') this.bridgeView.keepFresh();
   }
 
@@ -1902,6 +1924,7 @@ export class AppUi {
         const any = status.slots.length > 0 || this.solanaView.positions.list.length > 0;
         content = [
           pageHeader('Positionen', h('button', { type: 'button', class: 'primary head-button new-position', onclick: () => this.newPositionMenu() }, icon('plus'), 'Anlegen')),
+          this.compareLine(status),
           any ? this.totalCard(status) : null,
           ...status.slots.map((slot, index) => {
             const card = () => this.safely(`Position ${slot.label}`, () => this.slotCard(slot));
@@ -1920,7 +1943,7 @@ export class AppUi {
           content = [...head, this.dexPicker(status.slots), this.solanaDexCard(shown), this.isWeb() ? this.walletConnect?.card() : null, h('div', { id: 'position-hinzufuegen' }, this.solanaView.addSection())];
           break;
         }
-        const mine = status.slots.filter((slot) => slotDex(slot.settings) === shown).length;
+        const mine = this.positionsAt(shown, status.slots);
         content = [
           ...head,
           this.dexPicker(status.slots),
@@ -2274,15 +2297,18 @@ export class AppUi {
     const outline = [status.address, status.connected, status.networkError, checked, status.slots.map((slot) => [slot.id, slot.label, slot.error, slot.ending, slot.bot?.paused]), status.chains.map((chain) => chain.id)];
     if (this.tab === 'swap' || this.tab === 'dexe' || this.tab === 'einstellungen') return outline;
     if (this.tab === 'verlauf') return [outline, status.slots.map((slot) => [slot.pair, slot.history]), status.ended];
+    // (the line below the positions says it to the minute)
+    const minute = <T extends { at?: number }>(side: T | undefined) => side && { ...side, at: side.at && Math.floor(side.at / 60_000) };
+    const compared = [minute(status.compared), minute(this.solanaView.compared)];
     // (the overview and the bots say nowhere to the second when a position was read)
-    if (this.tab === 'positionen') return { ...status, lastCycleAt: checked };
+    if (this.tab === 'positionen') return { ...status, lastCycleAt: checked, compared };
     const slots = status.slots.map((slot) => {
       const { position, stats } = slot.bot ?? {};
       if (!slot.bot || !position) return slot;
       const earn = stats?.earn && { ...stats.earn, at: undefined, valueTime: undefined };
       return { ...slot, bot: { ...slot.bot, stats: { ...stats, earn }, position: { ...position, updatedAt: undefined, apr: position.apr && { ...position.apr, updatedAt: undefined } } } };
     });
-    return { ...status, slots, lastCycleAt: checked, lastReadAt: undefined };
+    return { ...status, slots, lastCycleAt: checked, lastReadAt: undefined, compared: this.tab === 'start' ? compared : undefined };
   }
 
   private poolSignature(): unknown {
@@ -2305,7 +2331,7 @@ export class AppUi {
       this.rangeReader.version,
       this.hoursRead,
       this.solanaLogos,
-      ...(this.finderMode === 'etfs' ? [...rwaSignature(this.hooks.rwaMarket.state()), this.hooks.stockMarket.version, this.hooks.hlFunds.version] : []),
+      ...(this.finderMode === 'etfs' ? [this.hooks.stockMarket.version, this.hooks.hlFunds.version] : []),
     ];
   }
 
@@ -2515,8 +2541,6 @@ export class AppUi {
               return;
             }
             this.finderMode = id;
-            // the live prices of the tokenized ETFs and metals: read when the list is shown (kept for an hour)
-            if (id === 'etfs') void this.hooks.rwaMarket.refresh();
             this.showTab('pools');
             scrollPage();
           },
@@ -2607,7 +2631,7 @@ export class AppUi {
       groups.appendChild(
         h(
           'button',
-          { type: 'button', class: filter.group === group ? 'active' : '', onclick: () => set({ group }) },
+          { type: 'button', class: filter.group === group ? 'active' : '', onclick: () => set({ group, currency: undefined }) },
           GROUP_NAMES[group],
         ),
       );
@@ -2700,6 +2724,9 @@ export class AppUi {
         ),
       ),
     );
+    // the currencies of the stablecoins, where there are pools of others than dollars
+    const inPicks = (pool: FinderPool) => (!filter.chain || pool.chain === filter.chain) && (!filter.dex || pool.dex === filter.dex) && pool.tvlUsd >= (filter.minTvlUsd ?? 0) && earnsThat(pool, filter.earns);
+    const currencies = filter.group === 'stable' ? currencyCounts(state.pools.filter(inPicks)) : undefined;
     const reading = finderLines(state);
     return h(
       'section',
@@ -2708,6 +2735,7 @@ export class AppUi {
       state.error ? h('p', { class: 'alert warn small' }, state.error) : null,
       more.panel,
       groups,
+      currencies && ([...currencies.keys()].some((code) => code !== 'USD') || filter.currency) ? currencyChips(currencies, filter.currency, (currency) => set({ currency })) : null,
       h(
         'div',
         { class: 'finder-picks' },
@@ -2731,6 +2759,7 @@ export class AppUi {
       this.poolResults(state.pools),
       h('p', { class: 'small muted finder-state' }, reading['finder-state']),
       reading['finder-sources'] ? h('p', { class: 'small muted finder-sources' }, reading['finder-sources']) : null,
+      foundBox(this.hooks.poolListing.counts(), this.hooks.poolListing.at),
       h(
         'details',
         { class: 'finder-help' },
@@ -2739,8 +2768,10 @@ export class AppUi {
           'p',
           { class: 'small muted' },
           'Quellen: DefiLlama, KyberSwap Earn, Merkl (Reward-Kampagnen), GeckoTerminal und das Pool-Verzeichnis der App: Ein ' +
-            'Programm sucht mehrmals am Tag bei DexScreener, GeckoTerminal und in den Verträgen der DEXe nach allen Pools ' +
-            'mit tokenisierten ETFs, Aktien und Metallen und liest den Umsatz der letzten 24 Stunden. Fehlt dir ein Pool, füge oben seine Adresse ' +
+            'Programm liest dafür mehrmals am Tag die Verträge der DEXe und auf Solana die Listen von Orca, Raydium und Meteora, ' +
+            'dazu den Umsatz der letzten 24 Stunden bei DexScreener und GeckoTerminal. ' +
+            (this.hooks.poolListing.counts().length ? 'Was es gefunden und was es ausgelassen hat, steht oben unter „Was auf jeder Chain gefunden wurde“. ' : '') +
+            'Fehlt dir ein Pool, füge oben seine Adresse ' +
             'oder die des Tokens ein: Die App prüft ihn auf seiner Chain. Gezeigt werden nur Pools, die der Bot verwalten kann (er kann in jeden davon einzahlen), ' +
             'ohne Mindest-TVL (im Filter neben der Suche einstellbar). Die APR ist ein ' +
             'Durchschnitt über alle Positionen im Pool: Gebühren für die ganze Liquidität, Rewards (z. B. AERO) für die ' +
@@ -2763,9 +2794,8 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          'Der Bot verwaltet Aero (neue Pools), Uniswap V3 und V4 (mit Hook nur, wenn er bei Ein- und Auszahlungen nichts zu sagen hat), PancakeSwap V3, SushiSwap V3, QuickSwap V3, ' +
-            'Camelot V3, Pharaoh V3, Ramses V3, Blackhole CLMM, Thena Integral, KittenSwap und Supernova (Pools mit Farm), Hybra, Nest, Fables und ' +
-            'Alandale auf den Chains der App. Gebühren ' +
+          `Der Bot verwaltet ${SHOWN_DEX_IDS.map((id) => DEXES[id].name).join(', ')}, auf Solana ${Object.values(SOLANA_DEX_NAMES).join(', ')}; auf welcher Chain welchen, steht unter „DEXe“. ` +
+            'Bei Uniswap V4 geht ein Hook nur, wenn er bei Ein- und Auszahlungen nichts zu sagen hat. Gebühren ' +
             'über 3 % und APR über 100.000 % werden nicht gezeigt. Merkl-Rewards bekommt eine Position in der Wallet, ' +
             'solange der Preis in ihrer Range ist.',
         ),
@@ -2803,18 +2833,18 @@ export class AppUi {
     if (this.rangeReader.pending(pool)) return 'reading';
     // Aero's and up.'s numbers come from the chain with the list itself
     if (pool.bot === 'aero' || pool.bot === 'up') return this.hooks.poolFinder.state().loading ? 'reading' : undefined;
-    return depthReadable(pool) && !pool.warnedBy && (this.engine || pool.solana) ? 'unread' : undefined;
+    return depthReadable(pool) && !pool.shut && (this.engine || pool.solana) ? 'unread' : undefined;
   }
 
   /** The ranked list of the pool finder (replaced on its own while the user types a search). */
   private poolResults(pools: readonly FinderPool[]): HTMLElement {
     const filter = this.poolFilter;
     // with what the readings of the cards on screen put right (src/pool-check.ts)
-    const ranked = rankPools(this.rangeReader.checkedAll(pools), { ...filter, favorites: this.hooks.poolFinder.favorites(), wordsOf: (pool) => fundWords(pool.solana ? undefined : pool.chainId, pool.tokens) });
+    const ranked = rankPools(this.rangeReader.checkedAll(pools), { ...filter, favorites: this.hooks.poolFinder.favorites(), wordsOf: (pool) => poolWords(pool.solana ? undefined : pool.chainId, pool.tokens) });
     const box = h('div', { class: 'pool-results' });
     const looked = this.lookupLine(ranked.length);
     // who looks for a fund finds what the bot cannot manage too, with the reason
-    const others = filter.tag || filter.earns || !(filter.query?.trim() || filter.holding || FUND_GROUPS.has(filter.group)) ? [] : rankPools(this.hooks.poolListing.others(), { ...filter, botOnly: false, sort: 'tvl', ascending: false, wordsOf: (pool) => fundWords(pool.chainId, pool.tokens) });
+    const others = filter.tag || filter.earns || !(filter.query?.trim() || filter.holding || FUND_GROUPS.has(filter.group)) ? [] : rankPools(this.hooks.poolListing.others(), { ...filter, botOnly: false, sort: 'tvl', ascending: false, wordsOf: (pool) => poolWords(pool.chainId, pool.tokens) });
     const unmanaged = unmanagedBox(others as UnmanagedPool[], (url) => this.openPage(url));
     if (!ranked.length) {
       if (looked) box.appendChild(looked);
@@ -2890,7 +2920,8 @@ export class AppUi {
       this.lookupTimer = setTimeout(() => void this.hooks.poolLookup.search(query), 700);
     }
     const { running, added, note } = this.hooks.poolLookup.of(query);
-    const text = running ? 'Sucht bei DexScreener nach weiteren Pools …' : (note ?? (added && listed ? `${num(added, 0)} ${added === 1 ? 'weiterer Pool' : 'weitere Pools'} bei DexScreener gefunden und auf der Chain geprüft.` : ''));
+    const [asks, found] = isSolanaAddress((query ?? '').trim()) ? ['Sucht auf Solana, was unter dieser Adresse liegt …', 'bei Orca, Raydium und Meteora gefunden'] : ['Sucht bei DexScreener nach weiteren Pools …', 'bei DexScreener gefunden und auf der Chain geprüft'];
+    const text = running ? asks : (note ?? (added && listed ? `${num(added, 0)} ${added === 1 ? 'weiterer Pool' : 'weitere Pools'} ${found}.` : ''));
     return text ? h('p', { class: `small pool-lookup${note ? ' warning' : ' muted'}` }, text) : null;
   }
 
@@ -2946,14 +2977,17 @@ export class AppUi {
 
   /**
    * The pool with what the app knows of its tokens and the lists of pools do not tell: on Solana the transfer fee one of
-   * them takes and those Jupiter has not checked, on the EVM chains those that only carry a famous name.
+   * them takes and those Jupiter has not checked, on the EVM chains those that only carry a famous name or call themselves
+   * a dollar.
    */
   private withTokenNotes(pool: FinderPool): FinderPool {
     if (!pool.tokens) return pool;
     const names = pairSymbols(pool.pair);
     if (pool.chain !== 'Solana') {
-      const unknown = pool.chainId ? strangers(pool.chainId, pool.tokens, names).map((index) => names[index]!) : [];
-      return unknown.length ? { ...pool, unchecked: unknown } : pool;
+      const { chainId, tokens } = pool;
+      const unknown = chainId ? strangers(chainId, tokens, names).map((index) => names[index]!) : [];
+      const none = chainId ? falseDollars(chainId, tokens, names) : [];
+      return unknown.length || none.length ? { ...pool, ...(unknown.length ? { unchecked: unknown } : {}), ...(none.length ? { falseDollars: none } : {}) } : pool;
     }
     const fee = this.solanaView.positions.transferFeeOf(pool.tokens);
     const unchecked = this.solanaView.positions.uncheckedOf(pool.tokens).map((index) => names[index] ?? shortAddress(pool.tokens![index]!));
@@ -2971,7 +3005,7 @@ export class AppUi {
     const dex = pool.bot ? dexInfo(pool.bot) : undefined;
     const favorite = this.hooks.poolFinder.isFavorite(pool.id);
     const tags = poolTags(pool);
-    const { transferFee, unchecked } = this.withTokenNotes(pool);
+    const { transferFee, unchecked, falseDollars: noDollars } = this.withTokenNotes(pool);
     // the APR by the width of a new position: read from the chain with the pool (gauges), else from the liquidity at
     // the price the app reads for the cards on screen
     const gauge = pool.gauge ?? this.rangeReader.gauge(pool);
@@ -3060,7 +3094,7 @@ export class AppUi {
         {
           type: 'button',
           class: 'secondary small-button open-pool',
-          'aria-label': `Pool bei ${(dex?.name ?? pool.dex).replace(/ V\d+$/, '')} öffnen`,
+          'aria-label': `Pool bei ${dexPoolUrl(pool)?.startsWith('https://dexscreener.com/') ? 'DexScreener' : (dex?.name ?? pool.dex).replace(/ V\d+$/, '')} öffnen`,
           onclick: (event: Event) => void this.openPoolPage(pool, event.currentTarget as HTMLButtonElement),
         },
         'Zum Pool',
@@ -3165,8 +3199,8 @@ export class AppUi {
         ),
       ),
       // what costs money or is no longer true stays in sight, whether the pool is opened or not
-      ...feeStrips({ hook, transferFee, solana: pool.solana, unchecked }),
-      pool.warnedBy ? h('p', { class: 'small warning pool-note pool-warned' }, `${pool.warnedBy} warnt vor diesem Pool. Die App zahlt dort nicht ein.`) : null,
+      ...feeStrips({ hook, transferFee, solana: pool.solana, unchecked, falseDollars: noDollars }),
+      pool.shut ? h('p', { class: 'small warning pool-note pool-warned' }, `${pool.shut} Die App zahlt dort nicht ein.`) : null,
       check && emptied
         ? h('p', { class: 'small pool-check warning' }, glue(`Fast leer: Im Pool liegen nur noch ${dollars(pool.tvlUsd)} statt ${dollars(check.countedUsd)}. Das Geld, das die ${percent(check.countedApy)} verdient hat, ist abgezogen.`))
         : null,
@@ -3208,11 +3242,11 @@ export class AppUi {
           'p',
           { class: 'small muted' },
           this.isWeb()
-            ? 'Noch keine Position auf diesem Gerät. Positionen, die du auf einem anderen Gerät (z. B. in der Android-App) angelegt hast, findet die Suche; sonst lege eine unter „Finden“ an („Im Bot anlegen“).'
-            : 'Noch keine Position. Lege eine unter „Finden“ an („Im Bot anlegen“), auf der Seite eines DEX (oben „Browser“) oder lass die App die Positionen der Wallet suchen.',
+            ? 'Noch keine Position. Was du mit dieser Wallet woanders angelegt hast (z. B. in der Android-App), kommt von selbst dazu; sonst lege eine unter „Finden“ an („Im Bot anlegen“).'
+            : 'Noch keine Position. Lege eine unter „Finden“ an („Im Bot anlegen“) oder auf der Seite eines DEX (oben „Browser“). Was du mit dieser Wallet auf einem anderen Gerät angelegt hast, kommt von selbst dazu.',
         ),
       );
-      card.appendChild(this.searchAllButton());
+      card.append(this.searchAllButton(), this.compareLine(status));
       return card;
     }
     for (const slot of status.slots) {
@@ -3237,6 +3271,7 @@ export class AppUi {
     if (open !== undefined) {
       card.appendChild(h('div', { class: 'open-total' }, icon('gift'), h('span', {}, 'Offene Erträge, noch nicht ausgezahlt'), h('strong', {}, money(open))));
     }
+    card.appendChild(this.compareLine(status));
     return card;
   }
 
@@ -3252,7 +3287,7 @@ export class AppUi {
         this.showTab('pools');
       })),
       navRow('plus', 'Vorhandene hinzufügen', 'mit ihrer Nummer, auf der Seite ihres DEX', 'Vorhandene Position hinzufügen', go(() => this.showTab('dexe', 'position-hinzufuegen'))),
-      navRow('refresh', 'In der Wallet suchen', 'alle Chains, auch gestakte Positionen', 'Positionen der Wallet suchen', go(() => void this.findAndAddAll(false))),
+      navRow('refresh', 'In der Wallet suchen', 'alle Chains, auch gestakte Positionen', 'Positionen der Wallet suchen', go(() => void this.compareWithWallet(true))),
     ]);
   }
 
@@ -4486,6 +4521,12 @@ export class AppUi {
     const out = h('div', { class: 'swap-out', 'aria-label': 'Du bekommst', role: 'status' }, '0');
     const outUsd = h('span', { class: 'swap-usd swap-out-usd' });
     const route = h('div', { class: 'swap-route' });
+    // the way somebody chose for these two tokens (SwapQuote.id); undefined: the app takes the best one
+    let way: string | undefined;
+    const whoChooses = h('span', { class: 'swap-box-side muted' });
+    const showWho = (found?: SwapPlan) => {
+      whoChooses.textContent = found?.mustChoose ? 'Weg wählen' : way !== undefined && !found?.quotes.some((quote) => quote.chosen && quote.best) ? 'Weg selbst gewählt' : 'bester Weg, automatisch';
+    };
     const button = h('button', { type: 'button', class: 'primary swap-next' }, 'Tauschen');
     const targetSymbol = () => (to.value === 'custom' ? '?' : (to.selectedOptions[0]?.textContent ?? ''));
     const targetAddress = () => (to.value === 'native' ? undefined : to.value === 'custom' ? custom.value.trim() : to.value);
@@ -4529,6 +4570,16 @@ export class AppUi {
       h('div', { class: 'swap-route-row' }, h('span', { class: 'muted' }, label), h('span', {}, ...value));
     const showPlan = (found: SwapPlan) => {
       const decimalsOut = found.tokenOut.decimals;
+      showWho(found);
+      clear(route);
+      const ways = waysList(wayLines(found), { symbol: found.symbolOut, pick: choose, fold: (key, summary, ...rows) => this.details(key, summary, ...rows) });
+      if (found.mustChoose) {
+        // (no way taken yet: no numbers of one)
+        showOut(out, '–', false);
+        outUsd.textContent = '';
+        append(route, [ways, ...planWarnings(found).map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)), this.tokenCaution(found)]);
+        return;
+      }
       showOut(out, formatAmount(found.quoteOut, decimalsOut), true);
       // both sides in dollars from the same prices, and what the swap costs in value (fees, price impact)
       const valueIn = swapDollars(found.amountIn, found.tokenIn.decimals, found.usdIn);
@@ -4541,9 +4592,7 @@ export class AppUi {
       );
       const minUsd = swapDollars(found.minOut, decimalsOut, found.usdOut);
       const rate = Number(found.quoteOut) / 10 ** decimalsOut / (Number(found.amountIn) / 10 ** found.tokenIn.decimals);
-      const taken = found.quotes.find((quote) => quote.best);
-      const withGas = found.quotes.some((quote) => quote.gasUsd !== undefined);
-      clear(route);
+      const taken = found.quotes.find((quote) => quote.chosen);
       append(route, [
         routeRow('Kurs', `1 ${found.symbolIn} = ${amount(rate)} ${found.symbolOut}`),
         routeRow(
@@ -4552,32 +4601,37 @@ export class AppUi {
           minUsd !== undefined ? h('span', { class: 'muted' }, ` ≈ ${money(minUsd)}`) : null,
         ),
         taken?.gasUsd !== undefined ? routeRow('Gas (geschätzt)', `≈ ${money(taken.gasUsd)}`) : null,
-        h('div', { class: 'swap-route-row' }, h('span', { class: 'muted' }, 'Bester Weg'), h('strong', {}, found.wayLabel)),
-        found.quotes.length > 1
-          ? h(
-              'table',
-              { class: 'swap-quotes', 'aria-label': 'Verglichene Wege' },
-              h('thead', {}, h('tr', {}, h('th', {}, 'Weg'), h('th', {}, found.symbolOut), withGas ? h('th', {}, 'Gas') : null)),
-              h(
-                'tbody',
-                {},
-                ...found.quotes.map((quote) =>
-                  h(
-                    'tr',
-                    { class: `swap-quote${quote.best ? ' best' : ''}${quote.amountOut === undefined ? ' failed' : ''}` },
-                    h('td', {}, quote.best ? icon('check') : null, quote.label),
-                    h('td', {}, quote.amountOut !== undefined ? formatAmount(quote.amountOut, decimalsOut) : 'kein Angebot'),
-                    withGas ? h('td', {}, quote.amountOut !== undefined && quote.gasUsd !== undefined ? money(quote.gasUsd) : '–') : null,
-                  ),
-                ),
-              ),
-            )
-          : null,
+        ways,
         found.wayNote ? h('p', { class: 'small muted swap-way-note' }, found.wayNote) : null,
         ...found.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
         this.tokenCaution(found),
         this.swapTax(purse, found),
       ]);
+    };
+    // a tap on another way: worked out from the answers already there, nothing is asked again
+    const choose = (id: string) => {
+      const before = plan;
+      if (!before) return;
+      way = before.plan.quotes.find((quote) => quote.id === id)?.best ? undefined : id;
+      keep();
+      message.textContent = '';
+      // (nothing to confirm until its numbers stand there)
+      plan = undefined;
+      const mine = ++asked;
+      const done = (found: SwapPlan, text = '') => {
+        if (mine !== asked || before.key !== requestKey()) return;
+        plan = { ...before, plan: found };
+        const focused = route.contains(document.activeElement);
+        showPlan(found);
+        // (chosen with the arrow keys: the next one goes on from here)
+        if (focused) route.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
+        message.textContent = text;
+      };
+      void purse.trader.chooseWay(before.plan, id).then(done, (error: unknown) => {
+        way = before.plan.quotes.find((quote) => quote.chosen && !quote.best)?.id;
+        keep();
+        done(before.plan, tradeErrorText(error));
+      });
     };
     const keep = () => {
       const token = chosen();
@@ -4590,6 +4644,7 @@ export class AppUi {
         custom: custom.value,
         amount: amountInput.value,
         slippage: slippage.value,
+        way,
       };
     };
     const quote = () => {
@@ -4598,7 +4653,10 @@ export class AppUi {
       message.textContent = '';
       const typed = amountInput.value.trim();
       message.textContent = amountHint(typed);
+      showWho();
       if (!typed || message.textContent || (to.value === 'custom' && !/^0x[0-9a-fA-F]{40}$/.test(custom.value.trim()))) {
+        // (an answer still on its way is for what stood there before)
+        asked++;
         resetQuote();
         return;
       }
@@ -4614,6 +4672,8 @@ export class AppUi {
             tokenOut: targetAddress(),
             amount: typedAmount(typed),
             slippagePercent: Number(slippage.value),
+            byHand: true,
+            way,
           })
           .then((found) => {
             if (mine !== asked || key !== requestKey()) return;
@@ -4698,6 +4758,7 @@ export class AppUi {
       if (from.value === shownFrom) return;
       shownFrom = from.value;
       amountInput.value = '';
+      way = undefined;
       fillTargets();
       showUsd();
       quote();
@@ -4709,6 +4770,7 @@ export class AppUi {
       to.addEventListener(event, () => {
         if (to.value === shownTo) return;
         shownTo = to.value;
+        way = undefined;
         syncCustom();
         showTokens();
         quote();
@@ -4718,7 +4780,10 @@ export class AppUi {
       showUsd();
       quote();
     });
-    custom.addEventListener('input', quote);
+    custom.addEventListener('input', () => {
+      way = undefined;
+      quote();
+    });
     slippage.addEventListener('change', quote);
     const max = h('button', { type: 'button', class: 'swap-max' }, 'Max');
     max.addEventListener('click', async () => {
@@ -4749,6 +4814,7 @@ export class AppUi {
       from.value = String(index);
       shownFrom = from.value;
       amountInput.value = '';
+      way = undefined;
       fillTargets();
       if ([...to.options].some((option) => option.value === back)) to.value = back;
       shownTo = to.value;
@@ -4775,23 +4841,32 @@ export class AppUi {
       custom.value = draft.custom;
       slippage.value = draft.slippage;
       amountInput.value = draft.amount;
+      way = draft.way;
       syncCustom();
       showTokens();
       showUsd();
       if (draft.amount) quote();
     }
+    showWho();
     let busy = false;
     const submit = (): boolean => {
       if (busy) return false;
       message.textContent = amountHint(amountInput.value);
       if (message.textContent) return false;
+      const confirm = (found: SwapPlan) => {
+        if (found.mustChoose) message.textContent = 'Tippe erst einen Weg an.';
+        else this.confirmSwap(purse, found);
+      };
       // the quote on the screen if it is fresh and for these inputs, else a new one
       if (plan && plan.key === requestKey() && Date.now() - plan.at < 30_000) {
-        this.confirmSwap(purse, plan.plan);
+        confirm(plan.plan);
         return false;
       }
       busy = true;
       button.disabled = true;
+      clearTimeout(timer);
+      const mine = ++asked;
+      const key = requestKey();
       const token = chosen();
       void purse.trader
         .prepareSwap({
@@ -4800,14 +4875,20 @@ export class AppUi {
           tokenOut: targetAddress(),
           amount: typedAmount(amountInput.value),
           slippagePercent: Number(slippage.value),
+          byHand: true,
+          way,
         })
         .then((found) => {
-          plan = { plan: found, at: Date.now(), key: requestKey() };
+          // (typed on meanwhile, or another way chosen: this answer is for something else)
+          if (mine !== asked || key !== requestKey()) return;
+          plan = { plan: found, at: Date.now(), key };
           showPlan(found);
           // (another tab meanwhile: no question pops up there)
-          if (this.tab === 'swap') this.confirmSwap(purse, found);
+          if (this.tab === 'swap') confirm(found);
         })
         .catch((error) => {
+          if (mine !== asked || key !== requestKey()) return;
+          resetQuote();
           message.textContent = tradeErrorText(error);
         })
         .finally(() => {
@@ -4830,7 +4911,7 @@ export class AppUi {
         h(
           'div',
           { class: 'swap-box get' },
-          h('div', { class: 'swap-box-head' }, h('span', {}, 'Du bekommst'), h('span', { class: 'swap-box-side muted' }, 'bester Weg, automatisch')),
+          h('div', { class: 'swap-box-head' }, h('span', {}, 'Du bekommst'), whoChooses),
           h('div', { class: 'swap-box-main' }, out, h('span', { class: 'swap-token picks' }, getLogo, getSymbol, icon('unfold'), to, pickButton)),
           h('div', { class: 'swap-box-foot' }, outUsd),
         ),
@@ -4842,7 +4923,7 @@ export class AppUi {
         h(
           'p',
           { class: 'small muted' },
-          'Bei jedem Tausch fragt die App die direkten Pools aller ihrer DEXe und die Aggregatoren KyberSwap und Velora und nimmt automatisch den Weg, der nach Abzug des Gases am meisten bringt. Auf den jüngeren Chains (z. B. Robinhood Chain) und wo sonst nichts geht, rechnet sie auch zwei Schritte über WETH oder einen Stablecoin mit, z. B. ETH → USDG → NVDA. Die Dollarwerte kommen aus den Kursen der Wallet. Vor dem Senden siehst du alles noch einmal und bestätigst mit Fingerabdruck oder PIN.',
+          'Bei jedem Tausch fragt die App die direkten Pools aller ihrer DEXe und die Aggregatoren KyberSwap und Velora. Von selbst nimmt sie den Weg, der nach Abzug des Gases am meisten bringt; tippst du einen anderen an, nimmt sie den. „Geprobt“ heißt: Die App hat den Tausch mit deiner Wallet an der Chain durchgespielt, ohne etwas zu senden, der Betrag ist also der, der wirklich ankommt. Kurz vor dem Senden probt sie jeden Weg noch einmal; ginge er schief, sendet sie nichts und zeigt dir die anderen. Auf den jüngeren Chains (z. B. Robinhood Chain) und wo sonst nichts geht, rechnet sie auch zwei Schritte über WETH oder einen Stablecoin mit, z. B. ETH → USDG → NVDA. Die Dollarwerte kommen aus den Kursen der Wallet. Vor dem Senden siehst du alles noch einmal und bestätigst mit Fingerabdruck oder PIN.',
         ),
       ],
       submit,
@@ -4864,15 +4945,19 @@ export class AppUi {
 
   /**
    * Said before a token is bought that no list of the app has (chosen by its address): that, with the address, and the
-   * traps GoPlus finds. Null for a token the app knows. `trapped`: a fake, or it could not be sold again.
+   * traps GoPlus finds; and of a coin that calls itself a dollar that it is none. Null for any other the app knows.
+   * `trapped`: a fake, or it could not be sold again.
    */
   private tokenCaution(plan: SwapPlan, trapped?: () => void): HTMLElement | null {
     const { chainId, symbolOut } = plan;
     const { address } = plan.tokenOut;
-    if (plan.nativeOut || trustedToken(chainId, address)) return null;
-    const box = h('div', { class: 'token-safety' }, h('p', { class: 'warning small token-unlisted' }, `⚠ ${uncheckedText([`${symbolOut} (${shortAddress(address)})`], false)} Vergleiche vorher die Adresse.`));
+    const known = trustedToken(chainId, address);
+    const none = falseDollars(chainId, [address], [symbolOut]);
+    if (plan.nativeOut || (known && !none.length)) return null;
+    const box = h('div', { class: 'token-safety' }, ...none.map((coin) => h('p', { class: 'warning small token-false-dollar' }, `⚠ ${falseDollarText(coin)}`)));
+    if (!known) box.appendChild(h('p', { class: 'warning small token-unlisted' }, `⚠ ${uncheckedText([`${symbolOut} (${shortAddress(address)})`], false)} Vergleiche vorher die Adresse.`));
     const request = this.hooks.platform.request;
-    if (!request) return box;
+    if (!request || known) return box;
     const key = `${chainId}:${address.toLowerCase()}`;
     const verdict = this.verdicts.get(key) ?? tokenSafety((req, ms) => request(req, ms), chainId, address, symbolOut);
     this.verdicts.set(key, verdict);
@@ -4889,39 +4974,92 @@ export class AppUi {
   }
 
   private confirmSwap(purse: Purse, plan: SwapPlan): void {
-    let trap = false;
-    const refusal = h('p', { class: 'error small', role: 'alert' });
-    this.openDialog(
-      'Tausch bestätigen',
-      [
-        ...plan.lines.map((line, index) => h('p', { class: index === 0 ? 'big' : 'small break' }, line)),
-        ...plan.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
-        this.tokenCaution(plan, () => (trap = true)),
-        this.swapTax(purse, plan),
-        h('p', { class: 'small muted' }, 'Bekommt der Tausch weniger als das Minimum, bricht die Chain ihn ab: dann kostet er nur das Gas.'),
-        refusal,
-      ],
-      'Jetzt tauschen',
-      () => {
-        // as when a position is opened: no money into a token that cannot be sold
-        if (trap) {
-          refusal.textContent = 'Die App kauft diesen Token nicht.';
-          return false;
-        }
-        const typed = this.swapDraft?.amount;
-        void this.runTrade('Tausch bestätigen', async (progress) => {
-          const { swapHash, title, note } = await this.swapOnRecord(purse, plan, plan.wayLabel, progress);
+    this.swapSheet(
+      {
+        purse,
+        title: 'Tausch bestätigen',
+        action: 'Jetzt tauschen',
+        label: 'Tausch bestätigen',
+        // (the form behind it has the list)
+        list: false,
+        notes: (now, trapped) => [this.tokenCaution(now, trapped), this.swapTax(purse, now)],
+        foot: [h('p', { class: 'small muted' }, 'Bekommt der Tausch weniger als das Minimum, bricht die Chain ihn ab: dann kostet er nur das Gas.')],
+        go: async (now, swap) => {
+          const typed = this.swapDraft?.amount;
+          const { swapHash, title, note } = await swap(now.wayLabel);
           // done with this amount (unless the next one is typed already); the tokens stay chosen
           if (this.swapDraft && this.swapDraft.amount === typed) {
             this.swapDraft.amount = '';
+            this.swapDraft.way = undefined;
             this.swapCard = undefined;
           }
           // the wallet shows the token bought from now on, also one that is on no list
-          if (!plan.nativeOut) purse.wallet.remember(plan.chainId, plan.tokenOut.address);
-          this.hooks.log.push('meldung', undefined, `Getauscht auf ${chainLabel(plan.chainId)}: ${title} (${plan.wayLabel}): ${swapHash}`);
+          if (!now.nativeOut) purse.wallet.remember(now.chainId, now.tokenOut.address);
+          this.hooks.log.push('meldung', undefined, `Getauscht auf ${chainLabel(now.chainId)}: ${title} (${now.wayLabel}): ${swapHash}`);
           this.toast(`Getauscht: ${title}.${note ? ` ${note}` : ''}`);
           if (!purse.account.bot) purse.reload();
-        });
+        },
+      },
+      plan,
+    );
+  }
+
+  /**
+   * The question before a swap, alone or as the first step of something. If the way chosen does not go (its last trial
+   * says so, or the chain stops it), nothing was swapped: the same question comes again, with the reason and the other
+   * ways, asked for anew (`refused`).
+   */
+  private swapSheet(sheet: SwapSheet, plan: SwapPlan | Promise<SwapPlan>, refused?: { text: string; way?: string }): void {
+    const { purse } = sheet;
+    let trap = false;
+    const choice = new SwapChoice(
+      plan,
+      {
+        choose: (from, id) => purse.trader.chooseWay(from, id),
+        renew: (from) => purse.trader.renew(from),
+        errorText: tradeErrorText,
+        fold: (key, summary, ...rows) => this.details(key, summary, ...rows),
+        notes: (now) => sheet.notes?.(now, () => (trap = true)) ?? [],
+      },
+      { list: sheet.list || refused !== undefined, failed: refused?.way },
+    );
+    const { tab } = this;
+    this.openDialog(
+      refused ? 'Der Tausch ging nicht' : sheet.title,
+      [refused ? h('p', { class: 'error small break swap-refused', role: 'alert' }, refused.text) : null, ...(sheet.head ?? []), choice.element, ...sheet.foot],
+      sheet.action,
+      () => {
+        // as when a position is opened: no money into a token that cannot be sold
+        if (trap) {
+          choice.say('Die App kauft diesen Token nicht.');
+          return false;
+        }
+        const now = choice.taken();
+        if (!now) return false;
+        let no: WayRefusedError | undefined;
+        void this.runTrade(
+          sheet.label,
+          (progress) =>
+            sheet.go(
+              now,
+              async (detail) => {
+                try {
+                  return await this.swapOnRecord(purse, now, detail, progress);
+                } catch (error) {
+                  if (error instanceof WayRefusedError) no = error;
+                  throw error;
+                }
+              },
+              progress,
+            ),
+          () => {
+            // (somebody who went on to something else gets the message at the edge of the screen only)
+            if (!no || this.tab !== tab || this.dialog) return undefined;
+            const way = now.quotes.find((quote) => quote.chosen)?.id;
+            const text = refusedText(no);
+            return () => this.swapSheet(sheet, purse.trader.besides(now, way), { text, way });
+          },
+        );
         return true;
       },
     );
@@ -4931,7 +5069,7 @@ export class AppUi {
    * A swap that stands in the history from the moment it goes out: first with what it should bring, then with what it
    * brought. If it fails or the app is closed before the block, `settlePending` finds out what became of it.
    */
-  private async swapOnRecord(purse: Purse, plan: SwapPlan, detail: string, progress: (text: string) => void): Promise<{ received: bigint; swapHash: string; title: string; note?: string }> {
+  private async swapOnRecord(purse: Purse, plan: SwapPlan, detail: string, progress: (text: string) => void): Promise<Swapped> {
     const titled = (out: string) => `${formatAmount(plan.amountIn, plan.nativeIn ? 18 : plan.tokenIn.decimals)} ${plan.symbolIn} → ${out} ${plan.symbolOut}`;
     const amountOut = (amount: bigint) => formatAmount(amount, plan.nativeOut ? 18 : plan.tokenOut.decimals);
     let number: number | undefined;
@@ -5125,7 +5263,7 @@ export class AppUi {
         if (pay && typedValue(payAmount.value) !== undefined) {
           const target = zapTarget(chosen);
           void this.trader
-            .prepareSwap({ chainId: chosen.chainId, tokenIn: pay.address, tokenOut: target.address, amount: typedAmount(payAmount.value) })
+            .prepareSwap({ chainId: chosen.chainId, tokenIn: pay.address, tokenOut: target.address, amount: typedAmount(payAmount.value), byHand: true })
             .then(this.whileOpen((swap) => this.confirmZap(swap, { info: chosen, ...amounts, rangePercent: range, stake: stake.checked })))
             .catch((error) => {
               message.textContent = tradeErrorText(error);
@@ -5152,8 +5290,8 @@ export class AppUi {
             hookFeeBox(read.hook, 'Beim Anlegen tauscht die App meist etwa die Hälfte deines Einsatzes in diesem Pool. Bringst du beide Token im passenden Verhältnis mit, fällt der Tausch weg.'),
           );
         }
-        const gap = marketGap(read.price, read.usd0, read.usd1);
-        if (isOffMarket(gap, read.hook?.totalPips ?? read.fee)) health.appendChild(h('p', { class: 'warning small' }, `⚠ ${offMarketWarning(gap!)}`));
+        const doubt = poolDoubt(read);
+        if (doubt) health.appendChild(doubtLine(doubt));
         void this.trader
           .poolDepth({ chainId, dex, tokens: pool.tokens!, fee: pool.fee, tickSpacing: pool.tickSpacing, feePool: pool.feePool, address: pool.address })
           .then((depth) => {
@@ -5166,6 +5304,9 @@ export class AppUi {
         if (unknown.length) {
           const names = unknown.map((index) => `${both[index]!.symbol} (${shortAddress(both[index]!.address)})`);
           health.appendChild(h('p', { class: 'warning small pool-unchecked' }, `⚠ ${uncheckedText(names, false)} Vergleiche vorher die Adresse.`));
+        }
+        for (const coin of falseDollars(read.chainId, both.map(({ address }) => address), both.map(({ symbol }) => symbol))) {
+          health.appendChild(h('p', { class: 'warning small pool-false-dollar' }, `⚠ ${falseDollarText(coin)}`));
         }
         const known = new Set(knownTokens(read.chainId));
         const request = this.hooks.platform.request;
@@ -5293,15 +5434,17 @@ export class AppUi {
   }
 
   /** A swap into one of the pool's tokens, then the new position with everything (asked once for both). */
-  private confirmZap(swap: SwapPlan, request: CreateRequest): void {
+  private confirmZap(first: SwapPlan, request: CreateRequest): void {
     const { info } = request;
-    const target = swap.tokenOut;
-    this.openDialog(
-      'Tauschen und Position anlegen?',
-      [
-        h('h3', {}, `1. Tauschen in ${target.symbol}`),
-        ...swap.lines.map((line, index) => h('p', { class: index === 0 ? 'big' : 'small break' }, line)),
-        ...swap.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
+    const target = first.tokenOut;
+    this.swapSheet({
+      purse: this.botPurse(),
+      title: 'Tauschen und Position anlegen?',
+      action: 'Jetzt anlegen',
+      label: 'Position anlegen',
+      list: true,
+      head: [h('h3', {}, `1. Tauschen in ${target.symbol}`)],
+      foot: [
         h('h3', {}, '2. Position anlegen'),
         info.hook ? hookFeeBox(info.hook) : null,
         h(
@@ -5311,34 +5454,30 @@ export class AppUi {
         ),
         h('p', { class: 'small muted' }, 'Bekommt ein Schritt weniger als sein Minimum, bricht die Chain ihn ab. Bricht etwas ab, bleiben die Token im Wallet.'),
       ],
-      'Jetzt anlegen',
-      () => {
-        void this.runTrade('Position anlegen', async (progress) => {
-          const at = Date.now();
-          const spent = await this.trader
-            .watchSpending(info.chainId, [info.token0.address, info.token1.address, ...(swap.nativeIn ? [] : [swap.tokenIn.address])])
-            .catch(() => undefined);
-          const swapped = await this.swapOnRecord(this.botPurse(), swap, swap.wayLabel, progress);
-          this.hooks.log.push('meldung', undefined, `Getauscht für eine neue Position auf ${chainLabel(info.chainId)}: ${swapped.title} (${swap.wayLabel}): ${swapped.swapHash}`);
-          // the amounts typed plus what the swap brought, with the pool and the wallet read again
-          const add = (typed: string, token: TokenRef) =>
-            token.address === target.address ? addAmounts(typed, swapped.received, token.decimals) : typed;
-          const fresh = await this.trader.poolInfo({
-            chainId: info.chainId,
-            dex: info.dex,
-            tokens: [info.token0.address, info.token1.address],
-            fee: info.key,
-            tickSpacing: info.key,
-            v4Key: info.v4Key,
-          });
-          progress('Plane die Position …');
-          const plan = await this.trader.planCreate({ ...request, info: fresh, amount0: add(request.amount0, info.token0), amount1: add(request.amount1, info.token1) });
-          const result = await this.createOnRecord(plan, progress);
-          await this.afterCreate(plan, result, { at, usd: await spent?.() });
+      go: async (now, swap, progress) => {
+        const at = Date.now();
+        const spent = await this.trader
+          .watchSpending(info.chainId, [info.token0.address, info.token1.address, ...(now.nativeIn ? [] : [now.tokenIn.address])])
+          .catch(() => undefined);
+        const swapped = await swap(now.wayLabel);
+        this.hooks.log.push('meldung', undefined, `Getauscht für eine neue Position auf ${chainLabel(info.chainId)}: ${swapped.title} (${now.wayLabel}): ${swapped.swapHash}`);
+        // the amounts typed plus what the swap brought, with the pool and the wallet read again
+        const add = (typed: string, token: TokenRef) =>
+          token.address === target.address ? addAmounts(typed, swapped.received, token.decimals) : typed;
+        const fresh = await this.trader.poolInfo({
+          chainId: info.chainId,
+          dex: info.dex,
+          tokens: [info.token0.address, info.token1.address],
+          fee: info.key,
+          tickSpacing: info.key,
+          v4Key: info.v4Key,
         });
-        return true;
+        progress('Plane die Position …');
+        const plan = await this.trader.planCreate({ ...request, info: fresh, amount0: add(request.amount0, info.token0), amount1: add(request.amount1, info.token1) });
+        const result = await this.createOnRecord(plan, progress);
+        await this.afterCreate(plan, result, { at, usd: await spent?.() });
       },
-    );
+    }, first);
   }
 
   /** Opens the position, in the history from just before it goes out (its end is looked up if the app is closed meanwhile). */
@@ -5391,8 +5530,11 @@ export class AppUi {
     this.newPosition(slot.id);
   }
 
-  /** Runs a swap or a new position after fingerprint/PIN: one at a time, each step as a message. */
-  private async runTrade(title: string, run: (progress: (text: string) => void) => Promise<void>): Promise<void> {
+  /**
+   * Runs a swap or a new position after fingerprint/PIN: one at a time, each step as a message. `instead`: asked after a
+   * failure, what to show when all is put away, in place of the message.
+   */
+  private async runTrade(title: string, run: (progress: (text: string) => void) => Promise<void>, instead?: () => (() => void) | undefined): Promise<void> {
     if (this.trading) {
       this.toast('Es läuft schon ein Tausch oder eine neue Position.', true);
       return;
@@ -5402,11 +5544,14 @@ export class AppUi {
       return;
     }
     this.trading = true;
+    let next: (() => void) | undefined;
     try {
       await run((text) => this.toast(text));
     } catch (error) {
       const text = tradeErrorText(error);
-      this.toast(text, true);
+      next = instead?.();
+      if (next) this.nothingGoing();
+      else this.toast(text, true);
       this.hooks.log.push('warnung', undefined, `${title}: ${text}`);
     } finally {
       this.trading = false;
@@ -5414,6 +5559,7 @@ export class AppUi {
       this.loadBalances(0);
       this.drawWhenDone();
     }
+    next?.();
   }
 
   /**
@@ -5658,12 +5804,22 @@ export class AppUi {
     this.main.querySelector('.dex-detail')?.scrollIntoView({ block: 'start' });
   }
 
+  /** The positions of the app at a DEX, whichever of its sets of contracts they are of. */
+  private positionsAt(dex: DexId, slots: readonly SlotStatus[]): number {
+    return slots.filter((slot) => shownDex(slotDex(slot.settings)) === dex).length;
+  }
+
+  /** The chains of a DEX, whichever of its sets of contracts is there. */
+  private chainsOf(dex: DexId): string[] {
+    return [...new Set(setsOf(dex).flatMap((set) => dexChainIds(this.hooks.settings, set, this.hooks.contracts)))];
+  }
+
   private dexPicker(slots: readonly SlotStatus[]): HTMLElement {
     const grid = h('div', { class: 'dex-grid dex-picker', role: 'group', 'aria-label': 'DEX' });
-    for (const dex of ['aero', ...OTHER_DEX_IDS] as DexId[]) {
+    for (const dex of SHOWN_DEX_IDS) {
       const info = dexInfo(dex);
-      const count = slots.filter((slot) => slotDex(slot.settings) === dex).length;
-      const chains = dexChainIds(this.hooks.settings, dex, this.hooks.contracts);
+      const count = this.positionsAt(dex, slots);
+      const chains = this.chainsOf(dex);
       const logo = dexLogoUrl(dex);
       grid.appendChild(
         h(
@@ -5741,7 +5897,7 @@ export class AppUi {
             type: 'button',
             class: 'secondary',
             onclick: () => {
-              this.poolFilter = { ...this.poolFilter, dex: finderName, chain: 'Solana', tag: undefined, earns: undefined, holding: undefined, query: finderName ? '' : name };
+              this.poolFilter = { ...this.poolFilter, dex: finderName, chain: 'Solana', currency: undefined, tag: undefined, earns: undefined, holding: undefined, query: finderName ? '' : name };
               this.finderMode = 'pools';
               this.showTab('pools');
             },
@@ -5793,6 +5949,13 @@ export class AppUi {
         return ['NEST-Rewards ohne Staken', 'Gebühren an die Voter', 'Dynamische Gebühr', 'HyperEVM'];
       case 'alandale':
         return ['LUTE-Rewards ohne Staken', 'Gebühren an die Voter', 'Dynamische Gebühr', 'Robinhood Chain'];
+      case 'community-v3':
+        return ['Alle Gebühren an die Liquidität', 'Kein Gauge', 'Aktien-Token von Ondo', 'Ethereum'];
+      case 'agni':
+        return ['Gebühren', 'Kein Gauge', 'Mantle', 'Gas in MNT'];
+      case 'aerodrome':
+      case 'velodrome':
+        return ['Alle Gebühren an die Liquidität', 'Keine AERO-Rewards mehr', 'Dynamische Gebühr', 'Pools nach Tick-Spacing'];
       default:
         return ['Gebühren', 'Kein Gauge'];
     }
@@ -5812,6 +5975,25 @@ export class AppUi {
         return 'Kein Gauge: SushiSwap-V3-Positionen verdienen Handelsgebühren.';
       case 'fluxion':
         return 'Fluxion ist der DEX auf Mantle für tokenisierte Aktien und ETFs (gewrappte xStocks wie wSPYx und wQQQx), eine Kopie von Uniswap V3. Kein Gauge: Positionen verdienen Handelsgebühren (Stufen 0,05 %, 0,3 % und 1 %). Gas bezahlst du in MNT.';
+      case 'community-v3':
+        return 'CommunityV3 ist Uniswap V3 noch einmal auf Ethereum: Die Verträge sind Byte für Byte dieselben (von der App-Entwicklung an der Chain verglichen), nur die Fabrik hat keinen Besitzer mehr. Deshalb kann niemand einen Teil der Gebühren für das Protokoll abzweigen, sie gehen ganz an die Liquidität. Kein Gauge: Positionen verdienen Handelsgebühren (25 Stufen von 0,01 % bis 5 %). Die meisten Pools halten Aktien-Token von Ondo. Der DEX ist jung (seit September 2026), und wer die Seite communityv3.org betreibt, steht nirgends: Dort fragt dich der Browser der App deshalb erst, ob sie die Wallet benutzen darf. Anlegen, Tauschen und Auflösen gehen ganz in der App, ohne die Seite. Gas bezahlst du in ETH.';
+      case 'agni':
+        return 'Agni (agni.finance) ist der DEX mit den größten Pools auf Mantle, eine Kopie von PancakeSwap V3 ohne dessen CAKE-Farm: Positionen verdienen Handelsgebühren (Stufen 0,01 %, 0,05 %, 0,25 % und 1 %). Von jeder Gebühr behält Agni einen Teil (32 bis 34 %, je Pool gelesen); die App rechnet mit dem, was der Liquidität bleibt. Anlegen, Tauschen und Auflösen gehen ganz in der App; auf agni.finance fragt dich der Browser der App erst, ob die Seite die Wallet benutzen darf. Gas bezahlst du in MNT.';
+      case 'aerodrome':
+        return (
+          'Das erste Aerodrome auf Base, aus dem im Herbst 2026 Aero wurde. Seine Pools laufen weiter, und in vielen wird noch gehandelt. AERO gibt es dort keine mehr: ' +
+          'Die Gauges zahlen seit dem 22.10.2026 nichts, dafür gehen die Handelsgebühren ganz an die Positionen im Wallet. Der Bot rebalanced und compoundet sie, gestaked wird nicht. ' +
+          'Aerodrome hat seine Verträge zweimal erneuert; die App kennt alle drei Ausgaben und findet deine Positionen in jeder. Die Pools sind kleiner als die von Aero: ' +
+          'Vergleiche im Pool-Finder die APR je Range. Hast du noch eine alte Position im Gauge, verdient sie dort nichts: Hole sie auf aerodrome.finance heraus, dann kannst du ' +
+          `sie hier hinzufügen. ${TAKEN_PAGE}`
+        );
+      case 'velodrome':
+        return (
+          'Das erste Velodrome auf OP Mainnet, Ink und Unichain, aus dem im Herbst 2026 Aero wurde. Seine Pools laufen weiter. Rewards gibt es dort keine mehr: ' +
+          'Die Gauges zahlen seit dem 22.10.2026 nichts, dafür gehen die Handelsgebühren ganz an die Positionen im Wallet. Der Bot rebalanced und compoundet sie, gestaked wird nicht. ' +
+          'Die Pools sind klein, bei vielen fehlt der Handel: Vergleiche im Pool-Finder die APR je Range. Hast du noch eine alte Position im Gauge, verdient sie dort nichts: ' +
+          `Hole sie auf velodrome.finance heraus, dann kannst du sie hier hinzufügen. ${TAKEN_PAGE}`
+        );
       case 'uniswap-v4':
         return 'Kein Gauge: V4-Positionen verdienen Handelsgebühren. Der Bot verwaltet Pools ohne Hook und Pools, deren Hook beim Ein- und Auszahlen keine Beträge verändern darf. Behält ein Hook einen Teil der Tausche, misst die App das und zeigt es groß vor dem Anlegen; nimmt er mehr als 3 %, tauscht sie dort nicht. Natives ETH eines Pools zahlt er aus WETH ein und bekommt es als WETH zurück, dein ETH für Gas bleibt unberührt. Freigaben laufen über Permit2, nur für den Betrag eines Schritts; ab 1.42.0 die an Router und Position-Manager als Signatur in derselben Transaktion (eine Transaktion weniger je Token).';
       case 'quickswap-v3':
@@ -5895,11 +6077,11 @@ export class AppUi {
     const info = dexInfo(dex);
     const url = dex === 'aero' ? AERO_URL : info.url;
     const host = new URL(url).hostname;
-    const chainIds = dexChainIds(this.hooks.settings, dex, this.hooks.contracts);
+    const chainIds = this.chainsOf(dex);
     const logo = dexLogoUrl(dex);
     const finderName = this.hooks.poolFinder
       .state()
-      .pools.find((pool) => pool.bot === dex)?.dex;
+      .pools.find((pool) => pool.bot !== undefined && shownDex(pool.bot) === dex)?.dex;
     return h(
       'section',
       { class: `card dex-detail${dex === 'aero' ? ' aero' : ''}` },
@@ -5923,7 +6105,9 @@ export class AppUi {
           ? `Neue ${info.name}-Positionen, die du dort mit dieser Wallet anlegst, erscheinen im Reiter „Positionen“ von selbst.`
           : dex === 'aero'
             ? 'Lege deine Position im Browser der App auf aero.xyz an (Base und alle anderen Aero-Chains) oder direkt aus dem Pool-Finder. Sie erscheint danach im Reiter „Positionen“, und du stellst ein, wie der Bot sie verwaltet.'
-            : `Lege im Browser der App auf ${host} eine ${info.name}-Position an oder direkt aus dem Pool-Finder. Sie erscheint danach im Reiter „Positionen“, und der Bot rebalanced und compoundet sie wie bei Aero.`,
+            : firstSlipstream(dex)
+              ? 'Lege eine Position direkt aus dem Pool-Finder an, oder füge unten eine hinzu, die du noch von früher hast. Sie erscheint danach im Reiter „Positionen“, und der Bot rebalanced und compoundet sie wie bei Aero.'
+              : `Lege im Browser der App auf ${host} eine ${info.name}-Position an oder direkt aus dem Pool-Finder. Sie erscheint danach im Reiter „Positionen“, und der Bot rebalanced und compoundet sie wie bei Aero.`,
       ),
       h(
         'div',
@@ -5935,7 +6119,7 @@ export class AppUi {
             class: 'secondary',
             onclick: () => {
               // the finder filtered to this DEX (its name there, if it has pools of it)
-              this.poolFilter = { ...this.poolFilter, dex: finderName, chain: undefined, tag: undefined, earns: undefined, holding: undefined, query: finderName ? '' : info.name };
+              this.poolFilter = { ...this.poolFilter, dex: finderName, chain: undefined, currency: undefined, tag: undefined, earns: undefined, holding: undefined, query: finderName ? '' : info.name };
               this.finderMode = 'pools';
               this.showTab('pools');
             },
@@ -6062,7 +6246,8 @@ export class AppUi {
     const seen = new Set<string>();
     const dexSites = (Object.values(DEXES) as DexInfo[])
       .filter((dex) => {
-        if (seen.has(dex.url)) return false;
+        // (the wallet asks first on a DEX's page the app does not trust by itself: opened from the DEX's own card)
+        if (seen.has(dex.url) || !isWalletOrigin(new URL(dex.url).origin)) return false;
         seen.add(dex.url);
         return true;
       })
@@ -6086,6 +6271,11 @@ export class AppUi {
   /** Dollar price of a token from the wallet's price oracle of its chain (undefined if it has none). */
   async tokenUsd(chainId: string, token: string): Promise<number | undefined> {
     return (await this.wallet.oracle(chainId))?.usd(token);
+  }
+
+  /** What lies at an address of Solana, for the search of the pool finder. */
+  solanaPlace(address: string): Promise<SolanaPlace> {
+    return this.solanaView.positions.placeAt(address);
   }
 
   /** Solana positions the bot has a transaction or tokens of under way ("Rebalance SOL/USDC (Orca, Solana)"). */
@@ -6538,7 +6728,7 @@ export class AppUi {
         h(
           'p',
           { class: 'alert warn' },
-          `${slot.ending.reason} Bestätigt sich das, nimmt die App sie von selbst heraus (frühestens ${time(slot.ending.removeAfter)}). ` +
+          `${slot.ending.reason} Bestätigt sich das, nimmt die App sie von selbst heraus, meist in ein paar Minuten. ` +
             `Auf der Chain ändert das nichts.${!view ? '' : view.empty ? ` Sie ist leer, deshalb ist ihr Wert 0 ${shownSign()}. Ihr Ergebnis steht danach im Verlauf bei den beendeten Positionen.` : ' Die Zahlen unten sind der letzte bekannte Stand.'}`,
         ),
       );
@@ -6590,7 +6780,7 @@ export class AppUi {
               'p',
               { class: 'alert warn small out-of-range' },
               icon('info'),
-              h('span', {}, slot.settings.mode === 'automatisch' ? `${state.text.replace(': verdient nichts', '')}: verdient gerade nichts, der Bot stellt sie neu auf.` : `${state.text.replace(': verdient nichts', '')}: verdient gerade nichts.`),
+              h('span', {}, `${state.text.replace(': verdient nichts', '')}: verdient gerade nichts${this.whatNow(slot)}`),
             )
           : null,
         // (what is not here any more earns nothing for this wallet)
@@ -6631,8 +6821,31 @@ export class AppUi {
     if (slot.error || bot?.paused) return [opButton('resume-position', 'Fortsetzen', () => this.act(() => this.engine!.resume(slot.id), 'Fortgesetzt.'), true)];
     if (bot?.rebalance?.retryAt) return [opButton('resume-position', 'Jetzt weiter', () => this.act(() => this.engine!.resume(slot.id), 'Geht weiter.'), true)];
     if (!view || !bot || !this.changeable(slot)) return [];
-    if (!view.inRange && slot.settings.mode !== 'automatisch') return [opButton('rebalance-now', 'Neu aufstellen', () => this.rebalanceNow(slot), true)];
+    if (this.waitsForUser(slot, view)) return [opButton('rebalance-now', 'Neu aufstellen', () => this.rebalanceNow(slot), true)];
     return [opButton('claim-position', 'Abholen', () => this.claimDialog(slot, view)), opButton('increase-position', 'Erhöhen', () => this.increaseDialog(slot, view))];
+  }
+
+  /** Outside its range, and the bot does not put it up anew by itself: switched off, only watching, or the pool's price is in doubt. */
+  private waitsForUser(slot: SlotStatus, view: PositionView): boolean {
+    return !view.inRange && (slot.settings.mode !== 'automatisch' || slot.bot?.priceDoubt !== undefined);
+  }
+
+  /** What happens next with a position outside its range, after "verdient gerade nichts". */
+  private whatNow(slot: SlotStatus): string {
+    const doubt = slot.bot?.priceDoubt;
+    if (slot.settings.mode !== 'automatisch') return doubt ? `. ${doubt}.` : '.';
+    return doubt ? `. Der Bot wartet: ${doubt}. ${PRICE_LOSS}.` : ', der Bot stellt sie neu auf.';
+  }
+
+  /** In a question about a position: its pool's price is off the market right now (said as soon as that is read). */
+  private offMarketNote(slot: SlotStatus, loss: string): HTMLElement {
+    const note = h('div', { class: 'off-market' });
+    const show = (text: string) => note.replaceChildren(h('p', { class: 'warning small' }, `⚠ ${text}. ${loss}`));
+    if (slot.bot?.priceDoubt) show(slot.bot.priceDoubt);
+    void this.engine!.offMarket(slot.id).then((gap) => {
+      if (gap !== undefined) show(offMarketText(gap));
+    }, () => undefined);
+    return note;
   }
 
   /** Its liquidity can be changed now: in the wallet, nothing under way. */
@@ -6644,13 +6857,24 @@ export class AppUi {
 
   private rebalanceNow(slot: SlotStatus): void {
     if (!this.botRunning()) return;
-    this.confirm(
+    const acts = slot.settings.mode === 'automatisch';
+    this.openDialog(
       'Jetzt neu aufstellen?',
-      slot.settings.mode === 'automatisch'
-        ? 'Der Bot zieht die Liquidität ab und legt die Position mit der eingestellten Range um den aktuellen Preis neu an, auch wenn sie gerade im Bereich ist.'
-        : 'Im Modus „Nur beobachten“ zeigt der Bot im Protokoll nur, was er tun würde.',
+      [
+        h(
+          'p',
+          {},
+          acts
+            ? 'Der Bot zieht die Liquidität ab und legt die Position mit der eingestellten Range um den aktuellen Preis neu an, auch wenn sie gerade im Bereich ist.'
+            : 'Im Modus „Nur beobachten“ zeigt der Bot im Protokoll nur, was er tun würde.',
+        ),
+        acts ? this.offMarketNote(slot, `${PRICE_LOSS}.`) : null,
+      ],
       'Neu aufstellen',
-      () => this.act(() => this.engine!.requestRebalance(slot.id)),
+      () => {
+        this.act(() => this.engine!.requestRebalance(slot.id));
+        return true;
+      },
     );
   }
 
@@ -6666,8 +6890,8 @@ export class AppUi {
       add(
         change
           ? opsRow(
-              view.inRange || slot.settings.mode === 'automatisch' ? null : opButton('claim-position', 'Abholen', () => this.claimDialog(slot, view)),
-              view.inRange || slot.settings.mode === 'automatisch' ? null : opButton('increase-position', 'Erhöhen', () => this.increaseDialog(slot, view)),
+              this.waitsForUser(slot, view) ? opButton('claim-position', 'Abholen', () => this.claimDialog(slot, view)) : null,
+              this.waitsForUser(slot, view) ? opButton('increase-position', 'Erhöhen', () => this.increaseDialog(slot, view)) : null,
               opButton('decrease-position', 'Verringern', () => this.decreaseDialog(slot, view)),
               opButton('exit-position', 'Auflösen', () => this.exitDialog(slot, view)),
             )
@@ -6828,6 +7052,16 @@ export class AppUi {
     return this.hooks.contracts.wrappedGas === undefined && isStranger(chainId, address, symbol);
   }
 
+  /** Does a token count as a dollar? On a test chain by its name, as its tokens are in no list. */
+  private isDollar(chainId: string, address: string, symbol: string): boolean {
+    return isDollarAt(this.hooks.contracts.wrappedGas === undefined ? chainId : undefined, address, symbol);
+  }
+
+  /** The one dollar token of a pair (its index); on a test chain by its name, too. */
+  private dollarSide(chainId: string, tokens: readonly { address: string; symbol: string }[]): number | undefined {
+    return poolStableIndex(this.hooks.contracts.wrappedGas === undefined ? chainId : '', tokens);
+  }
+
   /** The token with the sentence that says so, if it only bears the name of a known coin. */
   private doubted(chainId: string, token: { address: string; symbol: string }): { address: string; symbol: string; doubt?: string } {
     const { address, symbol } = token;
@@ -6853,16 +7087,22 @@ export class AppUi {
   /** Every dollar token of the wallet with where it lies: positions on all chains, vaults and free balances. */
   private dollarHoldings(): PegHolding[] {
     const found = new Map<string, PegHolding>();
+    // (on Solana the app's lists are short: the name of a coin has to do there, and the watch waits until it was seen at a dollar)
+    const watched = (chainId: string, address: string, symbol: string) =>
+      chainId !== SOLANA_CHAIN_ID ? watchedDollar(this.hooks.contracts.wrappedGas === undefined ? chainId : undefined, address, symbol)
+      : SOLANA_DOLLARS.has(address) ? 'sure'
+      : isDollarToken(symbol) && !currencyAt(chainId, address) ? 'named'
+      : undefined;
     const at = (chainId: string, address: string, symbol: string): PegHolding => {
       const key = `${chainId}:${chainId === SOLANA_CHAIN_ID ? address : address.toLowerCase()}`;
       let holding = found.get(key);
-      if (!holding) found.set(key, (holding = { chainId, chainName: chainId === SOLANA_CHAIN_ID ? 'Solana' : chainLabel(chainId), address, symbol, places: [], positions: [] }));
+      if (!holding) found.set(key, (holding = { chainId, chainName: chainId === SOLANA_CHAIN_ID ? 'Solana' : chainLabel(chainId), address, symbol, ...(watched(chainId, address, symbol) === 'sure' ? {} : { named: true as const }), places: [], positions: [] }));
       return holding;
     };
     const add = (chainId: string, tokens: readonly { address: string; symbol: string }[], position: Omit<PegPosition, 'other'>) => {
       const sides = tokens.map((token) => this.doubted(chainId, token));
       sides.forEach((token, i) => {
-        if (isDollarToken(token.symbol) && !token.doubt) at(chainId, token.address, token.symbol).positions.push({ ...position, other: sides[1 - i]! });
+        if (watched(chainId, token.address, token.symbol) && !token.doubt) at(chainId, token.address, token.symbol).positions.push({ ...position, other: sides[1 - i]! });
       });
     };
     for (const slot of this.engine?.status().slots ?? []) {
@@ -6878,13 +7118,13 @@ export class AppUi {
       add(SOLANA_CHAIN_ID, [view.tokenA, view.tokenB].map((token) => ({ address: token.mint, symbol: token.symbol })), { id: slot.id, solana: true, label: positions.label(slot) });
     }
     for (const token of this.balances?.tokens ?? []) {
-      if (token.address && (token.usd ?? 0) >= PEG_MIN_USD && isDollarToken(token.symbol) && !this.imitates(token.chainId, token.address, token.symbol)) at(token.chainId, token.address, token.symbol).places.push('Wallet');
+      if (token.address && (token.usd ?? 0) >= PEG_MIN_USD && watched(token.chainId, token.address, token.symbol)) at(token.chainId, token.address, token.symbol).places.push('Wallet');
     }
     for (const holding of this.solanaView.holdings()) {
       if ((holding.usd ?? 0) >= PEG_MIN_USD && isDollarToken(holding.symbol) && holding.verified) at(SOLANA_CHAIN_ID, holding.mint, holding.symbol).places.push('Solana-Wallet');
     }
     for (const { vault, usd } of this.vaultView.holdings()) {
-      if ((usd ?? 0) >= PEG_MIN_USD && isDollarToken(vault.assetSymbol) && !this.imitates(vault.chainId, vault.asset, vault.assetSymbol)) at(vault.chainId, vault.asset, vault.assetSymbol).places.push(`Vault ${vault.name}`);
+      if ((usd ?? 0) >= PEG_MIN_USD && watched(vault.chainId, vault.asset, vault.assetSymbol)) at(vault.chainId, vault.asset, vault.assetSymbol).places.push(`Vault ${vault.name}`);
     }
     return [...found.values()];
   }
@@ -6938,8 +7178,8 @@ export class AppUi {
       ];
       // the pair's dollar token: one of the chain's main ones, else a known smaller one (USDe, GHO, crvUSD …)
       // (never one that only bears the name: the protection would sell the other token for it)
-      const smaller = tokens.findIndex((token) => isDollarToken(token.symbol) && !token.doubt);
-      const stable = poolStableIndex(slot.chainId, tokens) ?? (smaller >= 0 ? smaller : undefined);
+      const smaller = tokens.findIndex((token) => this.isDollar(slot.chainId, token.address, token.symbol) && !token.doubt);
+      const stable = this.dollarSide(slot.chainId, tokens) ?? (smaller >= 0 ? smaller : undefined);
       const dollar = knownStables(slot.chainId)[0];
       out.push({
         slotId: slot.id,
@@ -7208,8 +7448,8 @@ export class AppUi {
   private solanaPoolHint(ref: SolanaPoolRef, slotId: string): HTMLElement | null {
     let pools = this.hooks.poolFinder.state().pools;
     let found = betterSolanaPool(pools, ref);
-    // (one the DEX itself warns of is none to move to: known once the pool is read, the hint then names the next best)
-    while (found && this.rangeReader.checked(found.better).warnedBy) {
+    // (one the app puts no money into is none to move to: known once the pool is read, the hint then names the next best)
+    while (found && this.rangeReader.checked(found.better).shut) {
       const warned = found.better;
       pools = pools.filter((pool) => pool !== warned);
       found = betterSolanaPool(pools, ref);
@@ -7249,7 +7489,7 @@ export class AppUi {
               type: 'button',
               class: 'link small',
               onclick: () => {
-                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, dex: undefined, tag: undefined, earns: undefined, holding: undefined, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
+                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, dex: undefined, currency: undefined, tag: undefined, earns: undefined, holding: undefined, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
                 this.showTab('pools');
               },
             },
@@ -7332,7 +7572,7 @@ export class AppUi {
               type: 'button',
               class: 'link small',
               onclick: () => {
-                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, dex: undefined, tag: undefined, earns: undefined, holding: undefined, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
+                this.poolFilter = { ...this.poolFilter, group: 'all', chain: better.chain, dex: undefined, currency: undefined, tag: undefined, earns: undefined, holding: undefined, query: better.pair.replace('/', ' '), sort: 'apy30', ascending: false };
                 this.showTab('pools');
               },
             },
@@ -7370,7 +7610,7 @@ export class AppUi {
   }
 
   private addCard(dex: DexId): HTMLElement {
-    const chainIds = dexChainIds(this.hooks.settings, dex, this.hooks.contracts);
+    const chainIds = this.chainsOf(dex);
     const selected = chainIds.includes(this.addChain) ? this.addChain : chainIds[0];
     const input = h('input', {
       type: 'text',
@@ -7404,24 +7644,26 @@ export class AppUi {
             ? 'Fables-Positionen haben keine Nummer auf fables.fi: Die Suche liest die Ranges dieser Wallet aus den Logs der Chain (beim ersten Mal gut eine Minute, danach Sekunden; in der Android-App fragt sie auch fables.fi) und prüft jede an der Chain. Die Nummer einer Range (Zahl oder 0x…) kannst du auch eintragen.'
             : dex === 'uniswap-v4'
             ? `Für V4-Positionen dieser Wallet, die du nicht in der App angelegt hast. Die Nummer steht auf ${new URL(dexInfo(dex).url).hostname} bei der Position (und in deren Adresse). Die Suche findet alle Positionen dieser Wallet, auch ältere (beim ersten Mal dauert sie etwas).`
+            : firstSlipstream(dex)
+              ? `Für Positionen, die du noch von früher hast. Die Nummer steht auf ${new URL(dexInfo(dex).url).hostname} bei der Position. Die Suche findet alle, die in deinem Wallet liegen; eine, die noch im alten Gauge liegt, holst du erst dort heraus (sie verdient da nichts mehr).`
             : `Für V3-Positionen dieser Wallet, die du nicht im Browser der App angelegt hast. Die Nummer steht auf ${new URL(dexInfo(dex).url).hostname} bei der Position (und in deren Adresse).`,
       ),
       h('label', { class: 'field' }, 'Netzwerk', chain),
-      h('div', { class: 'row' }, input, h('button', { type: 'button', class: 'primary', onclick: () => void this.add(chain.value, input.value, dex) }, 'Hinzufügen')),
+      h('div', { class: 'row' }, input, h('button', { type: 'button', class: 'primary', onclick: () => void this.addTyped(chain.value, input.value, dex) }, 'Hinzufügen')),
       h(
         'button',
         { type: 'button', class: 'link', onclick: () => void this.search(dex) },
         dex === 'aero' ? 'Positionen der Wallet auf allen Chains suchen (auch gestakte)' : `${dexInfo(dex).name}-Positionen der Wallet auf allen Chains suchen`,
       ),
     );
-    const found = this.found?.filter((entry) => entry.dex === dex);
+    const found = this.found?.filter((entry) => shownDex(entry.dex) === dex);
     if (found?.length) {
       const list = h('div', { class: 'found' });
       for (const entry of found) {
         list.appendChild(
           h(
             'button',
-            { type: 'button', class: 'secondary', onclick: () => void this.add(entry.chainId, entry.id, dex) },
+            { type: 'button', class: 'secondary', onclick: () => void this.add(entry.chainId, entry.id, entry.dex) },
             `${entry.chainName} #${positionLabel(entry.id)} ${entry.pair} ${entry.inRange ? '(im Bereich' : '(außerhalb'}${entry.staked ? ', gestakt)' : ')'}`,
           ),
         );
@@ -7431,11 +7673,17 @@ export class AppUi {
     return card;
   }
 
-  private async add(chainId: string, id: string, dex: DexId = 'aero'): Promise<void> {
+  /** A number typed in: at a DEX with several sets of contracts it says nothing of the set its position is of. */
+  private addTyped(chainId: string, id: string, dex: DexId): Promise<void> {
+    return this.add(chainId, id, () => this.engine!.setOf(chainId, id, dex));
+  }
+
+  private async add(chainId: string, id: string, at: DexId | (() => Promise<DexId>) = 'aero'): Promise<void> {
     if (this.adding || !this.engine) return;
     this.adding = true;
     this.toast('Position wird geladen …');
     try {
+      const dex = typeof at === 'string' ? at : await at();
       const slot = await this.engine.addPosition(chainId, id, dex);
       this.addValue = '';
       this.found = this.found?.filter((entry) => entry.id !== id || entry.chainId !== chainId || entry.dex !== dex);
@@ -7455,7 +7703,7 @@ export class AppUi {
     this.toast('Suche Positionen der Wallet auf allen Chains …');
     try {
       const { found, failed, partial } = await this.engine.findPositions(dex);
-      this.found = [...(this.found ?? []).filter((entry) => entry.dex !== dex), ...found];
+      this.found = [...(this.found ?? []).filter((entry) => shownDex(entry.dex) !== dex), ...found];
       if (failed.length) this.toast(`Nicht erreichbar: ${failed.join(', ')}.`, true);
       else if (partial.length) {
         this.toast(
@@ -7595,7 +7843,7 @@ export class AppUi {
       select.appendChild(h('option', { value: choice.value }, choice.value === 'native' ? `Alles in ${gas} (Gas-Coin)` : `Alles in ${name}`));
     }
     select.appendChild(h('option', { value: 'custom' }, 'Anderen Token wählen …'));
-    const stable = poolStableIndex(chainId, pair.map((token) => ({ address: token.value, symbol: token.symbol })));
+    const stable = this.dollarSide(chainId, pair.map((token) => ({ address: token.value, symbol: token.symbol })));
     select.value = options.preset?.value ?? (options.kind === 'exit' && stable !== undefined ? pair[stable].value : 'keep');
     let last = select.value;
     const reward = view.rewardSymbol ?? (view.staked ? 'AERO' : undefined);
@@ -7806,6 +8054,7 @@ export class AppUi {
         view.inRange
           ? null
           : h('p', { class: 'small warning' }, `Die Position ist gerade außerhalb der Range und nimmt nur ${only}: der Bot tauscht alles dorthin. Besser erst neu aufstellen.`),
+        this.offMarketNote(slot, DEPOSIT_LOSS),
         penalty.element,
         h(
           'p',
@@ -7914,7 +8163,7 @@ export class AppUi {
       );
       return;
     }
-    const request = (side: TokenChoice) => this.trader.prepareSwap({ chainId, tokenIn: token.address, tokenOut: side.value, amount: typed });
+    const request = (side: TokenChoice) => this.trader.prepareSwap({ chainId, tokenIn: token.address, tokenOut: side.value, amount: typed, byHand: true });
     const results = await Promise.allSettled(pair.map(request));
     const plans = results.map((result) => (result.status === 'fulfilled' ? result.value : undefined));
     const worth = (plan: SwapPlan | undefined) =>
@@ -7926,29 +8175,30 @@ export class AppUi {
     else throw (results[0] as PromiseRejectedResult).reason;
     const plan = plans[best]!;
     if (this.dialog !== sheet) return;
-    this.openDialog(
-      'Tauschen und Position erhöhen?',
-      [
-        h('h3', {}, `1. Tauschen in ${plan.symbolOut}`),
-        ...plan.lines.map((line, index) => h('p', { class: index === 0 ? 'big' : 'small break' }, line)),
-        ...plan.warnings.map((warning) => h('p', { class: 'warning small' }, `⚠ ${warning}`)),
-        h('h3', {}, '2. Position erhöhen'),
-        h(
-          'p',
-          { class: 'small' },
-          `Der Bot zahlt das Getauschte in ${view.token0}/${view.token1} ein und tauscht dabei im Pool den passenden Teil ins Verhältnis der Range. ${this.stakeNote(view, 'erhöhen')}`,
-        ),
-        h('p', { class: 'small muted' }, 'Bekommt der Tausch weniger als sein Minimum, bricht die Chain ihn ab; dann bleibt alles im Wallet.'),
-      ],
-      'Jetzt erhöhen',
-      () => {
-        void this.runTrade('Position erhöhen', async (progress) => {
-          const swapped = await this.swapOnRecord(this.botPurse(), plan, `${plan.wayLabel} · zum Erhöhen`, progress);
-          this.hooks.log.push('meldung', undefined, `Getauscht, um ${view.token0}/${view.token1} #${positionLabel(view.tokenId)} zu erhöhen: ${swapped.title} (${plan.wayLabel}): ${swapped.swapHash}`);
-          this.requestAfterSwap(slot.id, best === 0 ? swapped.received : 0n, best === 1 ? swapped.received : 0n, now, plan.symbolOut);
-        });
-        return true;
+    this.swapSheet(
+      {
+        purse: this.botPurse(),
+        title: 'Tauschen und Position erhöhen?',
+        action: 'Jetzt erhöhen',
+        label: 'Position erhöhen',
+        list: true,
+        head: [h('h3', {}, `1. Tauschen in ${plan.symbolOut}`)],
+        foot: [
+          h('h3', {}, '2. Position erhöhen'),
+          h(
+            'p',
+            { class: 'small' },
+            `Der Bot zahlt das Getauschte in ${view.token0}/${view.token1} ein und tauscht dabei im Pool den passenden Teil ins Verhältnis der Range. ${this.stakeNote(view, 'erhöhen')}`,
+          ),
+          h('p', { class: 'small muted' }, 'Bekommt der Tausch weniger als sein Minimum, bricht die Chain ihn ab; dann bleibt alles im Wallet.'),
+        ],
+        go: async (taken, swap) => {
+          const swapped = await swap(`${taken.wayLabel} · zum Erhöhen`);
+          this.hooks.log.push('meldung', undefined, `Getauscht, um ${view.token0}/${view.token1} #${positionLabel(view.tokenId)} zu erhöhen: ${swapped.title} (${taken.wayLabel}): ${swapped.swapHash}`);
+          this.requestAfterSwap(slot.id, best === 0 ? swapped.received : 0n, best === 1 ? swapped.received : 0n, now, taken.symbolOut);
+        },
       },
+      plan,
     );
   }
 
@@ -8204,7 +8454,7 @@ export class AppUi {
     for (const slot of slots) {
       const view = slot.bot!.position!;
       const pair = this.pairOf(slot, view);
-      const stable = pair && poolStableIndex(slot.chainId, pair.map((token) => ({ address: token.value, symbol: token.symbol })));
+      const stable = pair && this.dollarSide(slot.chainId, pair.map((token) => ({ address: token.value, symbol: token.symbol })));
       const zap = stable === undefined ? knownStables(slot.chainId)[0] : undefined;
       try {
         this.engine!.requestExit(slot.id, dollar && stable !== undefined ? pair![stable].value : undefined, 'Alle auflösen', dollar ? zap : undefined);
@@ -8235,7 +8485,7 @@ export class AppUi {
     const volatility = this.volatilities();
     if (!volatility) return undefined;
     // (a "BTC" that only bears the name does not move like Bitcoin)
-    if (view.tokenAddresses?.some((address, index) => this.imitates(slot.chainId, address, index ? view.token1 : view.token0))) return undefined;
+    if (this.hooks.contracts.wrappedGas === undefined && view.tokenAddresses?.some((address, index) => !movesAsNamed(slot.chainId, address, index ? view.token1 : view.token0))) return undefined;
     const sigma = await volatility.of(view.token0, view.token1).catch(() => undefined);
     if (sigma === undefined) return undefined;
     // as the bot reckons at a rebalance (Rebalancer.chooseAutoPercent)
@@ -9035,11 +9285,11 @@ export class AppUi {
       return token ? formatAmount(token.amount, token.decimals) : undefined;
     };
     const listedRow = (token: ListedToken) => {
-      const issuer = issuerName(token.issuer);
+      const more = token.currency ? currencyLabel(token.currency) : issuerName(token.issuer);
       return row(
         token.address,
         token.symbol,
-        issuer ? `${token.name} · ${issuer}` : token.name,
+        more ? `${token.name} · ${more}` : token.name,
         heldText(token.address) ?? `Liq. ${compactUsd(token.liquidityUsd)}`,
       );
     };
@@ -9049,8 +9299,8 @@ export class AppUi {
       const name = option.value === 'native' ? `Gas-Coin von ${chainLabel(chainId)}` : isAddress(option.value) ? shortAddress(option.value) : undefined;
       return row(option.value, option.label, name, heldText(option.value));
     };
-    const kinds = LISTED_KINDS.filter((kind) => listed.some((token) => token.kind === kind));
-    let kind: ListedKind | 'all' = 'all';
+    const kinds = LISTED_GROUPS.filter((kind) => listed.some((token) => listedGroup(token) === kind));
+    let kind: ListedGroup | 'all' = 'all';
     const search = h('input', {
       type: 'search',
       placeholder: 'Name, Symbol oder Adresse (0x…)',
@@ -9079,7 +9329,7 @@ export class AppUi {
                 draw();
               },
             },
-            value === 'all' ? 'Alle' : LISTED_KIND_NAMES[value],
+            value === 'all' ? 'Alle' : LISTED_GROUP_NAMES[value],
           ),
         );
       }
@@ -9088,7 +9338,7 @@ export class AppUi {
     const draw = () => {
       const query = search.value.trim();
       const content: Child[] = [];
-      const ofKind = kind === 'all' ? listed : listed.filter((token) => token.kind === kind);
+      const ofKind = kind === 'all' ? listed : listed.filter((token) => listedGroup(token) === kind);
       if (query) {
         const lower = query.toLowerCase();
         const listedAt = new Set(listed.map((token) => token.address.toLowerCase()));
@@ -9106,9 +9356,9 @@ export class AppUi {
         for (const option of first) shown.add(option.value.toLowerCase());
         if (first.length) content.push(head('Im Wallet und bekannt'), ...first.map(ownRow));
         for (const value of kinds) {
-          const all = listed.filter((token) => token.kind === value && !shown.has(token.address.toLowerCase()));
+          const all = listed.filter((token) => listedGroup(token) === value && !shown.has(token.address.toLowerCase()));
           if (!all.length) continue;
-          content.push(head(LISTED_KIND_NAMES[value]), ...all.slice(0, SHOWN).map(listedRow));
+          content.push(head(LISTED_GROUP_NAMES[value]), ...all.slice(0, SHOWN).map(listedRow));
           if (all.length > SHOWN) {
             content.push(
               h(
@@ -9147,7 +9397,7 @@ export class AppUi {
       h(
         'p',
         { class: 'small muted' },
-        `Die Liste kommt von CoinGecko (Adressen) und GeckoTerminal (Liquidität, Stand ${TOKEN_LIST_DATE.split('-').reverse().join('.')}): nur die echten Verträge, Token mit gleichem Namen an anderen Adressen sind Fälschungen. Aktien- und Fonds-Token handeln rund um die Uhr, die Börse nicht: Nach Wochenenden springt der Kurs oft.`,
+        `Hier stehen nur Verträge, die ein Herausgeber oder CoinGecko nennt, mit der Liquidität von DexScreener (Stand ${TOKEN_LIST_DATE.split('-').reverse().join('.')}). Ein Token mit gleichem Namen an einer anderen Adresse ist meist eine Fälschung. Aktien- und Fonds-Token handeln rund um die Uhr, die Börse nicht: Nach Wochenenden springt der Kurs oft.`,
       ),
     ]);
   }
@@ -9357,6 +9607,12 @@ export class AppUi {
     return h('button', { type: 'button', class: 'link', onclick: () => this.hooks.platform.openUrl(url) }, ` ${text}`);
   }
 
+  /** What a trade was doing last ("Probiere … aus …") goes: it is over, and a sheet says how. */
+  private nothingGoing(): void {
+    for (const shown of [...this.toastBox.children]) if (shown.classList.contains('going')) shown.remove();
+    this.hooks.platform.haptic?.('error');
+  }
+
   toast(text: string, error = false): void {
     // the same words again: the one on screen goes, the new one starts its time
     const words = glue(readable(text));
@@ -9415,8 +9671,6 @@ export class AppUi {
     this.refreshLive(5000);
     this.merkl.refreshIfOlder(5 * 60_000);
     void this.refreshAprAll();
-    this.autoFindPositions(SEARCH_ON_RETURN_MS);
-    this.solanaView.autoFindPositions(SEARCH_ON_RETURN_MS);
   }
 }
 
@@ -9466,13 +9720,45 @@ function qrSvg(text: string): SVGSVGElement {
   return svg;
 }
 
-/** Whole units without grouping, for an input field ("0.5", not "0,5"). */
-/** The pool token a zap swaps into: wrapped ETH or a stablecoin where the pool has one (the deepest routes). */
+/** What a swap brought. */
+interface Swapped {
+  received: bigint;
+  swapHash: string;
+  title: string;
+  /** The swap is through, but a step after it is not. */
+  note?: string;
+}
+
+/** The question before a swap: the words around it, and what follows when it is confirmed (`swapSheet`). */
+interface SwapSheet {
+  /** Whose swap it is. */
+  purse: Purse;
+  title: string;
+  /** Its button. */
+  action: string;
+  /** What the fingerprint and the protocol call it. */
+  label: string;
+  /** Its ways can be chosen on the sheet. */
+  list: boolean;
+  /** Under the numbers of the way chosen; `trapped`: the token bought is a trap, the app stays out. */
+  notes?(plan: SwapPlan, trapped: () => void): Child[];
+  /** Above and below the swap. */
+  head?: Child[];
+  foot: Child[];
+  /** Does it: `swap` sends the swap (with these words in the history), the rest is what it was for. */
+  go(plan: SwapPlan, swap: (detail: string) => Promise<Swapped>, progress: (text: string) => void): Promise<void>;
+}
+
 /** A token to pay out in or in with: its address (checksummed) or "native" for the gas coin, and its symbol. */
 interface TokenChoice {
   value: string;
   symbol: string;
 }
+
+/** The pages of the first Aerodrome and Velodrome led to thieves twice (src/app/sites.ts): why the browser asks there. */
+const TAKEN_PAGE =
+  'Die Seite war schon zweimal in den Händen von Betrügern (November 2023 und November 2025): Dort fragt dich der Browser der App deshalb erst, ' +
+  'ob sie die Wallet benutzen darf. Anlegen, Tauschen und Auflösen gehen ganz in der App.';
 
 const REQUEST_NAMES = { increase: 'Erhöhen', decrease: 'Verringern', claim: 'Abholen' } as const;
 /** Shares offered by the decrease dialog; 100 % opens the exit. */
@@ -9488,6 +9774,7 @@ function zapSideOf(pair: readonly TokenChoice[]): number {
   return 1;
 }
 
+/** The pool token a zap swaps into: wrapped ETH or a stablecoin where the pool has one (the deepest routes). */
 function zapTarget(info: PoolInfo): TokenRef {
   const stable = /^(USDC|USDBC|USDT|USDT0|USD₮0|DAI|USDS|EURC)$/i;
   const weth = /^W(ETH|BNB|POL|AVAX)$/i;
@@ -9509,6 +9796,7 @@ function addAmounts(typed: string, add: bigint, decimals: number): string {
   return formatUnitsPlain((base > 0n ? base : 0n) + add, decimals);
 }
 
+/** Whole units without grouping, for an input field ("0.5", not "0,5"). */
 function formatUnitsPlain(value: bigint, decimals: number): string {
   const text = value.toString().padStart(decimals + 1, '0');
   const whole = text.slice(0, text.length - decimals);
@@ -9944,6 +10232,14 @@ function near(a: number, b: number): boolean {
   return Math.abs(a - b) < 1e-6;
 }
 
+/** Why a swap did not happen, for the sheet with the other ways: with what became of the money. */
+function refusedText(error: WayRefusedError): string {
+  if (error instanceof NotSentError) return error.message;
+  const stopped = /^Transaktion fehlgeschlagen: (0x[0-9a-f]+)/i.exec(error.message);
+  const why = stopped ? `Die Chain hat den Tausch abgebrochen (Transaktion ${shortAddress(stopped[1]!)}).${error.message.slice(stopped[0].length)}` : error.message;
+  return `${/[.!?]$/.test(why) ? why : `${why}.`} Getauscht ist nichts, bezahlt höchstens das Gas.`;
+}
+
 function tradeErrorText(error: unknown): string {
   return error instanceof TradeError || error instanceof SendError ? error.message : errorText(error);
 }
@@ -9965,11 +10261,6 @@ function browserHost(url: string): string {
 
 function brand(text: string): HTMLElement {
   return h('h1', { class: 'brand' }, h('img', { class: 'brand-logo', src: LOGO, alt: '', 'aria-hidden': 'true' }), text);
-}
-
-/** What of the live data of the ETF finder changes its page. */
-function rwaSignature(state: RwaMarketState): unknown[] {
-  return [state.updatedAt, state.loading, state.done, state.error, state.live.size];
 }
 
 /** "14:20" today, else "12.12." (the start of a younger line of the total). */

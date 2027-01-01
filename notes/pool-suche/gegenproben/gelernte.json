@@ -1,0 +1,42 @@
+[
+ [
+  "Aktien in den Fonds-Katalog",
+  "if (!token.fund || !/^",
+  "if (!/^"
+ ],
+ [
+  "Solana in den Fonds-Katalog",
+  "if (!token.fund || !/^\\d+$/.test(chainId) || known",
+  "if (!token.fund || known"
+ ],
+ [
+  "Bekannte noch einmal",
+  " || known.has(`${chainId}:${address}`)) continue;",
+  ") continue;"
+ ],
+ [
+  "Doppelt genannte zweimal",
+  "    known.add(`${chainId}:${address}`);\n",
+  ""
+ ],
+ [
+  "Fonds eines anderen Herausgebers ergaenzt",
+  "entry.issuer === issuer && entry.ticker",
+  "entry.ticker"
+ ],
+ [
+  "Jeder Fonds des Herausgebers passt",
+  "entry.issuer === issuer && entry.ticker === stockTicker(symbol, issuer)",
+  "entry.issuer === issuer"
+ ],
+ [
+  "Eigenes Kuerzel der Chain vergessen",
+  "...(symbol === fund.symbol ? {} : { symbol })",
+  ""
+ ],
+ [
+  "Datei nicht genommen",
+  "    if (file) return",
+  "    if (file === 'x') return"
+ ]
+]

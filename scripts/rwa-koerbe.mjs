@@ -9,6 +9,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { Interface, decodeBytes32String } from 'ethers';
+import { bestPools } from '../src/screener.ts';
 import { DEXSCREENER_CHAINS } from './dexscreener.mjs';
 import { RPCS, ethCall } from './rpc.mjs';
 
@@ -23,6 +24,8 @@ export const BASKET_CONTRACTS = {
   'reserve-ai-photonics-dtf': 'folio',
   'reserve-robotics-dtf': 'folio',
   'reserve-ai-capacity-and-neocloud-dtf': 'folio',
+  'flap-quantum-index': 'folio',
+  'flap-elon-musk-index': 'folio',
   'defipulse-index': 'set',
   'metaverse-index': 'set',
   'bankless-bed-index': 'set',
@@ -154,11 +157,10 @@ export async function readBaskets(tokens) {
   return out;
 }
 
-/** The price in the deepest pool of a token CoinGecko has none of (the sum of the parts shows whether it is right). */
+/** The price in the best pool of a token CoinGecko has none of (the sum of the parts shows whether it is right). */
 async function poolPrice(chainId, address) {
-  const pairs = await json(`https://api.dexscreener.com/tokens/v1/${DEXSCREENER_CHAINS[chainId]}/${address}`);
-  const [best] = pairs.filter((pair) => pair.baseToken.address.toLowerCase() === address).sort((a, b) => (b.liquidity?.usd ?? 0) - (a.liquidity?.usd ?? 0));
-  return Number(best?.priceUsd);
+  const pairs = await json(`https://api.dexscreener.com/token-pairs/v1/${DEXSCREENER_CHAINS[chainId]}/${address}`);
+  return bestPools(pairs, String(chainId), [address]).best.get(address)?.priceUsd ?? NaN;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -1,0 +1,32 @@
+[
+ [
+  "Finder: Hoerensagen steht in der Liste",
+  " || (isHearsay(pool) && !listing.has(pool.chainId!, pool.address!)));",
+  ");"
+ ],
+ [
+  "Finder: im Verzeichnis und trotzdem versteckt",
+  "(isHearsay(pool) && !listing.has(pool.chainId!, pool.address!))",
+  "isHearsay(pool)"
+ ],
+ [
+  "Finder: das Programm des Verzeichnisses sieht sie nicht mehr",
+  "listing !== undefined && (listing.gone(pool) || (isHearsay(pool) && !listing.has(pool.chainId!, pool.address!)));",
+  "(listing?.gone(pool) ?? false) || (isHearsay(pool) && !listing?.has(pool.chainId!, pool.address!));"
+ ],
+ [
+  "Finder: selbst nachgeschlagen und trotzdem versteckt",
+  "return own && (hidden(pool) || (!pool.gauge",
+  "return own && ((!pool.gauge"
+ ],
+ [
+  "Finder: die fremde Zahl verdraengt die eigene",
+  " || (!pool.gauge && pool.tvlUsd > own.tvlUsd * MOST_CLAIMED)) ? own",
+  ") ? own"
+ ],
+ [
+  "Finder: die eigene Zahl gilt immer, der Verlauf ist weg",
+  "return own && (hidden(pool) || (!pool.gauge && pool.tvlUsd > own.tvlUsd * MOST_CLAIMED)) ? own : undefined;",
+  "return own;"
+ ]
+]

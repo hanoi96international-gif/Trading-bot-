@@ -14,7 +14,6 @@ import {
 } from 'ethers';
 import { isDefinite } from './apr.ts';
 import { chainInfo, chainLabel } from './chains.ts';
-import { type NoConnectionError, isSilentService, silentCause } from './no-connection.ts';
 import { sleep } from './timers.ts';
 
 export const TRANSFER_TOPIC = id('Transfer(address,address,uint256)');
@@ -938,14 +937,6 @@ export function isNoAnswer(error: unknown): boolean {
   // connection errors of Node.js on the command line: ECONNREFUSED, ENOTFOUND, ECONNRESET, EAI_AGAIN, ...
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === 'string' && /^E[A-Z_]+$/.test(code);
-}
-
-/**
- * What to hang on the app's own error as its `cause` where the one behind it was only silence, of the chain or of a
- * service: whoever counts failures (a bot, the swap of a payout) then does not count it.
- */
-export function causeOfSilence(error: unknown): { cause?: NoConnectionError } {
-  return isNoAnswer(error) || isSilentService(error) ? silentCause() : {};
 }
 
 /** How long a signed transaction nobody answered to is asked for and offered again before its outcome counts as open. */

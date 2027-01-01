@@ -115,6 +115,9 @@ function sqrtAtTick(t: number): bigint {
 }
 
 /** Moves the pool price to `target` with one big trade (the price limit stops it there). */
+/** Another pool of the pair with money in it: arbitrage keeps it at the main one's price, else the bots wait for that. */
+let besides: Contract | undefined;
+
 async function moveTo(target: number, of: Contract = pool, tickSpacing = 100): Promise<void> {
   const tick = async () => Number((await of.slot0()).tick);
   const current = await tick();
@@ -133,6 +136,7 @@ async function moveTo(target: number, of: Contract = pool, tickSpacing = 100): P
   };
   await (await (d.router.connect(trader) as Contract).exactInputSingle(params)).wait();
   console.log(`Preis bewegt: Tick ${current} -> ${await tick()}`);
+  if (of === pool && besides && Math.abs(Number((await besides.slot0()).tick) - target) > 1) await moveTo(target, besides, 1);
 }
 
 async function mine(blocks: number, seconds = 0): Promise<void> {
@@ -1471,6 +1475,7 @@ console.log('\n=== W: Tausch beim Rebalance über einen Aggregator, wenn er mehr
   broken = false;
   const third = await rebalance(base - 800, 40);
   assert.ok(third.said.some((text) => /über Test-Aggregator gegen mindestens/.test(text)), third.said.join(' | '));
+  besides = cheap.pool;
   ok(`W: Rebalance tauscht über den besseren Weg (${/\(([^)]*mehr als im eigenen Pool)\)/.exec(line!)?.[1]}), der eigene Pool bleibt unberührt; scheitert er, tauscht der Bot im selben Durchlauf im eigenen Pool`);
 }
 

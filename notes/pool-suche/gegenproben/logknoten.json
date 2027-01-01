@@ -1,0 +1,7 @@
+[
+ ["erster statt weitester Knoten", "answer.span > (most?.span ?? 0)", "!most"],
+ ["ohne den geduldigen Weg", "return best ?? { provider: usual, span: await widestSpan(usual, address, waitMs) };", "return best ?? { provider: usual, span: 100 };"],
+ ["jeder Knoten mit Geduld", "widestSpan(provider, address, waitMs, 1).then(", "widestSpan(provider, address, waitMs * 20, 3).then("],
+ ["ranges over 100 blocks ist ein Aussetzer", "|ranges? over \\d+ blocks", ""],
+ ["usage limit zählt nicht als Limit", "(request|usage) limit|", ""]
+]

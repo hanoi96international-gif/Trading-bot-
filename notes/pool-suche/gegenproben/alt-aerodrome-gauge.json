@@ -1,0 +1,5 @@
+[
+["das Gauge wird nicht gefragt", "if (!firstSlipstream(this.dex.id)) return false;", "if (this.dex.id) return false;"],
+["bei jedem DEX", "if (!firstSlipstream(this.dex.id)) return false;", ""],
+["Schweigen heißt: nicht im Gauge", "if (isNoAnswer(error)) throw error;\n      return false;\n    }\n  }\n\n  /** What a swap costs", "return false;\n    }\n  }\n\n  /** What a swap costs"]
+]

@@ -30,9 +30,10 @@ gehandelt, die es auf den anderen Chains kaum gibt (Nasdaq xStock QQQx mit 2,3 M
 - **Tauschen** (Reiter „Swap“ → „Solana“, oder „Tauschen“ an der Solana-Karte): „Von“ ein Token der Wallet, „Zu“ ein
   bekannter Token oder einer aus der Suche (Name, Symbol, Adresse), Betrag, höchste Slippage (0,1 bis 3 %, Standard
   0,5 %). **„Angebote holen“** fragt gleichzeitig **Jupiter** (Aggregator über die meisten DEXe von Solana: Orca,
-  Raydium, Meteora …), **Raydium** (eigener Router) und **Relay**. Das Angebot mit den meisten Token gewinnt, die
-  anderen stehen zum Vergleich darunter, auch mit dem Grund, wenn eine Quelle keinen Weg hat. Ein Angebot gilt 30
-  Sekunden, danach rechnet die App neu.
+  Raydium, Meteora …), **Raydium** (eigener Router) und **Relay**. Das Angebot mit den meisten Token ist vorgewählt, **ab
+  2.3.3** kannst du unter „Weg wählen“ jedes andere antippen; daneben steht, was es weniger bringt. Was gerade nicht geht, steht mit dem Grund
+  darunter. Von einem Weg, den du gewählt hast, weicht die App nie ab: Besteht er die Prüfung vor dem Senden nicht, geht nichts
+  hinaus, und sie zeigt dir die anderen. Ein Angebot gilt 30 Sekunden, danach rechnet die App neu.
 - **Geprüft vor dem Signieren** (Senden, Tauschen und Bridge): Die Transaktion muss von dieser Wallet bezahlt werden,
   darf keine weitere Unterschrift brauchen und nur die bekannten Programme ihrer Quelle aufrufen (System, Token,
   Token-2022, Token-Konten, Compute-Budget, Memo und den Router der Quelle; die Gebühr für schnellere Aufnahme
@@ -98,8 +99,10 @@ Orca. Sie stehen im Reiter „Positionen“ nach denen der EVM-Chains.
 - **Seite „DEXe“ (ab 1.24.1):** Orca und Raydium haben dort eigene Kacheln (Chain Solana, Zahl deiner Positionen) mit
   einer Karte: Seite des DEX (öffnet sich ohne die Wallet der App), was eine Position dort tut, „Pools im Finder“
   (Chain Solana und der DEX vorgewählt) und Hinzufügen einer bestehenden Position über ihre Adresse.
-- **Anlegen:** Im **Pool-Finder** („Finden“, ab 1.23.0; Chain „Solana“) stehen die Pools von Orca und die
-  konzentrierten Pools von Raydium aus DefiLlama; **„Im Bot anlegen“** zeigt die Pools des Paars bei diesem DEX (der
+- **Anlegen:** Im **Pool-Finder** („Finden“, ab 1.23.0; Chain „Solana“) stehen die Pools von Orca, die
+  konzentrierten von Raydium und die DLMM-Pools von Meteora. **Ab 2.3.3** kommen sie aus den Listen der drei DEXe selbst
+  (über das Pool-Verzeichnis der App), bis dahin vor allem aus DefiLlama. Fehlt dir einer, füge im Finder seine Adresse oder
+  die des Token in die Suche ein (ab 2.3.3): Die App fragt den DEX direkt. **„Im Bot anlegen“** zeigt die Pools des Paars bei diesem DEX (der
   aus dem Finder zuerst, markiert). Oder „Finden“ → „ETFs, Aktien“ → beim Token **„Pools auf Solana“**. Die App fragt Raydium und Orca nach den
   Pools des Tokens (ab 1.000 $ Liquidität, die größten zuerst, mit Gebühr, TVL und APR der letzten 24 Stunden). Bei
   einem Pool **„Anlegen“**: Beträge, Range (siehe oben) und
@@ -119,7 +122,8 @@ Orca. Sie stehen im Reiter „Positionen“ nach denen der EVM-Chains.
   Position einstellbar, neue 30 Sekunden; vorher fest 10 Minuten, die bestehende automatische Positionen behalten):
   Er zieht alles ab (mit
   Gebühren und Rewards), tauscht ins Verhältnis einer neuen Range um den Preis (Breite wie unter „Range“
-  eingestellt) und zahlt wieder ein. Bei **Orca** bleibt es dieselbe Position (dasselbe NFT, nur die Range wird
+  eingestellt) und zahlt wieder ein. Nennen andere Pools einen anderen Preis als dieser, wartet er vorher
+  (ab 2.3.3, siehe „Weggesprungener Preis“ in [Was der Bot genau macht](ablauf.md)). Bei **Orca** bleibt es dieselbe Position (dasselbe NFT, nur die Range wird
   verschoben), bei **Raydium** schließt er sie und legt eine neue an (neues NFT). Die Erträge zahlt er automatisch
   wieder ein, sobald es sich lohnt (siehe unten), oder nach festen Stunden (ab 1 $), oder nie. Rewards in anderen Token als denen des Paars (z. B. ORCA,
   RAY oder ein Token des Projekts) tauscht er ab 1.53.0 bei Rebalance und Compound in den Token des Paars, von dem

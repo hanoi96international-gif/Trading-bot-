@@ -34,6 +34,7 @@ function browser() {
   const view = new BrowserView({
     platform,
     sites: () => [],
+    names: () => [],
     known: () => true,
     account: () => 'Konto 1',
     wallet: () => phone.wallet,

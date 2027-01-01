@@ -405,6 +405,7 @@ export const V4_STATE_VIEW_ABI = [
 export const V4_QUOTER_ABI = [
   'function poolManager() view returns (address)',
   `function quoteExactInputSingle((${POOL_KEY} poolKey, bool zeroForOne, uint128 exactAmount, bytes hookData) params) returns (uint256 amountOut, uint256 gasEstimate)`,
+  `function quoteExactOutputSingle((${POOL_KEY} poolKey, bool zeroForOne, uint128 exactAmount, bytes hookData) params) returns (uint256 amountIn, uint256 gasEstimate)`,
 ] as const;
 
 export const UNIVERSAL_ROUTER_ABI = [

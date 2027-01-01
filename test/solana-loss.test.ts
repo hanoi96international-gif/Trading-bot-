@@ -21,6 +21,17 @@ function offers(fake: Fake, share: number, only?: (out: string) => boolean): { s
   return played;
 }
 
+/** Jupiter's price of token A runs away to half as much again as the pool's once the position is out of the pool. */
+function marketRunsAway(fake: Fake): void {
+  const honest = fake.priceUsd();
+  fake.prices.set(fake.pool.mintA, honest);
+  const { prepare } = fake.trader;
+  fake.trader.prepare = (async (...asked: Parameters<typeof prepare>) => {
+    fake.prices.set(fake.pool.mintA, honest * 1.5);
+    return prepare(...asked);
+  }) as typeof prepare;
+}
+
 async function start(options: { inRange?: boolean } = {}) {
   const fake = fakeOrca(options);
   const clock = { now: START };
@@ -52,8 +63,8 @@ test('Rebalance: ein Angebot weit unter dem Kurs nimmt der Bot nicht; er wartet 
 
 test('Rebalance: Sind Pool und Markt sich nicht einig, wartet er eine Stunde (einmal gemeldet), dann zählt der Kurs des Pools', async () => {
   const { fake, clock, bot, slot } = await start();
-  // Jupiter's price of A is a third above the pool's: no offer can reach it
-  fake.prices.set(fake.pool.mintA, fake.priceUsd() * 1.5);
+  // no offer can reach it then (a pool that is off before the rebalance begins: solana-price-doubt.test.ts)
+  marketRunsAway(fake);
   bot.positions.update(slot.id, { mode: 'automatisch', range: { below: 5, above: 5 } });
   await bot.positions.run();
   clock.now += 31_000;
@@ -72,7 +83,7 @@ test('Rebalance: Sind Pool und Markt sich nicht einig, wartet er eine Stunde (ei
   assert.equal(told.length, 1, bot.notes.join('\n'));
   // an offer that is bad against the pool as well is never taken
   const bad = await start();
-  bad.fake.prices.set(bad.fake.pool.mintA, bad.fake.priceUsd() * 1.5);
+  marketRunsAway(bad.fake);
   offers(bad.fake, 0.5);
   bad.bot.positions.update(bad.slot.id, { mode: 'automatisch', range: { below: 5, above: 5 } });
   for (let i = 0; i < 60; i++) {
@@ -80,6 +91,18 @@ test('Rebalance: Sind Pool und Markt sich nicht einig, wartet er eine Stunde (ei
     bad.clock.now += 10 * 60_000;
   }
   assert.deepEqual([bad.fake.state.sent, bad.slot.job?.step], [['decrease'], 'swap']);
+});
+
+test('Rebalance: Wer von Hand neu aufstellt, hat den Preis des Pools gewählt: Er zählt sofort; ein schlechtes Angebot geht trotzdem nicht hinaus', async () => {
+  for (const [share, goesOn] of [[1, true], [0.9, false]] as const) {
+    const { fake, bot, slot } = await start();
+    fake.prices.set(fake.pool.mintA, fake.priceUsd() * 1.5);
+    offers(fake, share);
+    const done = bot.positions.rebalanceNow(slot.id, () => undefined);
+    if (goesOn) await done;
+    else await assert.rejects(done, /unter dem Marktkurs und unterblieb/);
+    assert.deepEqual([slot.job?.step, fake.state.sent.includes('swap')], goesOn ? [undefined, true] : ['swap', false]);
+  }
 });
 
 test('Die Grenze: 4 % gehen noch, 6 % nicht mehr', async () => {

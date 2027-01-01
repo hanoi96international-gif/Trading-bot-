@@ -1,0 +1,12 @@
+[
+ [
+  "nie errechnet",
+  "      if (guessed) return guessed;\n",
+  ""
+ ],
+ [
+  "Kennung nicht geprüft",
+  "return key && poolIdOf(key).toLowerCase() === id ? key : undefined;",
+  "return key;"
+ ]
+]

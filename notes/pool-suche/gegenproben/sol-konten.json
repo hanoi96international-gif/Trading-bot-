@@ -1,0 +1,17 @@
+[
+ [
+  "Konto mit Token gilt als Token",
+  "(owner === TOKEN_2022_PROGRAM && data.length > 165 && data[165] === 1)",
+  "(owner === TOKEN_2022_PROGRAM && data.length > 165)"
+ ],
+ [
+  "Token-2022 nie",
+  "|| (owner === TOKEN_2022_PROGRAM && data.length > 165 && data[165] === 1)",
+  ""
+ ],
+ [
+  "NFT nach Stellen allein",
+  "data[44] === 0 && new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(36, true) === 1n",
+  "data[44] === 0"
+ ]
+]

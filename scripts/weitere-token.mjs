@@ -47,6 +47,10 @@ export const HAND_TOKENS = [
   // Their Uniswap V4 pools have a hook that may change the amounts of a swap (0x71b9…50cc): none for the bot
   { id: 'goldstein-ai', symbol: 'gAIX', name: 'Goldstein Global AI Leaders', issuer: 'goldstein', kind: 'fund', group: 'sectors', chains: { 4663: '0x0a4be7073bc336e451082502d768e8d644ca780c' }, basket: partsOf('NVDA 14 Anthropic 12 SpaceX 12 TSLA 12 MSFT 11 META 11 AMZN 11 GOOGL 11 MU 6') },
   { id: 'goldstein-hood', symbol: 'gHOOD', name: 'Goldstein Robinhood Chain Index', issuer: 'goldstein', kind: 'fund', group: 'index', chains: { 4663: '0x5be5b092ad0d1f0c81f394f0e00086196115779c' } },
+  // Two baskets that Flap, a young platform on BNB Chain, put together at Reserve (31.12.2026): ordinary folios of version
+  // 5.0.0 made by Flap's wallet 0x57d5…c5c9, each with a pool against USDT on PancakeSwap V3; the parts tells the contract
+  { id: 'flap-quantum-index', symbol: 'FQI', name: 'Flap Quantum Index', issuer: 'reserve', kind: 'fund', group: 'sectors', provider: 'Flap', chains: { 56: '0xf9973eb58045da17066bc8fc4807602852547777' } },
+  { id: 'flap-elon-musk-index', symbol: 'FMUSK', name: 'Flap Elon Musk Index', issuer: 'reserve', kind: 'fund', group: 'sectors', provider: 'Flap', chains: { 56: '0xfe1049935c793a8ba171ea5f2e2c5562bed07777' } },
   // stocks whose first real pools opened on 23.12.2026 on BNB Chain (addresses from CoinGecko's list)
   { symbol: 'BYDB', name: 'BYD Company (bStocks Tokenized Stock)', issuer: 'bstocks', kind: 'stock', chains: { 56: '0xed207f059a40c220db06bce64f8a6f2bd288d28f' } },
   { symbol: 'GIGADEVB', name: 'GigaDevice Semiconductor (bStocks Tokenized Stock)', issuer: 'bstocks', kind: 'stock', chains: { 56: '0xcf79221b50fe0d319811eadb8e4987a3223e5cfe' } },
@@ -79,11 +83,20 @@ const logo = (path) => `https://coin-images.coingecko.com/coins/images/${path}`;
  * without them the app would warn of them as of a token that only borrows the name (`strangers` in fund-tokens.ts).
  * Checked on 30.12.2026: Binance's own tokens have the owner of its listed ones, Polygon's bridge names UNI and PAXG
  * of Ethereum for its two, the contract that swaps MATIC for POL names MATIC; CoinGecko lists the other three.
+ * Checked on 31.12.2026, when the directory of pools left theirs out as namesakes: HYPE's bridge on HyperEVM holds the
+ * 2,657.823 there are on Robinhood Chain and Arbitrum together, the one on BNB Chain was made by Celer's bridge alone
+ * (which is that of the chain); Wormhole's bridge on Base names TRX and WBNB of BNB Chain for its two, Arbitrum's own
+ * bridge names the PAXG of Ethereum, and Universal's XRP on Unichain is the contract it has on Base. A price like the
+ * real one proves nothing: a "TRX" on Ethereum has it too, 100 billion of them made at once by nobody one knows.
  */
 export const HAND_COINS = [
   { symbol: 'UNI', name: 'Uniswap', kind: 'crypto', image: logo('12504/small/uniswap-logo.png'), chains: { 56: '0xbf5140a22578168fd562dccf235e5d43a02ce9b1', 137: '0xb33eaad8d922b1083446dc23f610c2567fb5180f' } },
   { symbol: 'MATIC', name: 'Matic Token', kind: 'crypto', image: logo('32440/small/pol.png'), chains: { 1: '0x7d1afa7b718fb893db30a3abc0cfc608aacfebb0', 56: '0xcc42724c6683b7e57334c4e856f4c9965ed682bd' } },
-  { symbol: 'PAXG', name: 'PAX Gold', kind: 'metal', image: logo('9519/small/asset-paxg.png'), chains: { 137: '0x553d3d295e0f695b9228246232edf400ed3560b5' } },
+  { symbol: 'PAXG', name: 'PAX Gold', kind: 'metal', image: logo('9519/small/asset-paxg.png'), chains: { 137: '0x553d3d295e0f695b9228246232edf400ed3560b5', 42161: '0xfeb4dfc8c4cf7ed305bb08065d08ec6ee6728429' } },
+  { symbol: 'HYPE', name: 'Bridged HYPE', kind: 'crypto', image: logo('68481/small/hype.png'), chains: { 4663: '0xd6adce5eac5f40d29e2101436c38cf1cee8f4856', 42161: '0x0e867974275cd31c25015c2753c9d75f9f355379', 56: '0xaed86a53a8f3dbba4fb6ae7a5f65f337c606bf28' } },
+  { symbol: 'TRX', name: 'TRON (Wormhole)', kind: 'crypto', image: logo('15468/small/NxLfA-LK_400x400.png'), chains: { 8453: '0xfa1df3f6108db461fd89437f320fe50c125af5f0' } },
+  { symbol: 'WBNB', name: 'Wrapped BNB (Wormhole)', kind: 'crypto', image: logo('22884/small/BNB_wh_small.png'), chains: { 8453: '0x7fdaa50d7399ac436943028eda6ed9a1bd89509f' } },
+  { symbol: 'XRP', name: 'XRP (Universal)', kind: 'crypto', image: logo('51658/small/UA-XRP_1.png'), chains: { 130: '0x2615a94df961278dcbc41fb0a54fec5f10a693ae' } },
   { symbol: 'USD1', name: 'USD1', kind: 'stable', image: logo('54977/small/USD1_1000x1000_transparent.png'), chains: { 5000: '0x111111d2bf19e43c34263401e0cad979ed1cdb61' } },
   { symbol: 'DOGE', name: 'Dogecoin', kind: 'crypto', image: logo('5/small/dogecoin.png'), chains: { 43114: '0x846e52d0dd71c2fdc891538b2d37ff84345c7b9f' } },
   { symbol: 'SOL', name: 'Solana', kind: 'crypto', image: logo('4128/small/solana.png'), chains: { 43114: '0x634608ed64c61ca9e741f8095193c0bfa0fa19cc' } },

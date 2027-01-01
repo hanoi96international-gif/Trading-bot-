@@ -120,7 +120,8 @@
   },
   "V4Quoter": {
     "poolManager()": "function poolManager() view returns (address)",
-    "quoteExactInputSingle(((address,address,uint24,int24,address),bool,uint128,bytes))": "function quoteExactInputSingle(((address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks) poolKey, bool zeroForOne, uint128 exactAmount, bytes hookData) params) returns (uint256 amountOut, uint256 gasEstimate)"
+    "quoteExactInputSingle(((address,address,uint24,int24,address),bool,uint128,bytes))": "function quoteExactInputSingle(((address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks) poolKey, bool zeroForOne, uint128 exactAmount, bytes hookData) params) returns (uint256 amountOut, uint256 gasEstimate)",
+    "quoteExactOutputSingle(((address,address,uint24,int24,address),bool,uint128,bytes))": "function quoteExactOutputSingle(((address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks) poolKey, bool zeroForOne, uint128 exactAmount, bytes hookData) params) returns (uint256 amountIn, uint256 gasEstimate)"
   },
   "UniversalRouter": {
     "execute(bytes,bytes[],uint256)": "function execute(bytes commands, bytes[] inputs, uint256 deadline) payable",

@@ -1,0 +1,23 @@
+import { readFileSync } from 'node:fs';
+import { rwaTokenOnSolana } from '../../src/rwa.ts';
+import { solanaStock } from '../../src/stock-tokens.ts';
+import { SOLANA_PARTNERS } from '../../scripts/solana-pools.ts';
+import { FUND, METAL } from './namen-regeln.ts';
+const S = process.env.S!;
+type Side = { m: string; s: string; n: string };
+const pools = JSON.parse(readFileSync(`${S}/ketten/solana.json`, 'utf8')) as { dex: string; id: string; tvl: number; vol: number; a: Side; b: Side; warn?: boolean }[];
+const known = (m: string) => rwaTokenOnSolana(m) !== undefined || solanaStock(m) !== undefined;
+const partner = new Set(SOLANA_PARTNERS);
+const least = Number(process.argv[2] ?? 1000);
+const big = pools.filter((p) => p.tvl >= least);
+console.log(`${big.length} Pools ab ${least} $; mit Fonds/Aktie/Metall der App: ${big.filter((p) => known(p.a.m) || known(p.b.m)).length}`);
+const dir = JSON.parse(readFileSync(`${S}/verzeichnis/alt/pools.json`, 'utf8'));
+const text = JSON.stringify(dir);
+const missing = big.filter((p) => (known(p.a.m) || known(p.b.m)) && !text.includes(p.id)).sort((x, y) => y.tvl - x.tvl);
+console.log(`davon nicht im Verzeichnis: ${missing.length}`);
+for (const p of missing.slice(0, 60)) console.log(`${Math.round(p.tvl).toString().padStart(10)} $ ${Math.round(p.vol).toString().padStart(9)} $/T ${p.dex.padEnd(8)} ${p.a.s}/${p.b.s} ${p.id}${p.warn ? ' (Orca warnt)' : ''}`);
+const seen = new Map<string, { s: string; n: string; usd: number; pools: number; vol: number; with: Set<string> }>();
+for (const p of big) for (const [x, y] of [[p.a, p.b], [p.b, p.a]] as const) { if (known(x.m) || partner.has(x.m)) continue; const e = seen.get(x.m) ?? { s: x.s, n: x.n, usd: 0, pools: 0, vol: 0, with: new Set<string>() }; e.usd += p.tvl; e.vol += p.vol; e.pools++; e.with.add(y.s); seen.set(x.m, e); }
+const named = [...seen].filter(([, e]) => FUND.test(e.n ?? '') || METAL.test(e.n ?? '') || METAL.test(e.s ?? '')).sort((x, y) => y[1].usd - x[1].usd);
+console.log(`\n${seen.size} Token, die die App dort nicht kennt; ${named.length} mit passendem Namen`);
+for (const [m, e] of named.slice(0, 140)) console.log(`${Math.round(e.usd).toString().padStart(10)} $ ${Math.round(e.vol).toString().padStart(9)} $/T ${e.pools}P ${(e.s ?? '').slice(0, 12).padEnd(12)} ${(e.n ?? '').slice(0, 50).padEnd(50)} ${m} mit ${[...e.with].slice(0, 4).join(',')}`);

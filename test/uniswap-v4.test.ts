@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AbiCoder, Interface, Wallet, ZeroAddress, keccak256, toBeHex, verifyTypedData, zeroPadValue } from 'ethers';
-import { UNIVERSAL_ROUTER_ABI, V4_POSITION_MANAGER_ABI } from '../src/abis.ts';
+import { UNIVERSAL_ROUTER_ABI, V4_POSITION_MANAGER_ABI, V4_QUOTER_ABI, V4_STATE_VIEW_ABI } from '../src/abis.ts';
 import { UNISWAP_V4_ADAPTER, dexAdapter } from '../src/dex-adapter.ts';
 import { sqrtPriceAtTick } from '../src/math.ts';
 import { nativeSymbol } from '../src/rebalancer.ts';
@@ -10,9 +10,11 @@ import {
   ADDRESS_THIS,
   COMMANDS,
   CONTRACT_BALANCE,
+  HookCostError,
   MAX_SQRT_PRICE,
   MIN_SQRT_PRICE,
   MSG_SENDER,
+  UniswapV4,
   amountsForLiquidityExact,
   candidateKeys,
   decodePositionInfo,
@@ -23,6 +25,7 @@ import {
   hookLeavesLiquidityAlone,
   hookProblem,
   hookTakesFromSwaps,
+  isUnwrappable,
   pipsText,
   spotLossPips,
   keysForPair,
@@ -216,6 +219,55 @@ test('swaps through the UniversalRouter: native coin in as WETH (unwrapped), out
   assert.deepEqual([hopParams[1], hopParams[2], hopParams[3], hopParams[4], hopParams[5]], [true, 7n, 6n, 0n, '0x']);
 });
 
+test('swaps that pay first (a token that keeps part of a transfer): SETTLE of the amount, then all that arrived is swapped', () => {
+  const read = (data: string) => {
+    const [commands, inputs] = router.decodeFunctionData('execute', data);
+    const [actions, params] = coder.decode(['bytes', 'bytes[]'], (inputs as string[])[(inputs as string[]).length - ((commands as string).endsWith('0b') ? 2 : 1)]!);
+    return { commands: [...Buffer.from((commands as string).slice(2), 'hex')], actions: [...Buffer.from((actions as string).slice(2), 'hex')], params: [...params] as string[] };
+  };
+  const input = { amountIn: 100n, amountOutMinimum: 80n, weth: WETH, deadline: 5n, settleFirst: true };
+  const plain = read(swapData({ key: pairKey(TOKEN, USDC, 3000, 60), zeroForOne: true, ...input }));
+  assert.deepEqual([plain.commands, plain.actions], [[COMMANDS.V4_SWAP], [ACTIONS.SETTLE, ACTIONS.SWAP_EXACT_IN_SINGLE, ACTIONS.TAKE_ALL]]);
+  // the payer is the wallet; 0 as the amount of the swap means what was paid in
+  assert.deepEqual(coder.decode(['address', 'uint256', 'bool'], plain.params[0]!).toArray(), [TOKEN, 100n, true]);
+  const [params] = coder.decode([`tuple(${KEY_TYPE},bool,uint128,uint128,bytes)`], plain.params[1]!);
+  assert.deepEqual([params[1], params[2], params[3]], [true, 0n, 80n]);
+  // … for the native coin: it comes out of the pool as before
+  const forEth = read(swapData({ key: pairKey(ZeroAddress, TOKEN, 3000, 60), zeroForOne: false, ...input }));
+  assert.deepEqual([forEth.commands, forEth.actions], [[COMMANDS.V4_SWAP, COMMANDS.WRAP_ETH], [ACTIONS.SETTLE, ACTIONS.SWAP_EXACT_IN_SINGLE, ACTIONS.TAKE]]);
+  // the native coin itself keeps nothing: nothing changes there
+  const eth = { key: pairKey(ZeroAddress, TOKEN, 3000, 60), zeroForOne: true, ...input };
+  assert.equal(swapData(eth), swapData({ ...eth, settleFirst: undefined }));
+});
+
+test('a hook that takes too much: the bot gets an error, somebody who chooses gets the amount and what it costs', async () => {
+  const HOOK = `0x${'22'.repeat(19)}cc`;
+  const quoterIface = new Interface(V4_QUOTER_ABI);
+  const view = new Interface(V4_STATE_VIEW_ABI);
+  const quoter = `0x${'aa'.repeat(20)}`;
+  const stateView = `0x${'bb'.repeat(20)}`;
+  // price 1, plenty of liquidity; the hook keeps `takes` of what comes out
+  let takes = 0.1;
+  const call = async ({ to, data }: { to: string; data: string }): Promise<string> => {
+    if (to.toLowerCase() === quoter) {
+      const [{ exactAmount }] = quoterIface.decodeFunctionData('quoteExactInputSingle', data) as unknown as [{ exactAmount: bigint }];
+      return quoterIface.encodeFunctionResult('quoteExactInputSingle', [(exactAmount * BigInt(Math.round((1 - takes) * 1000))) / 1000n, 1n]);
+    }
+    const name = view.parseTransaction({ data })!.name;
+    return view.encodeFunctionResult(name, name === 'getSlot0' ? [2n ** 96n, 0, 0, 0] : [10n ** 30n]);
+  };
+  const v4 = new UniswapV4({ positionManager: ME, swapRouter: ME, stateView, quoter } as never, { call, resolveName: async (name: string) => name } as never);
+  const key = pairKey(TOKEN, USDC, 0, 60, HOOK);
+  const amount = 10n ** 12n;
+  await assert.rejects(v4.quote(key, true, amount, ME), (error: Error) => error instanceof HookCostError && /Ein Tausch dort kostet 10.%\./.test(error.message));
+  const answer = await v4.quote(key, true, amount, ME, false, true);
+  assert.deepEqual([answer.amountOut, answer.tooDear], [(amount * 9n) / 10n, 100_000]);
+  takes = 0.02;
+  const fair = await v4.quote(key, true, amount, ME, false, true);
+  assert.deepEqual([fair.tooDear, fair.hookCostPips], [undefined, 20_000], '2 % darf auch der Bot zahlen');
+  assert.equal(await v4.spotLoss(key, true, amount, (amount * 95n) / 100n), 50_000);
+});
+
 test('tells routers with the per-hop price check by their code', () => {
   // selector of V4TooLittleReceivedPerHopSingle(uint256,uint256), byte-aligned in the code
   assert.equal(routerChecksHopPrice('0x60806040634713c18b5f'), true);
@@ -262,6 +314,14 @@ test('pool keys of a finder pair: native coin and WETH both, usual and custom fe
   );
   assert.deepEqual(keysForPair(ZeroAddress, weth, weth), [], 'ETH/WETH ist kein Paar');
   for (const key of fromNative) assert.ok(BigInt(key.currency0) < BigInt(key.currency1) && key.hooks === ZeroAddress);
+});
+
+test('the chain\'s own coin where nothing wraps it (USDC on Arc): not a pool for the bot, the pools of the token USDC are', () => {
+  const ARC = '5042';
+  const token = '0x3600000000000000000000000000000000000000';
+  assert.equal(isUnwrappable(ARC, { currency0: ZeroAddress }), true);
+  assert.equal(isUnwrappable(ARC, { currency0: token }), false, 'dasselbe Geld, aber als Token');
+  for (const chainId of ['1', '8453', '999', '5000']) assert.equal(isUnwrappable(chainId, { currency0: ZeroAddress }), false, `${chainId}: dort gibt es eine eingewickelte Fassung`);
 });
 
 test('positions found through the Transfer logs: newest first, still owned, narrower ranges when refused', async () => {

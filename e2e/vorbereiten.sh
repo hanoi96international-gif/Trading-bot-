@@ -26,7 +26,7 @@ fi
 ln -sfn ../.soldeps/node_modules metadex-slipstream-public/node_modules
 
 mkdir -p metadex-slipstream-public/contracts/e2e
-cp Mocks.sol MockNfts.sol metadex-slipstream-public/contracts/e2e/
+cp Mocks.sol MockNfts.sol MockV4.sol metadex-slipstream-public/contracts/e2e/
 
 cd metadex-slipstream-public
 forge build --skip test --skip script ${SOLC:+--offline --use "$SOLC"}

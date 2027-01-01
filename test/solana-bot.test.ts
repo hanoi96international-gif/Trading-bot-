@@ -218,6 +218,38 @@ test('Range automatisch: der Rebalance nimmt die Breite mit der besten Netto-APR
   }
 });
 
+test('Range automatisch ohne Kerzen des Pools: die Schwankung nach dem Namen, aber nur bei Token, die Jupiter geprüft hat', async () => {
+  for (const checked of [true, false]) {
+    const fake = fakeOrca();
+    const clock = { now: START };
+    const asked: string[][] = [];
+    fake.prices.set(fake.pool.mintA, fake.priceUsd());
+    if (!checked) fake.state.unchecked.add(fake.pool.mintA);
+    const bot = botOn(fake, memoryStorage(), clock, {
+      // DexScreener knows the pool's volume, GeckoTerminal has no candles of it
+      requester: async ({ url }) =>
+        url.includes('api.dexscreener.com')
+          ? { status: 200, body: JSON.stringify({ pairs: [{ pairAddress: fake.pool.address, priceUsd: '150', volume: { h24: 9_600_000, h6: 2_400_000 }, liquidity: { usd: 500_000 } }] }) }
+          : { status: 503, body: '' },
+      volatility: async (a, b) => (asked.push([a, b]), 0.5),
+    });
+    const slot = await autoSlot(fake, bot);
+    bot.positions.update(slot.id, { autoRange: true });
+    await bot.positions.run();
+    clock.now += 31_000;
+    await bot.positions.run();
+    assert.equal(slot.job, undefined, slot.lastError);
+    const text = slot.history.map((entry) => entry.text).join('\n');
+    if (checked) {
+      assert.deepEqual(asked[0], [fake.pool.mintA.slice(0, 4), 'USDC']);
+      assert.match(text, /Range automatisch: ±[\d,]+ % \(netto [+−]/);
+    } else {
+      assert.deepEqual(asked, [], 'ein ungeprüfter „SOL“ schwankt nicht wie SOL');
+      assert.match(text, /nicht bekannt, der Bot nimmt ±5 %/);
+    }
+  }
+});
+
 test('Auflösen in einen Token: schließen, den anderen tauschen, die Position verlässt die App; zu schlechter Tausch unterbleibt', async () => {
   for (const fair of [true, false]) {
     const fake = fakeOrca();

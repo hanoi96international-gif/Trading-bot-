@@ -2,7 +2,23 @@
 
 [Zurück zur Übersicht](../README.md)
 
-## Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0, 1.35.0, 1.44.0, 1.60.0, 1.66.1 bis 1.66.3, 2.1.1 und 2.3.0)
+## Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0, 1.35.0, 1.44.0, 1.60.0, 1.66.1 bis 1.66.3, 2.1.1, 2.3.0, 2.3.1 und 2.3.3)
+
+**Neu in 2.3.3: gut doppelt so viele Pools, auch gegen Franken, Pfund und Yen, und kein Geld mehr, das es nicht gibt.**
+- **Die Pools kommen jetzt von den DEXen selbst.** Bisher ging die Suche von Token aus, die die App kennt. Jetzt liest das Programm in den Verträgen jedes DEX nach, welche Pools es dort gibt und wie viel darin liegt, auf Solana in den
+  Listen von Orca, Raydium und Meteora. In den letzten Probeläufen (31.12.2026) waren das 8.477 Pools auf den EVM-Chains (vorher 4.182) und 2.689 auf Solana (vorher 533).
+- **„Was auf jeder Chain gefunden wurde“** steht aufklappbar unter der Liste: wie viele Pools ab 1.000 $ das Programm je Chain fand, wie viele davon in der Liste stehen und warum die übrigen fehlen. Meistens kennt niemand einen der beiden Token.
+- **Neue DEXe:** CommunityV3 auf Ethereum (vor allem Ondo-Aktien), Agni auf Mantle, das alte Aerodrome auf Base und das alte Velodrome auf OP Mainnet, Ink und Unichain, dazu Uniswap auf HyperEVM und Arc und SushiSwap auf der Robinhood Chain.
+  Was die App dort kann und worauf du achten musst, steht unter [DEXe](dexe.md).
+- **Fremde Währungen:** Die Gruppe **Stables** kennt Coins in 25 Währungen (Euro, Franken, Pfund, Yen, Real, Peso …), mit einer Auswahl über der Liste. Ihr Kurs kommt aus den Wechselkursen von Chainlink, ob der Coin echt ist, sagt seine Adresse.
+- **Adresse von Solana einfügen:** Die Suche nimmt jetzt auch die Adresse eines Pools oder Token auf Solana. Die App fragt Orca, Raydium und Meteora direkt und sagt, wenn sie nichts findet, warum.
+- **Leere Pools sind weg.** Fremde Listen zeigen manchmal noch Geld und hohe APR für einen Pool, den alle verlassen haben („237 % APR“ bei 0 $). Was die Chain als leer kennt, zeigt die App nicht mehr. Fügst du seine Adresse in die Suche ein, sagt sie dir, dass dort kaum Geld liegt.
+- **Erfundenes Geld ist weg.** Manche Quellen nennen für einen Pool ein Vielfaches dessen, was darin liegt (474.000 statt 559 $). Behauptet eine Quelle mehr als das Dreifache, glaubt die App ihr nicht mehr, sondern der Chain.
+- **Verlassene Pools sind weg.** Steht der Kurs eines Pools mehr als doppelt so hoch oder nur halb so hoch wie am Markt und handelt dort niemand, verliert jeder, der einzahlt, den Unterschied an den Ersten, der es bemerkt. Solche Pools kommen nicht mehr in die Liste.
+- **Kurse nur noch von Pools mit Geld auf beiden Seiten.** Liegt in einem Pool fast nur einer der beiden Token, sagt sein Kurs wenig, auch wenn der Pool groß aussieht. Ein Aktien-Token stand deshalb mit 7,41 $ statt 46,88 $ da.
+- **Was ein Dollar ist, sagt die Adresse, nicht der Name.** Auf Ethereum heißt seit einer Umbenennung ein Coin „FRAX“, der 0,24 $ wert ist (früher FXS). Die App rechnete ihn wie den alten Dollar-Coin gleichen Namens mit 1 $: Guthaben zu hoch, und ein Verkauf fehlte in der
+  Steuer-Übersicht. Hattest du ihn in der Wallet, sinkt die Anzeige mit dem Update auf den richtigen Wert. Dasselbe gilt für Dollar-Coins, die ihren Kurs verloren haben (deUSD, sUSD, USDX …).
+- **Vollständig ist die Liste trotzdem nicht:** Pools anderer Bauart (V2, Curve, PancakeSwap Infinity, Liquidity Book) kann der Bot nicht verwalten, und einen DEX, den die App nicht kennt, findet sie nur über die Adresse eines Pools.
 
 **Neu in 2.3.1: Zahlen und Token, auf die du dich verlassen kannst.**
 - **Nicht geprüfte Token auf Solana:** Auf Solana kann jeder einen Token „BTC“ nennen. Hat Jupiter einen Token des Pools nicht geprüft, steht das gelb auf der Karte („BTC ist bei Jupiter nicht geprüft“) und noch einmal im Formular vor dem
@@ -56,8 +72,9 @@
 - **Fables** zeigt eine Zahl für jede Range („bis zu …“): Dort zählt jeder Dollar in der Range gleich viel, und die Fee Credits deiner Wallet begrenzen die Auszahlung.
 - Kann die App die Liquidität am Preis gerade nicht lesen, steht das in der Zeile, statt einer Zahl. Sie versucht es nach 45 Sekunden von selbst noch einmal, danach immer seltener, und was sie schon gelesen hat, bleibt bis zu einer
   halben Stunde stehen.
-- **Orca warnt vor manchen Pools selbst** (am 26.12.2026 vor 21 der 250 größten, zum Beispiel UNI/USDC; einen Grund nennt Orca nicht). Das steht jetzt gelb auf der Karte, und „Im Bot anlegen“ fehlt dort. Bisher brach das Anlegen mit
-  „Den Pool gibt es nicht (mehr)“ ab.
+- **Orca zeigt bei manchen Pools eine Warnung.** Sie heißt nur, dass Orca einen der beiden Token selbst nicht eingestuft hat, und trifft auch echte wie TAO, LINK, UNI oder AAVE. Bis 2.3.2 ließ die App dort nichts anlegen; jetzt geht es, und das Formular sagt es
+  dazu. Ob ein Token echt ist, prüft die App weiter bei Jupiter: Ungeprüfte nennt sie gelb.
+- **Splash-Pools von Orca** haben keine Range, jede Position gilt dort für alle Preise. Das steht gelb auf der Karte, und „Im Bot anlegen“ fehlt.
 - **Vaults:** Die APY steht neben dem Namen, darunter Protokoll und Chain in ganzer Länge, dann TVL, Art und Ø 30 Tage.
 
 **Neu in 1.66.3:**
@@ -145,6 +162,10 @@ meist mehr als das Doppelte, die echte APR ist dort höher.
 - **Preis im Pool gegen den Marktpreis:** In fast leeren Pools handelt kaum jemand, ihr Preis kann weit neben dem Markt
   liegen; wer dort einzahlt, verliert die Differenz an den nächsten Händler. Die App vergleicht vor dem Anlegen und warnt ab
   2 % (dazu die Gebühr des Pools). Auf Solana braucht es dann ein zweites Tippen auf „Anlegen“.
+  **Ab 2.3.3** zählt der Pool selbst dabei nicht mehr mit. Kennt die App gerade keinen Marktpreis, sagt sie auch das und warnt
+  (vorher fiel der Vergleich still weg). Ist der Pool der einzige brauchbare Markt eines Tokens, steht das als Hinweis da:
+  Niemand kann seinen Preis bestätigen. Pools, die jemand leer gekauft hat (einer der beiden Token ist ganz weg), nimmt die
+  App nicht mehr an und führt sie nicht mehr im Verzeichnis.
 - **„Meteora antwortet gerade nicht.“ beim Anlegen** ist behoben: Die App fragte Jupiter nach dem Pool, und Jupiter kennt
   durch manche Pools nur in einer Richtung einen Weg. Jetzt findet sie den Pool über Bin-Schritt und Gebühr direkt auf der
   Chain.
@@ -380,8 +401,8 @@ Balancer, Camelot …):
   **„Bot-fähig“** heißt: ein Pool von Aero (Slipstream, aero.xyz), Uniswap V3, Uniswap V4 (ab 1.9.0, mit Hook ab 1.66.3),
   PancakeSwap V3 (ab 1.7.0), SushiSwap V3 (ab 1.8.0), Camelot V3 (ab 1.11.0), Pharaoh V3 (ab 1.12.0), Blackhole CLMM oder
   Thena Integral (ab 1.13.0; bei Thena ab 1.60.0 auch die Gebühren-Pools ohne Farm) auf einer Chain der App (dazu
-  die DEXe, die später kamen, siehe ihre Abschnitte; QuickSwap V3 kommt ab 1.60.0 über GeckoTerminal). Alte Aerodrome- und
-  Velodrome-Pools laufen über andere Verträge und sind nicht Bot-fähig. V4-Pools mit Hook
+  die DEXe, die später kamen, siehe ihre Abschnitte; QuickSwap V3 kommt ab 1.60.0 über GeckoTerminal; die alten Pools von
+  Aerodrome und Velodrome ab 2.3.3). V4-Pools mit Hook
   kommen aus der eigenen Liste der App mit den Zahlen von DexScreener, denn DefiLlama nennt weder die Adresse des Pools noch den
   Hook (siehe Uniswap V4).
 - **„Im Bot anlegen“** (ab 1.7.0, an jedem Bot-fähigen Pool): Die App liest den Pool und dein Guthaben der beiden

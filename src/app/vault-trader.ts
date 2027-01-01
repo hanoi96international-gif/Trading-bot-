@@ -7,18 +7,16 @@ import { Contract, type TransactionReceipt, getAddress } from 'ethers';
 import { lazyInterface } from '../lazy-interface.ts';
 import { ERC20_ABI } from '../abis.ts';
 import { contractSaysNo } from '../apr.ts';
-import { causeOfSilence } from '../chain.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
-import { silentCause } from '../no-connection.ts';
-import { isStranger } from '../fund-tokens.ts';
-import { isDollarToken } from '../pegs.ts';
+import { isDollarAt } from '../fund-tokens.ts';
 import { knownWeth } from '../prices.ts';
 import type { SavedVault } from './my-vaults.ts';
 import { type Progress, TradeError, type TokenRef, parseAmount } from './trader.ts';
 import { money as shownMoney } from './dom.ts';
 import { tokenFlows } from './ledger.ts';
+import { refusal, shortError, silence } from './chain-error.ts';
 import { type TxWatch, afterwards, approveCalls, sendAndWait } from './tx.ts';
-import { type WalletHome, formatAmount, mostText, shortError } from './wallet-home.ts';
+import { type WalletHome, formatAmount, mostText } from './wallet-home.ts';
 
 export const VAULT_ABI = [
   'function asset() view returns (address)',
@@ -167,7 +165,7 @@ export class VaultTrader {
       if (contractSaysNo(error)) {
         throw new TradeError(`Das ist kein Vault nach ERC-4626, die App kann hier nicht selbst einzahlen (${shortError(error)}).`);
       }
-      throw new TradeError(`Der Vault ist gerade nicht lesbar: ${shortError(error)}`, silentCause());
+      throw new TradeError(`Der Vault ist gerade nicht lesbar: ${shortError(error)}`, silence(error));
     }
     if (expectedAsset && assetAddress.toLowerCase() !== expectedAsset.toLowerCase()) {
       throw new TradeError(`Der Vault verwaltet ${assetAddress}, nicht den Token aus der Liste (${expectedAsset}). Die App zahlt nicht ein.`);
@@ -251,7 +249,7 @@ export class VaultTrader {
     try {
       [shares, fair] = await Promise.all([vault.previewDeposit(amount) as Promise<bigint>, vault.convertToShares(amount) as Promise<bigint>]);
     } catch (error) {
-      throw new TradeError(`Der Vault nimmt gerade keine Einzahlung an: ${shortError(error)}`, causeOfSilence(error));
+      throw vaultRefusal('Der Vault nimmt gerade keine Einzahlung an', error);
     }
     if (shares === 0n) throw new TradeError('Für diesen Betrag gäbe der Vault keine Anteile.');
     if (shares * 10_000n < fair * (10_000n - MAX_DEPOSIT_LOSS_BPS)) {
@@ -305,7 +303,7 @@ export class VaultTrader {
         const result = await provider.call({ from: engine.address, to: info.address, data });
         simulated = vaultIface.decodeFunctionResult('deposit', result)[0] as bigint;
       } catch (error) {
-        throw new TradeError(`Der Vault nimmt die Einzahlung nicht an: ${shortError(error)}`, causeOfSilence(error));
+        throw vaultRefusal('Der Vault nimmt die Einzahlung nicht an', error);
       }
       if (simulated * 10_000n < plan.shares * (10_000n - MAX_DEPOSIT_LOSS_BPS)) {
         throw new TradeError(`Der Vault gäbe jetzt nur ${formatAmount(simulated, info.decimals)} statt ${formatAmount(plan.shares, info.decimals)} Anteile. Nichts eingezahlt.`);
@@ -441,7 +439,7 @@ export class VaultTrader {
           const vault = new Contract(saved.address, VAULT_ABI, this.wallet.provider(saved.chainId));
           const shares = (await vault.balanceOf(engine.address)) as bigint;
           const assets = shares > 0n ? await this.sharesWorth(vault, shares) : 0n;
-          const price = assets > 0n ? await this.wallet.shownPrice(saved.chainId, saved.asset, isDollarToken(saved.assetSymbol) && !isStranger(saved.chainId, saved.asset, saved.assetSymbol)) : { usd: 0 };
+          const price = assets > 0n ? await this.wallet.shownPrice(saved.chainId, saved.asset, isDollarAt(saved.chainId, saved.asset, saved.assetSymbol)) : { usd: 0 };
           return { vault: saved, shares, assets, usd: price === undefined ? undefined : (Number(assets) / 10 ** saved.assetDecimals) * price.usd };
         } catch (error) {
           return { vault: saved, shares: 0n, assets: 0n, error: shortError(error) };
@@ -518,7 +516,12 @@ export function withdrawError(error: unknown): TradeError {
     const when = new Date(until).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
     return new TradeError(`Der Vault sperrt das Abheben nach dem Einzahlen noch bis ${when} (Sperrfrist). Danach noch einmal versuchen.`);
   }
-  return new TradeError(`Der Vault zahlt gerade nicht aus (oft ist sein Geld verliehen): ${text}`);
+  return vaultRefusal('Der Vault zahlt gerade nicht aus (oft ist sein Geld verliehen)', error);
+}
+
+/** The vault said `no`, or nobody said anything: then only that, and a bot waits for the chain. */
+export function vaultRefusal(no: string, error: unknown): TradeError {
+  return new TradeError(...refusal(no, 'was der Vault dazu sagt', error));
 }
 
 /** 90 -> "1,5 Minuten", 86400 -> "1 Tag". */

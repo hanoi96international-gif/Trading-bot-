@@ -29,22 +29,44 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (31.12.2026, released ist 2.3.2)
+## Stand und offene Punkte (01.01.2027, released ist 2.3.2)
 
-### Übergabe (31.12.2026, fünfzigster Stand): hier anfangen
+### Übergabe (01.01.2027, achtundfünfzigster Stand): hier anfangen
 
-**Zuerst nach neueren Branches sehen** (`git fetch origin; git for-each-ref --sort=-committerdate refs/remotes | head`): Eine neue Session beginnt bei `main`, die neueste Übergabe liegt oft auf einem Branch. Am 31.12.2026 übersah ich das und merkte es erst vor dem Release.
-**Der große Stand liegt auf `claude/confident-albattani-56h6z0`** (73 Commits über 2.3.2, alle Branches vom 30./31.12. ganz darin, nicht released): Pools aus den Verträgen der DEXe, Fremdwährungen, alle Wege beim Tauschen, Abgleich zweier Geräte. Seine eigene Übergabe und To-do-Liste (zehn Punkte) gelten dafür weiter.
-Dieser Branch (`claude/optimistic-pasteur-8b8kwk`, siehe „2.3.3“) ging von `main` aus und muss dort hinein: 42 Konflikte in 11 Dateien, die meisten in `trader.ts` (15) und `bot-runner.ts` (9). Nichts davon ist dort schon behoben. Wer zuletzt released, nimmt die nächste Nummer; „2.3.3“ steht in beiden Anleitungen.
-**Stand:** Auf `main` ist 2.3.2 (versionCode 111): Knoten, die nur so tun, als antworteten sie; KyberSwap und Velora auf den jungen Chains; Tausch ohne Dollarkurs wird geprüft; ein stummer Dienst schaltet keinen Bot mehr aus. Siehe „2.3.2“ unten, davor 2.3.1 (Nachahmer, richtige APR) und 2.3.0 (alle Pools suchen, Geld arbeitet bis zum Kauf).
-Was erledigt ist, was noch läuft und was auf den Nutzer wartet, steht in `notes/offene-punkte.md`, Teil 0: **dort weitermachen.**
+**Zuerst nach neueren Branches sehen** (`git fetch origin; git for-each-ref --sort=-committerdate refs/remotes | head`): Eine neue Session beginnt bei `main`, die neueste Übergabe liegt oft auf einem Branch. Am 31.12.2026 übersah ich das und merkte es erst vor dem Release; der Nutzer fand es zu Recht „ärgerlich“.
+**Stand:** Auf `main` ist 2.3.2 (versionCode 111). **Alles andere liegt auf `claude/optimistic-pasteur-8b8kwk`** („Alles zusammenführen“, Nutzer, 01.01.2027): `claude/confident-albattani-56h6z0` mit den vier Aufträgen vom 30.12.2026 und allen Branches davor, dazu die Prüfung jedes Tauschs der Bots (Abschnitt „2.3.3“). Nächste Version 2.3.3 (versionCode 112), ein gemeinsames Release, sobald alles geprüft ist; kein Teil-Release vorab.
+**Zuerst `notes/offene-punkte.md`, Teil 0, „Hier weitermachen“:** Der Code ist zusammengeführt, aber außer Typprüfung und Unit-Tests ist darauf noch nichts gelaufen. Den Keystore braucht die nächste Session wieder vom Nutzer (die alte Sandbox ist dann weg).
+**Was fehlt und in welcher Reihenfolge, steht in `notes/offene-punkte.md`, Teil 0 (zehn Punkte, 1, 2, 3 und 8 erledigt).** Nach jedem fertigen Stück committen und pushen.
+Auftrag des Nutzers: „Weiter mit Übergabe / Claude.md und to do Liste / Alles abarbeiten“, „Du hast alles Berechtigungen die du brauchst“ (Umgebung, Push, Release auf `main`; nicht: Pull Requests), „Alles was nicht übernommen wird löschen“ (fünf alte Branches, siehe „Releases und Branches“: aus der Cloud abgelehnt).
+- **Was ein Dollar ist, braucht einen Beleg an der Adresse** (`scripts/dollar-nachweis.ts`): eine offene Liste, die den Vertrag nennt, oder die Chain (Umtausch 1:1, derselbe Eigner wie beim Original, hinterlegtes Geld). Eine Kategorie bei CoinGecko ist keiner, ein Kurs auch nicht: Hinter einem echten Dollar (thUSD) lagen 20.600 $, hinter einem ohne jeden Bürgen 16.300 $; der Markt kann nur widerlegen.
+  Den **Text** eines Programms nie nur durchsuchen: BtcUSD stand bei DefiLlama im Kommentar, der sagt, dass er ungedeckt ist. Ein Coin ohne Beleg ist in einem Pool kein Geld (`isMoney`, `fund-tokens.ts`): USAD/USDT stand mit 51 Mio. $ da, darin lagen 320 USDT.
+- **Ein V4-Pool sagt einen Kurs auch ohne einen Cent darin:** Er muss 100 $ auszahlen können, sonst zählt er im Kursleser nicht (`prices.ts`; USDX stand mit 1 statt 0,74 $ da).
+- **Eine Antwort im Test, die es so nie gibt, deckt Fehler zu:** Drei Tests spielten DexScreener mit Geld, aber ohne Preis nach. In 9.895 echten Antworten kommt das nicht vor. Antworten abschreiben, nicht ausdenken.
+- **Neuer Container:** `e2e/vorbereiten.sh` einmal laufen lassen, auch wenn die Artefakte da sind: `MockV4.sol` und andere eigene Test-Verträge sind sonst nicht übersetzt.
+- **Ergebnisse langer Läufe sofort ins Repo:** Der vierte Probelauf (40 Minuten) lag nur in der Sandbox und war mit ihr weg, vergleichen ließ sich der fünfte nur noch mit dem veröffentlichten Verzeichnis.
+- **Schweigt ein Teil, darf nicht alles ausfallen:** Antwortete DexScreener auf eine von vielen Anfragen einer Chain nicht, fehlte die ganze Chain, und eine stumme Börse auf Solana nahm die beiden anderen mit. Wer in Teilen fragt, fängt jeden Teil einzeln ab, meldet ihn und behält dessen alten Stand.
+- **A Abgleich zweier Geräte** ist fertig. Zwei Regeln daraus: Eine Position verschwindet nur nach **zwei Zeugen** (zwei Knoten oder zwei Blicke im Abstand von 20 Sekunden), nie weil ein Knoten schweigt.
+  Und was über das Schließen der App hinweg gelten soll, gehört in den Speicher, nicht in eine Variable: iOS startet die Web-App bei jedem Öffnen neu. Was je Gerät verschieden bleibt (Gewinn seit Beginn, Bots, Verlauf, Favoriten, Einstellungen), ist dem Nutzer am 31.12.2026 gesagt; ob er dafür einen eigenen Abgleich will, hat er noch nicht beantwortet.
+- **B Tauschen:** alle Wege wählbar, jeder vorher an der Chain geprobt; ganz gegengelesen. Ein Angebot brauchte 5 s, weil das Handy höchstens vier Anfragen zugleich schickt und die App 240 stellte. **Bei allem, was die App liest, die Zahl der Anfragen zählen, nicht nur die Dauer am Rechner** (`notes/tausch/README.md`, „Das Tempo eines Angebots“).
+- **C und D Pools und Token** („Wirklich alles !“, „Wir verlassen uns zu sehr auf coingecko“): Das Verzeichnis-Programm liest jeden Pool aus den Verträgen der DEXe (sechster Probelauf 8.449 statt 4.182), Solana aus den Listen von Orca, Raydium und Meteora (2.541 statt 533), neue Fonds-Token aus den Verträgen der Herausgeber. Die Fonds-Seite nimmt Kurse von DexScreener und Jupiter, das Geld aus dem Verzeichnis; GeckoTerminal nur noch für X Layer.
+  **Es läuft noch nicht auf `main`**, erst zusammen mit der App 2.3.3. Regeln, Zahlen, alle Fallen: `notes/pool-suche/README.md`, letzter Abschnitt.
+- **Was wie ein Dollar heißt, ist keiner,** bis eine Adresse es beweist: FRAX auf Ethereum (wirklich 0,24 $) galt überall als 1 $, auch in den Bots und der Steuer. Was ein Dollar ist, fragt nur `isDollarAt` (`fund-tokens.ts`), welche Währung ein Coin hat, nur `currencyAt` (`currencies.ts`), beides nach der Adresse, nie nach dem Symbol.
+  `src/currency-data.ts` ist erzeugt (`scripts/offene-listen.ts`), Nachweise von Hand in `scripts/waehrungen-hand.ts`. Keine Rubel-Coins (Sanktionen).
+- **Ein Preis ist so viel wert wie das Geld auf der kleineren Seite des Pools** (`provenUsd`, `screener.ts`): Ein großer Pool, in dem fast nur ein Token liegt, nannte WYFI 7,41 statt 46,88 $. Kurse aus DexScreener nur über `screener.ts` holen.
+- **Eine Zahl, die es nicht geben kann, ist ein Fund:** Drei Pools standen im Probelauf mit bis zu 10²⁶ $. Nach jedem Lauf nach Geld, Handel und APR sortieren und oben nachsehen. Welche Token ein V4-Pool hält, sagt nur die Chain, keine Quelle.
+- **DEXe altern, und ein Name sagt nicht, wessen Pool es ist:** Uniswap V3 und V4 gab es auf Arc und HyperEVM seit September; das alte Aerodrome (22 Mio. $) heißt bei DexScreener wie das neue. Vor größeren Releases `uni-vergleich.ts`, `dexe-je-chain.ts` und `fremde-dexe.ts` (fragt jeden weggelassenen Pool nach seiner Fabrik) laufen lassen, alle in `notes/pool-suche/`.
+- **Die Münze der Chain** heißt in V4-Pools Adresse null: Kurse nur über `pricedAs` (`pool-numbers.ts`). Auf Arc ist sie USDC und lässt sich nicht einwickeln; solche Pools lässt die App aus (`isUnwrappable`).
+- **Probe an einer Chain, von der keine Kopie geht:** `scripts/rehearsal/position.ts <chain> <dex> <pool>` spielt Anlegen, Tauschen, Gebühren und Auflösen in einem einzigen `eth_call` durch, nichts wird gesendet. Code für so einen Aufruf an eine fremde Adresse zu legen, nimmt jeder Knoten der App an, auf allen 14 Chains; `eth_simulateV1` fehlt auf Avalanche, X Layer, HyperEVM und Arc.
+- **Gegenprobe:** `scripts/gegenprobe.py` nimmt Änderungen einzeln zurück und sagt, ob ein Test es bemerkt. Es meldete einmal lauter Häkchen, weil gar kein Test gelaufen war; jetzt sagt es das. Jedes Prüfmittel muss sagen, wie viel es geprüft hat und wie weit es ist.
+- **Eine Warnung nachlesen, bevor man danach handelt:** Orcas `hasWarning` hielt die App seit 2.1.1 für eine Warnung vor dem Pool. Sie heißt nur, dass Orca einen Token nicht eingestuft hat, auch den echten LINK.
+- **Quellen:** DexScreeners `tokens/v1` nennt nur einen Pool je Token (nur für Kurse), alle nennt `token-pairs/v1`; blind ist es für V4 auf Arbitrum, Polygon und OP Mainnet und für ganz X Layer. GeckoTerminal erlaubt 30 Anfragen je Minute und Adresse: nie zwei Skripte zugleich fragen lassen.
 - **Volle Läufe der Listen-Skripte** (`token-liste.mjs`, `rwa-katalog.mjs`) ergänzen seit dem 27.12.2026 nur noch. Vorher hätte einer 100 Token und 12 Fonds gestrichen, bloß weil an dem Tag kein Pool gemeldet war. Nach jedem Lauf alt gegen neu vergleichen.
 - **Eine leere Antwort von DexScreener heißt nicht „kein Pool“:** Es streicht Pools ohne Handel nach ein bis zwei Tagen und kennt X Layer nicht. Pools eines Token deshalb über `factoryPools` und `PoolPurse` (`src/pool-factories.ts`) lesen.
 - **Guthaben** in Bots und Tausch über `SendLock.readNow` lesen: Am Block der eigenen letzten Transaktion allein bleibt eine Minute lang unsichtbar, was danach ging oder kam.
 
 **Die To-do-Liste ist `notes/offene-punkte.md`.** Sie gilt statt aller älteren Listen in `notes/verlauf.md`.
 
-**Letzter Auftrag** (Branch `claude/affectionate-euler-nk5alm`): „Analysiere weitere bots, Verbesserungen …“ (zwei Vorschlagslisten, Messungen in `notes/bot-ideen/README.md`, Abschnitte 11 bis 19), daraus
+**Früherer Auftrag** (Branch `claude/affectionate-euler-nk5alm`): „Analysiere weitere bots, Verbesserungen …“ (zwei Vorschlagslisten, Messungen in `notes/bot-ideen/README.md`, Abschnitte 11 bis 19), daraus
 gewählt: Sparplan-Korb, „das man einfach von allem auswählen kann als etf, Edelmetall, Kyoto, Aktien etc“, gleichmäßig oder individuell, und „Der Lern bot muss aus seinen Fehlern lernen … Zyklen besser
 analysieren und mehr Wissen aneignen“. Beides mit 1.70.0 erledigt. Bei den übrigen Vorschlägen ist er „noch skeptisch“: nicht von selbst bauen.
 Dauerhaft gilt vom Nutzer: **„Immer direkt mit fixen nicht liegen lassen“** und (25.12.2026) **„Jede Lücke egal wie klein immer direkt fixen / Gar nicht erst beiseite schieben“**: nichts auf eine
@@ -87,31 +109,25 @@ dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `meta
 die Symlinks), Vorfahren-Prüfung, Push auf Branch und `main`. Während ein App-Test läuft, in dessen Ordner kein
 `build:web`, auch nicht über Gradle (das baut die Seite selbst neu). Ketten-Tests und App-Test laufen gut nebeneinander.
 
-**Umgebung (31.12.2026):** `env_013qUU7gmuiNfVY6Vp3pkHne`, aber mit kürzerer Freigabe als unten beschrieben. Gesperrt: api.jup.ag, rpc.mevblocker.io, rpc.flashbots.net, rpc.48.club, bscrpc.pancakeswap.finance, api.paraswap.io, api.gopluslabs.io, api.routescan.io, ipfs.filebase.io, arweave.net und die eigene
-Web-App. Frei: api.hyperliquid.xyz, api.relay.link, lite-api.jup.ag, KyberSwap, DexScreener, Merkl und die Knoten der Chains.
-**Davor:** Am 29.12.2026 gab es unter diesem Namen nur noch die ältere (`env_017UvjgaNP1eUXaP1VAJ9LDp`, 15.12.2026) mit kürzerer Freigabe: gesperrt sind dort api.hyperliquid.xyz, api.relay.link, api.jup.ag, rpc.mevblocker.io,
-rpc.flashbots.net, rpc.48.club, bscrpc.pancakeswap.finance und rpc.hypurrscan.io, also gehen `check:hyperliquid`, `check:privat` und `fork:relay` nicht. Mit `get_environment` nachsehen, welche es ist. Die folgende Liste galt für
-`env_013qUU7gmuiNfVY6Vp3pkHne` (23.12.2026). Frei waren neben Paketquellen und GitHub die Knoten der
-Chains, DefiLlama, Relay, KyberSwap (auch earn-service), Hyperliquid und seit dem 23.12.2026 solana-rpc.publicnode.com,
-lite-api.jup.ag, api.orca.so, api-v3.raydium.io, api.geckoterminal.com, api.dexscreener.com, api.merkl.xyz,
-rpc-gel.inkonchain.com, rpc.xlayer.tech, rpc.mantle.xyz, rpc.mainnet.arc.io, api.coingecko.com, coinmarketcap.com, defillama.com
-(weist Skripte mit 403 ab: nicht umgehen), app.rwa.xyz und xstocks.com. Das Setup-Skript lief (Werkzeuge in
-`/opt/conan-tools`, `npm ci`, `android/local.properties`, e2e-Artefakte). `e2e:solana` braucht in der Sandbox
-`NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost`. Der Klon ist gekürzt: Die Zählung fehlender Commits je Branch stimmt darin
-nicht, dann nach dem Datum der Branches sehen (`git for-each-ref --sort=-committerdate`).
-Der **Keystore** liegt nirgends in der Cloud: Für ein Release braucht jede Session ihn wieder vom Nutzer. Seit dem 26.12.2026 frei: api.jup.ag, api.gopluslabs.io und die eigene Web-App (hanoi96international-gif.github.io), dazu aggregator-api.kyberswap.com, api.paraswap.io, rpc.mevblocker.io,
-rpc.flashbots.net, für NFTs api.routescan.io (dort aus der Cloud oft 429: geteilte Adresse), ipfs.filebase.io und arweave.net (nicht `*.arweave.net`), dazu bscrpc.pancakeswap.finance, rpc.48.club und die publicnode-Knoten für Base, Polygon und Avalanche, mainnet.optimism.io, mainnet.unichain.org. Mit
-dem Code der App geprüft: GoPlus antwortet, ein falscher Jupiter-Schlüssel wird erkannt, ohne Schlüssel gibt api.jup.ag nur 5 Anfragen je 10 Sekunden.
+**Umgebung (01.01.2027, mit `get_environment` nachgesehen):** Jede Session kann in einer anderen laufen, auch am selben Tag: am Anfang nachsehen, statt dieser Liste zu glauben. Diese hier war `env_013qUU7gmuiNfVY6Vp3pkHne`, „Trading-bot-“, mit dem Repo verknüpft. **Dort gesperrt** sind api.jup.ag, api.gopluslabs.io, api.paraswap.io (Velora), `dlmm.datapi.meteora.ag`, `token-icons.llamao.fi`, `sourcify.dev`,
+die privaten Knoten (rpc.mevblocker.io, rpc.flashbots.net, rpc.48.club, bscrpc.pancakeswap.finance), api.routescan.io, ipfs.filebase.io, arweave.net und die eigene Web-App. Die folgende Liste galt für die der anderen Session:
+**Umgebung (31.12.2026, 16 Uhr UTC, mit `get_environment` nachgesehen):** Es gibt `env_01PqbSQQu9g4NWyDkwmrhwnh`, „Trading-bot-“, persönlich, mit dem Repo verknüpft (die andere, `env_017U…`, ist weg), und die leere „Default“. Umgebungen kamen und gingen am selben Tag: am Anfang nachsehen, welche es ist, statt dieser Liste zu glauben.
+Das Setup-Skript legt die Werkzeuge nach `/opt/conan-tools`, dazu `npm ci`, `android/local.properties` und die e2e-Artefakte, aber auf dem Stand von `main`: Auf einem anderen Branch `bash e2e/vorbereiten.sh` noch einmal laufen lassen (`PATH=/opt/conan-tools/tools:$PATH SOLC=/opt/conan-tools/tools/solc-0.7.6`). Der Klon ist gekürzt: Die Zählung fehlender Commits je Branch stimmt darin nicht, dann nach dem Datum der Branches sehen.
+**Frei:** DexScreener, GeckoTerminal, CoinGecko, Orca, Raydium, Meteora (`dlmm.datapi.meteora.ag`; `dlmm-api` gibt es nicht mehr, 404), Jupiter (`api.jup.ag`: ohne Schlüssel 5 Anfragen je 10 Sekunden, `lite-api.jup.ag`), GoPlus, KyberSwap, Velora, Merkl, DefiLlama (`yields.llama.fi`, `api.llama.fi`), Relay, Hyperliquid, `app.rwa.xyz`, `sourcify.dev`, die Knoten aller 14 Chains und von Solana, die privaten (`rpc.mevblocker.io`, `rpc.flashbots.net`, `rpc.48.club`, `bscrpc.pancakeswap.finance`), die Logos (`icons.llamao.fi`, `token-icons.llamao.fi`, CoinGecko) und die eigene Web-App.
+**Gesperrt:** `api.routescan.io`, `ipfs.filebase.io`, `arweave.net` (Bilder der NFTs), `xstocks.com`, `drpc.org` außer Base und Ethereum, `polygon-rpc.com`. Freigeben mit `update_environment` (der Nutzer bestätigt). `defillama.com` weist Skripte ab (403): nicht umgehen.
+Node-`fetch` braucht `NODE_USE_ENV_PROXY=1`, gegen anvil und in `e2e:solana` dazu `NO_PROXY=127.0.0.1,localhost`. Der **Keystore** liegt nirgends in der Cloud: Für ein Release braucht jede Session ihn wieder vom Nutzer.
 
-### 2.3.3 (fertig 31.12.2026, Branch `claude/optimistic-pasteur-8b8kwk`): Kein Tausch der Bots ohne Prüfung
+### 2.3.3 (in Arbeit, Branch `claude/optimistic-pasteur-8b8kwk`): Kein Tausch der Bots ohne Prüfung
 
 Auftrag: „Weiter mit Übergabe und to do Liste“. Aufbau in `notes/entwickler.md` („Neu in 2.3.3“), Liste in `notes/offene-punkte.md` (Punkte 31 bis 39). Was nicht im Code steht:
 - **Code vom Vortag noch einmal lesen lohnt sich:** Alles hier fand sich beim Lesen von 2.3.2, kein Test hatte es gezeigt. Gesucht wurde nach derselben Lücke an den Nachbarstellen: „Die Prüfung gilt beim Auflösen“ hieß, dass sie beim Rebalance fehlte.
-- **Wer einen Fehler neu verpackt, verliert die Ursache.** `new XError(text)` ohne `cause` macht aus einem stummen Dienst einen Fehlschlag. Immer `silentCause(...)` oder `causeOfSilence(error)` mitgeben.
+- **Wer einen Fehler neu verpackt, verliert die Ursache.** `new XError(text)` ohne `cause` macht aus einem stummen Dienst einen Fehlschlag. Immer `silence(error)` (`chain-error.ts`) mitgeben, oder `silentCause(...)`, wo es keinen Fehler gibt.
 - **Eine Grenze braucht einen Ausweg:** Die erste Fassung ließ einen Rebalance ohne Ende warten, wenn der Marktkurs eines seltenen Token nicht stimmt. Wer etwas anhält, das Geld aus dem Pool genommen hat, sagt es dem Nutzer und legt fest, wann es weitergeht.
 - **Nachgespielte Angebote waren unmöglich gut oder schlecht** (Unit-Tests und `e2e:solana`), weil bisher niemand auf sie sah. Ein Test, der nach einer neuen Prüfung bricht, kann eine falsche Attrappe haben: erst nachrechnen, dann entscheiden.
 - **App-Test über den Jahreswechsel:** Er brach zweimal ab, weil das neue Jahr begann und weil der Test in UTC rechnete, der Browser in Berliner Zeit. Jetzt haben beide dieselbe Uhr (`ZONE`). Beim Nachsehen fiel ein Fehler der App daneben auf (gewähltes Jahr der Tabelle ging beim Neuzeichnen verloren).
-- **Geprüft am 31.12.2026:** `npm test` 1251, App-Test ganz bestanden samt 221 schmalen Ansichten auf fünf Breiten, `test:web` 17, `test:guard` 19, `e2e`, `uniswap`, `pancake`, `sushi`, `uniswap-v4`, `algebra` und `e2e:solana` (98) bestanden, 20 Java-Tests, Lint 0, Warnungen 0. Zufallsklicker: fünf Läufe normal, vier schmal, vier mit
+- **Zwei Schutzregeln auf Solana, die zusammen gelten:** `farDoubt` fragt, ob der Preis des Pools stimmt (sonst bleibt die Position, wie sie ist), `refusal`, ob das Angebot zum Kurs passt. Wer von Hand neu aufstellt oder „Jetzt weiter“ tippt, hat den Preis des Pools gewählt (`job.ownPrice`): Dann gilt er auch für das Angebot.
+- **Zwei Stände zusammenführen:** Git meldete 47 Konflikte; die gefährlicheren Stellen meldete es nicht (zwei Fassungen derselben Idee nebeneinander, zwei Schutzregeln, die sich gegenseitig aufhalten). Nach dem Auflösen den Unterschied zu **beiden** Ständen lesen.
+- **Geprüft am 31.12.2026, vor dem Zusammenführen:** `npm test` 1251, App-Test ganz bestanden samt 221 schmalen Ansichten auf fünf Breiten, `test:web` 17, `test:guard` 19, `e2e`, `uniswap`, `pancake`, `sushi`, `uniswap-v4`, `algebra` und `e2e:solana` (98) bestanden, 20 Java-Tests, Lint 0, Warnungen 0. Zufallsklicker: fünf Läufe normal, vier schmal, vier mit
   gestörten Antworten (866 gestört), ohne Fund. Update-Probe 2.3.2 → 2.3.3 im Browser bestanden; am Java-Teil hat sich nichts geändert, das virtuelle Handy lief deshalb nicht. Forks nicht wiederholt.
 - **Gegenprobe als Skript:** Jede Änderung einzeln in einer Kopie zurücknehmen, mindestens ein Test muss scheitern (29 von 29). Dauert mit den betroffenen Testdateien eine Minute.
 
@@ -241,7 +257,8 @@ Aufbau in `notes/entwickler.md` („Neu in 2.1.1“). Gefunden und behoben, was 
 - **Der App-Test fand beim zweiten Umbau, was die Vorschau nicht zeigte:** (1) `loadBalances` zeichnete mit `update(true)` jede Seite neu, auch die Pool-Liste. `update(true)` nur nach einem Tippen; was im Hintergrund fertig wird, `update()`.
   (2) Ein Pool, dessen Lesen einmal scheiterte, blieb 10 Minuten ohne APR je Range (`RangeReader.retry`), und schwieg nur DexScreener, fehlte die Pool-Prüfung genauso lang (`liveMissing`). (3) Der Kasten „Pools mit Ertrag“ lief aus
   dem Bild: Wer ein Bauteil in eine andere Karte setzt, sieht sich alle Stellen aufgeklappt an, nicht nur die Liste.
-- **„Gerade nicht lesbar“, das nie vergeht, hat einen Grund:** Orca warnt selbst vor manchen Pools (`hasWarning`, 21 der 250 größten). Die App ließ sie still weg und meldete „gibt es nicht (mehr)“. Jetzt `warnedBy`/`staysOut`.
+- **„Gerade nicht lesbar“, das nie vergeht, hat einen Grund:** Orca warnt selbst vor manchen Pools (`hasWarning`, 21 der 250 größten). Die App ließ sie still weg und meldete „gibt es nicht (mehr)“. (Am 31.12.2026 gemessen: Die Warnung
+  gilt nie dem Pool, sondern heißt, dass Orca einen Token nicht eingestuft hat, auch den echten TAO, LINK oder AAVE. Seit 2.3.3 wird dort angelegt, `unrated`; gesperrt bleiben nur Splash-Pools, `shut`.)
 - **Robinhood-Kopie (4663):** Der öffentliche Knoten hält alte Stände nur wenige Minuten. In einem Stück bricht `fork:anlegen` ab, je DEX (`FORK_DEXES=…`) und je Tausch (`FORK_SWAPS=…`) einzeln mit `FORK_DEAL=1` geht alles durch. Aero geht auf
   einer Kopie dort nie (`fee()` fragt Arbitrum-Systemverträge), an der echten Chain schon.
 - **Fallstrick beim Prüfen:** Endet ein Befehl auf `; echo …`, ist sein Rückgabewert der von `echo`. Einmal deshalb zu früh „durch“ gemeldet; seitdem zählt das Ende des Protokolls.
@@ -280,20 +297,14 @@ misst. Verweise unten wie „siehe 1.9.0“ meinen Abschnitte dort.
   anderer Branch Commits hat, die hier fehlen (parallele Sessions haben schon dieselbe Versionsnummer gebaut):
   `git fetch origin; for b in $(git branch -r | grep -v HEAD); do n=$(git rev-list --count HEAD..$b); [ "$n" -gt 0 ] && echo
   "$b $n"; done`.
-- Bekannt und **bewusst nicht** übernommen (alte Zwischenstände, Inhalt später anders released):
-  `claude/festive-ramanujan-5i6cty` (3 Commits), `claude/hopeful-euler-lexxz8` (1), `claude/lucid-hawking-861ivi` (1),
-  `wip-mehrere-chains` (1), `claude/peaceful-darwin-288356` (1, Zwischenstand zu 1.68.0). `fables-daten` ist der Daten-Spiegel für die Web-App (`fables-spiegel.yml`), kein Code.
+- Bekannt und **bewusst nicht** übernommen (alte Zwischenstände, Inhalt später anders released; letzter Commit in Klammern):
+  `claude/festive-ramanujan-5i6cty` (958e23f, 3 Commits), `claude/hopeful-euler-lexxz8` (0a0cdc3), `claude/lucid-hawking-861ivi` (ad304eb),
+  `wip-mehrere-chains` (262048b), `claude/peaceful-darwin-288356` (a8dab54, Zwischenstand zu 1.68.0). **Der Nutzer will sie gelöscht haben** (31.12.2026); aus der Cloud lehnt GitHub das Löschen ab (403), er kann es auf der Seite „Branches“ selbst.
+- **Nie löschen:** `pool-daten` ist das veröffentlichte Pool-Verzeichnis, `fables-daten` der Daten-Spiegel für die Web-App (`fables-spiegel.yml`): beide lesen die installierten Apps.
 
 ## Umgebung einrichten (Cloud-Sandbox)
 
-Hinweis: Für die Session gibt es eine eigene, persönliche Umgebung „Trading-bot-“ (am 15.12.2026 neu angelegt, die
-alte gab es nicht mehr). Sie erlaubt zusätzlich zu den Paket-Registries und GitHub (auch raw.githubusercontent.com):
-dl.google.com (Android-SDK), yields.llama.fi, earn-service.kyberswap.com, aggregator-api.kyberswap.com, api.merkl.xyz,
-api.geckoterminal.com, api.paraswap.io, api.gopluslabs.io, mainnet.base.org und icons.llamao.fi. **Nicht** darin
-(bei Bedarf mit der Umgebungs-Freigabe ergänzen): die übrigen RPCs für Forks (publicnode für Ethereum/BSC/Polygon/
-Avalanche/Arbitrum, api.avax.network, mainnet.optimism.io, mainnet.unichain.org, rpc.mainnet.chain.robinhood.com),
-api.llama.fi, api.relay.link, blackhole.xyz, thena.fi und weitere Logo-Seiten (token-icons.llamao.fi, assets.smold.app,
-coin-images.coingecko.com, assets.relay.link). Node-`fetch` braucht in der Sandbox
+Hinweis: Welche Umgebung es gerade gibt und was sie freigibt, steht oben unter „Umgebung“; nachsehen mit `get_environment`. Node-`fetch` braucht in der Sandbox
 `NODE_USE_ENV_PROXY=1` (gegen anvil zusätzlich `NO_PROXY=127.0.0.1,localhost`). Ein Base-Fork ging zuletzt nur mit
 `anvil --fork-url https://mainnet.base.org` (publicnode verlangt für ältere Blöcke inzwischen einen Token: „Archive
 requests require a personal token“; früher war es umgekehrt, mainnet.base.org meldete einmal „block not found“).
@@ -483,6 +494,10 @@ Release:
 
 ## Stolpersteine
 
+- **Was ein Dollar ist (ab 2.3.3):** nur `isDollarAt` und `listedDollar`, nach der Adresse; der Name zählt nur auf einer Test-Chain. Neue Vergleiche mit „USDC“ oder `isStableSymbol` sind fast immer ein Fehler. Soll ein Test-Token als Dollar gelten, braucht der Test `wrappedGas` oder eine Adresse aus der Liste.
+- **Kurse fremder Dienste (ab 2.3.3):** nur über `screener.ts` (`provenUsd`, `isUnpriced`, `priceUnknown`), nie `priceUsd` direkt lesen.
+- **Kursfragen an Quoter (ab 2.3.3):** laufen gebündelt (`quoters.ts`, höchstens 10 je Aufruf); V4-Pools mit Hook einzeln. Die Quoter kommen von selbst aus `dexes.ts`; einer, dessen Antwort vom Absender abhängt, muss dort (`isQuote`) heraus.
+- **Ein DEX mit mehreren Verträgen (ab 2.3.3):** Listen für den Nutzer über `SHOWN_DEX_IDS`/`shownDex`, Abfragen an Verträge über `DEX_IDS`.
 - **Beträge anzeigen (ab 2.2.0):** Gerechnet und gespeichert wird in Dollar; wer Geld schreibt, geht über `money`/`compactUsd` (sie zeigen auf Wunsch Euro, `currency.ts`), Eingaben über `fromShown`. Bots, ihre Grenzen und Hyperliquid
   bleiben in Dollar (`dollarText`). Token-Mengen über `tokenText` (`numbers.ts`), höchste Kosten über `mostText` (`wallet-home.ts`).
 - **Bekannte Namen (ab 2.3.1):** Kommt ein großer Coin dazu, gehört sein Symbol in `FAMOUS` (`fund-tokens.ts`); fällt dabei ein echter, aber nicht gelisteter Token auf (Brücke, Binance-Kopie), in `HAND_COINS` (`scripts/weitere-token.mjs`), mit

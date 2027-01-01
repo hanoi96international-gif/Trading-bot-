@@ -1,0 +1,27 @@
+[
+ [
+  "Auswahl: GeckoTerminals Geld gilt weiter als das gezaehlte",
+  "  return counted ? withCounted(numbers, counted) : withHeld(chainId, numbers, held, address.length === 66, priceOf);",
+  "  return withHeld(chainId, numbers, held, address.length === 66, priceOf);"
+ ],
+ [
+  "Auswahl: auch DexScreeners Zahlen ersetzt",
+  "  const counted = numbers && !numbers.gecko ? undefined : countedNumbers(chainId, held, priceOf, symbolOf, rate);",
+  "  const counted = countedNumbers(chainId, held, priceOf, symbolOf, rate);"
+ ],
+ [
+  "Auswahl: der Handel geht beim Zaehlen verloren",
+  "  ...named,\n  symbols: new Map([...symbols]",
+  "  volumeUsd1d: 0,\n  symbols: new Map([...symbols]"
+ ],
+ [
+  "Auswahl: die Namen der Token gehen verloren",
+  "[token, symbol || (named.symbols.get(token) ?? '')]",
+  "[token, symbol]"
+ ],
+ [
+  "Auswahl: ohne Zahlen anderer kein Ergebnis",
+  "  if (!numbers) return counted;\n",
+  "  if (!numbers) return undefined;\n"
+ ]
+]

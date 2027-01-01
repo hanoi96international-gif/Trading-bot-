@@ -1,0 +1,27 @@
+[
+ [
+  "Was sich nur Dollar nennt, ist Geld",
+  "trustedToken(chainId, token) && !isDoubtfulDollar(chainId, token);\n\n/** What the app's",
+  "trustedToken(chainId, token);\n\n/** What the app's"
+ ],
+ [
+  "Nur ein verlorener Dollar ist kein Geld",
+  "trustedToken(chainId, token) && !isDoubtfulDollar(chainId, token);\n\n/** What the app's",
+  "trustedToken(chainId, token) && !isBrokenDollar(chainId, token);\n\n/** What the app's"
+ ],
+ [
+  "Alles, was kein falscher Dollar ist, ist Geld",
+  "trustedToken(chainId, token) && !isDoubtfulDollar(chainId, token);\n\n/** What the app's",
+  "!isDoubtfulDollar(chainId, token);\n\n/** What the app's"
+ ],
+ [
+  "Den Namen eines Coins aus der Liste kennt niemand",
+  "  listedToken(chainId, token)?.symbol ?? fundAddresses()",
+  "  fundAddresses()"
+ ],
+ [
+  "Den Namen eines Fonds kennt niemand",
+  "listedToken(chainId, token)?.symbol ?? fundAddresses().get(`${chainId}:${token.toLowerCase()}`)?.symbol;",
+  "listedToken(chainId, token)?.symbol;"
+ ]
+]

@@ -1,0 +1,12 @@
+[
+ [
+  "Der Marktkurs fragt nur nach dem ganzen Geld",
+  "side.provenUsd >= MIN_LIQUIDITY_USD ?",
+  "side.liquidityUsd >= MIN_LIQUIDITY_USD ?"
+ ],
+ [
+  "… und nennt es als Geld dahinter",
+  "liquidityUsd: side.provenUsd } : undefined;",
+  "liquidityUsd: side.liquidityUsd } : undefined;"
+ ]
+]

@@ -3,6 +3,7 @@
 // at the address CoinGecko names for it (tokens with the same name at other addresses are fakes and are not listed).
 // For the swap's choice of tokens and the wallet's balances.
 import { getAddress } from 'ethers';
+import { currencyAt, currencyWords } from './currencies.ts';
 import { matchesWords, searchWords } from './search.ts';
 import { TOKEN_LIST, TOKEN_LIST_DATE } from './token-list-data.ts';
 
@@ -22,6 +23,8 @@ export interface ListedToken {
   /** Decimals of the token, where the list knows them (the app reads them from the contract anyway). */
   decimals?: number;
   kind: ListedKind;
+  /** A stablecoin of another currency than the dollar: its code ("CHF"). */
+  currency?: string;
   /** Who issues a tokenized stock or fund ("robinhood", "xstocks" …); empty for coins. */
   issuer: string;
   /** CoinGecko's logo, if it has one. */
@@ -30,11 +33,14 @@ export interface ListedToken {
   liquidityUsd: number;
 }
 
-/** The kinds in the order the choice of tokens shows them. */
-export const LISTED_KINDS: readonly ListedKind[] = ['stable', 'crypto', 'stock', 'fund', 'metal', 'commodity'];
+/** The groups the choice of tokens shows them in, in this order: their kinds, the stablecoins of other currencies by themselves. */
+export type ListedGroup = ListedKind | 'currency';
+export const LISTED_GROUPS: readonly ListedGroup[] = ['stable', 'currency', 'crypto', 'stock', 'fund', 'metal', 'commodity'];
+export const listedGroup = ({ kind, currency }: Pick<ListedToken, 'kind' | 'currency'>): ListedGroup => (currency ? 'currency' : kind);
 
-export const LISTED_KIND_NAMES: Readonly<Record<ListedKind, string>> = {
+export const LISTED_GROUP_NAMES: Readonly<Record<ListedGroup, string>> = {
   stable: 'Stablecoins',
+  currency: 'Währungen',
   crypto: 'Krypto',
   stock: 'Aktien',
   fund: 'ETFs und Fonds',
@@ -56,6 +62,7 @@ const ISSUER_NAMES: Readonly<Record<string, string>> = {
   backpack: 'Backpack',
   eqx: 'EQX',
   stove: 'Stove',
+  openstocks: 'OpenStocks',
 };
 
 /** "Robinhood" for "robinhood"; undefined for coins and unknown issuers. */
@@ -69,17 +76,21 @@ function chainList(chainId: string): { list: ListedToken[]; byAddress: Map<strin
   let entry = byChain.get(chainId);
   if (!entry) {
     const list = (TOKEN_LIST[chainId] ?? []).map(
-      ([address, symbol, name, decimals, kind, issuer, logo, liquidityUsd]): ListedToken => ({
-        chainId,
-        address: getAddress(address),
-        symbol,
-        name,
-        ...(decimals >= 0 ? { decimals } : {}),
-        kind,
-        issuer,
-        ...(logo ? { logoUrl: `https://coin-images.coingecko.com/coins/images/${logo}` } : {}),
-        liquidityUsd,
-      }),
+      ([address, symbol, name, decimals, kind, issuer, logo, liquidityUsd]): ListedToken => {
+        const currency = currencyAt(chainId, address);
+        return {
+          chainId,
+          address: getAddress(address),
+          symbol,
+          name,
+          ...(decimals >= 0 ? { decimals } : {}),
+          kind,
+          ...(currency ? { currency } : {}),
+          issuer,
+          ...(logo ? { logoUrl: `https://coin-images.coingecko.com/coins/images/${logo}` } : {}),
+          liquidityUsd,
+        };
+      },
     );
     entry = { list, byAddress: new Map(list.map((token) => [token.address.toLowerCase(), token])) };
     byChain.set(chainId, entry);
@@ -99,8 +110,8 @@ export function listedToken(chainId: string | undefined, address: string | undef
 }
 
 /**
- * The tokens a search finds: every word must be in the symbol, the name, the issuer, the kind or the address
- * ("nvda", "apple", "robinhood", "gold", "0x…"). The symbol itself comes first, then a symbol or name that begins with
+ * The tokens a search finds: every word must be in the symbol, the name, the issuer, the kind, the currency or the
+ * address ("nvda", "apple", "robinhood", "gold", "franken", "0x…"). The symbol itself comes first, then a symbol or name that begins with
  * the first word, then the rest; the most liquid first within each.
  */
 export function searchListed(tokens: readonly ListedToken[], query: string): ListedToken[] {
@@ -111,7 +122,7 @@ export function searchListed(tokens: readonly ListedToken[], query: string): Lis
   for (const token of tokens) {
     const symbol = token.symbol.toLowerCase();
     const name = token.name.toLowerCase();
-    const text = [symbol, name, issuerName(token.issuer) ?? '', LISTED_KIND_NAMES[token.kind], token.address].join(' ').toLowerCase();
+    const text = [symbol, name, issuerName(token.issuer) ?? '', LISTED_GROUP_NAMES[token.kind], token.kind === 'stable' ? currencyWords(token.currency ?? 'USD') : '', token.address].join(' ').toLowerCase();
     // anywhere in the symbol: "btc" is in cbBTC, "spy" in rSPY (the list knows no tickers)
     if (!words.every((word) => symbol.includes(word) || matchesWords(text, [word]))) continue;
     const rank = symbol === first ? 0 : symbol.startsWith(first) ? 1 : name.startsWith(first) || name.includes(` ${first}`) ? 2 : 3;

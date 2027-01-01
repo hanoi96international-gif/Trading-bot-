@@ -28,10 +28,25 @@ test('sites: names that only look like a known page', () => {
   assert.match(siteDoubts('uniswap.com', known)[0]!, /uniswap\.org/);
   assert.match(siteDoubts('uniswap-airdrop.net', known)[0]!, /uniswap\.org/);
   assert.match(siteDoubts('pancakee.xyz', known)[0]!, /pancake\.xyz/);
+  // letters that look alike, and two that changed places
+  for (const twin of ['uni5wap.org', 'un1swap.org', 'uniswvap.org', 'uniwsap.org', 'unisvvap.org', 'app.unisvvap.com']) assert.match(siteDoubts(twin, known)[0] ?? '', /uniswap\.org/, twin);
+  for (const [twin, name] of [['a1anda1e.xyz', 'alandale.xyz'], ['aer0dr0me.com', 'aerodrome.finance']] as const) assert.match(siteDoubts(twin, ['app.alandale.xyz', 'aerodrome.finance'])[0] ?? '', new RegExp(name), twin);
+  for (const other of ['uniwaps.org', 'unitrap.org', 'unisale.org', 'universwap.io']) assert.deepEqual(siteDoubts(other, known), [], other);
   assert.match(siteDoubts('xn--ancake-9qf.xyz', known)[0]!, /anderen Alphabet/);
   assert.deepEqual(siteDoubts('app.uniswap.org', known), []);
   assert.deepEqual(siteDoubts('info.uniswap.org', known), []);
   assert.deepEqual(siteDoubts('app.aave.com', known), []);
+});
+
+test('sites: the real pages of the first Aerodrome and Velodrome come with what happened there, one that copies them too', () => {
+  const known = ['aero.xyz', 'aerodrome.finance', 'velodrome.finance'];
+  for (const [host, name] of [['aerodrome.finance', 'aerodrome.finance'], ['app.velodrome.finance', 'velodrome.finance']] as const) {
+    assert.deepEqual(siteDoubts(host, known), [`${name} war schon zweimal in den Händen von Betrügern (November 2023 und November 2025). Sieh dir jede Transaktion von dort genau an.`], host);
+  }
+  const copy = siteDoubts('aerodrorne.finance', known);
+  assert.equal(copy.length, 1);
+  assert.match(copy[0]!, /fast aus wie aerodrome\.finance/);
+  assert.deepEqual(siteDoubts('notaerodrome.finance.example.org', []), []);
 });
 
 test('browser: typed addresses by the same rules as on Android (HostsTest.java)', () => {

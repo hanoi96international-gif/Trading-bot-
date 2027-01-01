@@ -28,6 +28,8 @@ Seite „Verlauf“ → „Steuer-Übersicht“: rechnet aus denselben Transakti
 - **Jahresende (ab 2.3.0):** Im Dezember steht in der Steuer-Übersicht, was im Minus ist und bei einem Verkauf bis zum 31.12. noch zählt, und ob dir das dieses Jahr etwas bringt. Die App verkauft dafür nie etwas von selbst.
 - **Fonds und Aktien:** Token darauf rechnet die Übersicht wie Coins. Wahrscheinlich gelten sie als Wertpapiere, dann macht auch ein Jahr einen Gewinn nicht steuerfrei; bei ihnen erscheint der Hinweis deshalb nicht.
 - **Ab 2027:** Ein Entwurf des Finanzministeriums (September 2026) will die Jahresfrist für Käufe ab dem 01.01.2027 abschaffen; was du vorher gekauft hast, bliebe wie bisher. Beschlossen war das Mitte Dezember 2026 nicht.
+- **Dollar-Coins (ab 2.3.3):** Hast du einen Dollar-Coin von außen eingezahlt, braucht die App keinen Kaufkurs dafür: Er hat einen Dollar gekostet. Das gilt jetzt nur noch, wenn er beim Verkauf auch wirklich einen Dollar wert war (höchstens 5 % daneben).
+  Vorher genügte der Name: „FRAX“ auf Ethereum, seit einer Umbenennung 0,24 $ wert, fehlte deshalb in der Übersicht. Solche Verkäufe stehen nach dem Update unter „Kaufkurs eintragen“.
 - „Steuer-Tabelle speichern“ schreibt jeden Verkauf mit Kaufdatum, Kosten und Gewinn in eine CSV-Datei.
 
 Das ist eine Rechenhilfe, keine Steuerberatung. Wie Positionen in Pools besteuert werden, ist nicht abschließend geklärt.

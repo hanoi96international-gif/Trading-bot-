@@ -1,0 +1,12 @@
+[
+["gelistet wie fremd", "const wanted = token?.listed ? AGAINST_LISTED : tokens", "const wanted = tokens"],
+["Name trotz Liste", "if (!token?.listed && (famousName(symbol) || fundNamed(symbol)))", "if (famousName(symbol) || fundNamed(symbol))"],
+["Alter bei Gelisteten verlangt", "(!wanted.days || (token?.since", "((token?.since"],
+["ohne Kurs null", "tokens[stranger]?.listed ? Math.min(pool.tvlUsd, 2 * known) : 0", "0"],
+["ohne Kurs ungedeckelt", "Math.min(pool.tvlUsd, 2 * known)", "pool.tvlUsd"],
+["ohne Kurs doppelt", "Math.min(pool.tvlUsd, 2 * known)", "2 * known"],
+["hohl nie", "if (isHollow({ tvlUsd, knownUsd })) return { out: 'Geld nur in unbekannten Token', tvlUsd: knownUsd };\n", ""],
+["Gelistete nicht gefragt", "listed.has(other) ? AGAINST_LISTED : isFund(mint)", "isFund(mint)"],
+["Liste nicht weitergereicht", "...(listed.has(mint) ? { listed: true } : {}),", ""],
+["verdächtig egal", "      !token?.suspect;", "      true;"]
+]

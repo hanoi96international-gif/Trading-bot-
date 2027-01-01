@@ -1,0 +1,47 @@
+[
+ [
+  "zu teure Pools zählen mit",
+  " || (pool.reason && OUT_OF_REACH.has(pool.reason))",
+  ""
+ ],
+ [
+  "alle, die der Bot nicht verwalten kann, fehlen",
+  "sumsOf([...this.finderEntries, ...this.otherEntries])",
+  "sumsOf(this.finderEntries)"
+ ],
+ [
+  "der kleinste Pool statt des größten",
+  "sum && sum.pool.tvlUsd >= pool.tvlUsd ? sum.pool : pool",
+  "sum && sum.pool.tvlUsd < pool.tvlUsd ? sum.pool : pool"
+ ],
+ [
+  "auch der Dollar hat eine Summe",
+  "      if (!funds.has(key)) continue;\n",
+  ""
+ ],
+ [
+  "ein altes Verzeichnis zählt noch",
+  "return this.fresh() ? this.sums : NOTHING;",
+  "return this.sums;"
+ ],
+ [
+  "nach einem Fehler sofort wieder",
+  "if (this.failedAt === undefined || this.now() - this.failedAt >= RETRY_AFTER_MS) void",
+  "void"
+ ],
+ [
+  "nach einem Fehler nie wieder",
+  "this.now() - this.failedAt >= RETRY_AFTER_MS",
+  "false"
+ ],
+ [
+  "eine ältere Kopie wird alle paar Sekunden neu geholt",
+  "    this.readAt = this.now();\n    // (GitHub's servers may answer with an older copy than the one before)\n    if (this.directory && directory.at < this.directory.at) return undefined;\n",
+  "    if (this.directory && directory.at < this.directory.at) return undefined;\n    this.readAt = this.now();\n"
+ ],
+ [
+  "alle paar Sekunden neu",
+  "void this.refresh(SHOWN_MAX_AGE_MS)",
+  "void this.refresh(0)"
+ ]
+]

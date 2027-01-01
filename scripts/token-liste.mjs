@@ -10,11 +10,13 @@
 // known token (src/screener.ts), as the app shows it: hundreds of meme coins are launched against stocks, and some
 // "pools" hold hardly any of the stock. A token once listed stays, with the liquidity of today. CoinGecko lists new
 // tokens late: those of Robinhood's factory and of Coinbase's contract come from their chains too (scripts/robinhood-
-// tokens.mjs, scripts/coinbase-tokens.mjs).
+// tokens.mjs, scripts/coinbase-tokens.mjs), and of every issuer what the directory of pools has learned (gelernte-token.ts).
+// And its categories do not prove that a coin is a dollar: scripts/offene-listen.ts decides that and has to run after this
+// one (test/currencies.test.ts fails until every dollar has a proof).
 //
 //   NODE_USE_ENV_PROXY=1 npx tsx scripts/token-liste.mjs [--nur-neue] [cache-folder]
 //
-// --nur-neue: only adds the tokens the two chains have and the list has not, and reads the liquidity of the listed
+// --nur-neue: only adds the tokens the two chains and the directory have and the list has not, and reads the liquidity of the listed
 // stocks and funds anew; all other rows stay as they are (quick, and needs no CoinGecko). Else it needs
 // api.coingecko.com, api.dexscreener.com and the RPCs for the decimals. CoinGecko allows only a few requests a minute:
 // the script waits between them and keeps every answer in the cache folder (default: a temporary folder), so a second
@@ -29,10 +31,12 @@ import { knownTokens } from '../src/prices.ts';
 import { stockTicker } from '../src/stock-tokens.ts';
 import { coinbaseTokens } from './coinbase-tokens.mjs';
 import { DEXSCREENER_CHAINS, dexscreenerTokens } from './dexscreener.mjs';
+import { directoryTokens } from './gelernte-token.ts';
 import { robinhoodTokens } from './robinhood-tokens.mjs';
 import { ethCall } from './rpc.mjs';
 import { isFund, issuerOfCoin, shortName } from './rwa-namen.mjs';
 import { quietPools } from './stille-pools.ts';
+import { keptKind } from './waehrungen-stand.ts';
 import { HAND_COINS, HAND_TOKENS } from './weitere-token.mjs';
 import { llamaLiquidity, wrappedXstocks } from './wrapped-xstocks.mjs';
 
@@ -247,6 +251,14 @@ for (const { symbol, name, issuer, kind, chains } of HAND_TOKENS) {
     candidates.set(key, { coin: { symbol, name }, kind, chain, address, symbol, issuer });
   }
 }
+// what the directory of pools has learned since: proven at the issuers' own contracts, whether CoinGecko lists it or not
+for (const { chainId, address, symbol, name, issuer, fund } of await directoryTokens()) {
+  const chain = chainOf(chainId);
+  if (!chain) continue; // Solana's come from Jupiter (solana-liste.mjs)
+  const key = `${chain.network}:${address}`;
+  if (candidates.has(key) || (ONLY_NEW && last[chainId]?.some((row) => row[0] === address))) continue;
+  candidates.set(key, { coin: { symbol, name }, kind: fund ? 'fund' : 'stock', chain, address, symbol, issuer });
+}
 // (known by hand: listed whatever their pools hold)
 for (const { symbol, name, kind, image, chains } of HAND_COINS) {
   for (const [chainId, address] of Object.entries(chains)) {
@@ -298,7 +310,7 @@ for (const [chainId, rows] of Object.entries(ONLY_NEW ? {} : last)) {
   for (const row of rows) {
     const key = `${chain.network}:${row[0]}`;
     const entry = candidates.get(key);
-    if (entry) entry.stays = row;
+    if (entry) Object.assign(entry, { stays: row, kind: keptKind(row[4], entry.kind) });
     else candidates.set(key, { last: row, stays: row, coin: { symbol: row[1], name: row[2] }, kind: row[4], chain, address: row[0] });
   }
 }

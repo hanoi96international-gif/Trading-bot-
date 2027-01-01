@@ -1,0 +1,368 @@
+{
+ "total": 3517,
+ "pages": 4,
+ "current_page": 1,
+ "page_size": 1000,
+ "data": [
+  {
+   "address": "5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6",
+   "name": "SOL-USDC",
+   "token_x": {
+    "address": "So11111111111111111111111111111111111111112",
+    "name": "Wrapped SOL",
+    "symbol": "SOL",
+    "decimals": 9,
+    "is_verified": true,
+    "holders": 3820662,
+    "freeze_authority_disabled": true,
+    "total_supply": 640157872.471917,
+    "price": 61.15672105334778,
+    "market_cap": 36501490201.711655
+   },
+   "token_y": {
+    "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "name": "USD Coin",
+    "symbol": "USDC",
+    "decimals": 6,
+    "is_verified": true,
+    "holders": 5248202,
+    "freeze_authority_disabled": false,
+    "total_supply": 7854582413.682291,
+    "price": 0.9996513255042468,
+    "market_cap": 7851843721.119848
+   },
+   "reserve_x": "EYj9xKw6ZszwpyNibHY7JD5o3QgTVrSdcBp1fMJhrR9o",
+   "reserve_y": "CoaxzEh8p5YyGLcj36Eo3cUThVJxeKCs7qvLAGDYwBcz",
+   "token_x_amount": 26424.551612138,
+   "token_y_amount": 1314884.019558,
+   "created_at": 1711766862000,
+   "reward_mint_x": "11111111111111111111111111111111",
+   "reward_mint_y": "11111111111111111111111111111111",
+   "pool_config": {
+    "bin_step": 4,
+    "base_fee_pct": 0.04,
+    "max_fee_pct": 0.0,
+    "protocol_fee_pct": 5.0,
+    "collect_fee_mode": 0,
+    "pair_type": 0
+   },
+   "dynamic_fee_pct": 0.0004514,
+   "tvl": 2930464.4849388218,
+   "current_price": 61.210205369146145,
+   "apr": 0.2019100768649171,
+   "apy": 108.80461460736348,
+   "has_farm": false,
+   "farm_apr": 0.0,
+   "farm_apy": 0.0,
+   "volume": {
+    "30m": 198402.84675175685,
+    "1h": 448002.81231889187,
+    "2h": 926756.8520742792,
+    "4h": 2329513.2960914387,
+    "12h": 8829361.271945978,
+    "24h": 14973470.703781018
+   },
+   "fees": {
+    "30m": 72.20174429346545,
+    "1h": 165.5023997827479,
+    "2h": 340.6169928966838,
+    "4h": 861.8492426305488,
+    "12h": 3553.9562211210887,
+    "24h": 5916.903094039072
+   },
+   "protocol_fees": {
+    "30m": 7.825596790266678,
+    "1h": 17.96817229384845,
+    "2h": 36.781182796037896,
+    "4h": 93.34888823371276,
+    "12h": 386.74797214525773,
+    "24h": 642.8957241134664
+   },
+   "fee_tvl_ratio": {
+    "30m": 0.002463832770011297,
+    "1h": 0.005647650760940821,
+    "2h": 0.011623310729315826,
+    "4h": 0.029409987633702422,
+    "12h": 0.12127620858013172,
+    "24h": 0.20191007686491708
+   },
+   "cumulative_metrics": {
+    "volume": 27668906583.059586,
+    "fees": 12088030.029321872
+   },
+   "is_blacklisted": false,
+   "launchpad": "",
+   "tags": []
+  },
+  {
+   "address": "Ad36eQiYRSJEKdTjCYR1UhFBKkWWr9MUf3iG4zM5pwHB",
+   "name": "SPYx-SOL",
+   "token_x": {
+    "address": "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",
+    "name": "SP500 xStock",
+    "symbol": "SPYx",
+    "decimals": 8,
+    "is_verified": true,
+    "holders": 87443,
+    "freeze_authority_disabled": false,
+    "total_supply": 96160.0740825951,
+    "price": 728.9360438169613,
+    "market_cap": 70094543.97491279
+   },
+   "token_y": {
+    "address": "So11111111111111111111111111111111111111112",
+    "name": "Wrapped SOL",
+    "symbol": "SOL",
+    "decimals": 9,
+    "is_verified": true,
+    "holders": 3820662,
+    "freeze_authority_disabled": true,
+    "total_supply": 640157872.471917,
+    "price": 61.15672105334778,
+    "market_cap": 36501490201.711655
+   },
+   "reserve_x": "A5QSRFrHbedEoRFQnD4LqBUsucfh8r7QCT7wLff84oh5",
+   "reserve_y": "5XoJsr7bMCboe2gw1h57AGGn8A5K84RR8xhJw8dkeYXR",
+   "token_x_amount": 57.27745722696618,
+   "token_y_amount": 309.332920942,
+   "created_at": 1752080724000,
+   "reward_mint_x": "11111111111111111111111111111111",
+   "reward_mint_y": "11111111111111111111111111111111",
+   "pool_config": {
+    "bin_step": 20,
+    "base_fee_pct": 0.2,
+    "max_fee_pct": 0.0,
+    "protocol_fee_pct": 5.0,
+    "collect_fee_mode": 0,
+    "pair_type": 3
+   },
+   "dynamic_fee_pct": 0.0,
+   "tvl": 60671.38005050375,
+   "current_price": 11.904413336234397,
+   "apr": 0.45106835121089867,
+   "apy": 416.9093924660204,
+   "has_farm": false,
+   "farm_apr": 0.0,
+   "farm_apy": 0.0,
+   "volume": {
+    "30m": 503.1738225111424,
+    "1h": 1555.5604951491468,
+    "2h": 2077.8437649943367,
+    "4h": 6775.257840982233,
+    "12h": 78360.35554286487,
+    "24h": 149226.93735119895
+   },
+   "fees": {
+    "30m": 0.915074897835497,
+    "1h": 2.8140840408086767,
+    "2h": 3.775091637079319,
+    "4h": 12.308971017319417,
+    "12h": 144.08662078419846,
+    "24h": 273.6693936507054
+   },
+   "protocol_fees": {
+    "30m": 0.09127288463120382,
+    "1h": 0.30128315670738326,
+    "2h": 0.3848464537588974,
+    "4h": 1.298529695607285,
+    "12h": 14.536520360182733,
+    "24h": 27.605842907200653
+   },
+   "fee_tvl_ratio": {
+    "30m": 0.0015082480356863074,
+    "1h": 0.004638239707859277,
+    "2h": 0.006222195100782077,
+    "4h": 0.020287936432422087,
+    "12h": 0.23748696776677675,
+    "24h": 0.4510683512108987
+   },
+   "cumulative_metrics": {
+    "volume": 11749473.896624442,
+    "fees": 21640.44740197615
+   },
+   "is_blacklisted": false,
+   "launchpad": "",
+   "tags": []
+  },
+  {
+   "address": "54Vp27uLaw4wNLo5n7r4fcC6zLamoQc28xBARjss4EUJ",
+   "name": "ANTFUN-USDT",
+   "token_x": {
+    "address": "CWZ6BsdnjkDVTGkmL6bGbJXXig6ceef12KvyGQW14cMt",
+    "name": "AntFun",
+    "symbol": "ANTFUN",
+    "decimals": 6,
+    "is_verified": true,
+    "holders": 228489,
+    "freeze_authority_disabled": true,
+    "total_supply": 8873040078.332188,
+    "price": 0.004626075997666267,
+    "market_cap": 41047357.73270334
+   },
+   "token_y": {
+    "address": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+    "name": "USDT",
+    "symbol": "USDT",
+    "decimals": 6,
+    "is_verified": true,
+    "holders": 2305507,
+    "freeze_authority_disabled": false,
+    "total_supply": 3839902467.679633,
+    "price": 0.9986386792628734,
+    "market_cap": 3834675128.8218374
+   },
+   "reserve_x": "GS5Cjmp2WnifFHo6ckJmT2P5pQHXxDTHxN3HTGmJyQhW",
+   "reserve_y": "FBuV6Bt7gygU4oiRECAA7B2x7yBwRkfo5pDvXTaik6zo",
+   "token_x_amount": 870164467.5337751,
+   "token_y_amount": 3254890.8609149996,
+   "created_at": 1783657634000,
+   "reward_mint_x": "11111111111111111111111111111111",
+   "reward_mint_y": "11111111111111111111111111111111",
+   "pool_config": {
+    "bin_step": 16,
+    "base_fee_pct": 0.03,
+    "max_fee_pct": 0.0,
+    "protocol_fee_pct": 10.0,
+    "collect_fee_mode": 1,
+    "pair_type": 3
+   },
+   "dynamic_fee_pct": 0.0,
+   "tvl": 7274954.909575814,
+   "current_price": 0.004631376176282909,
+   "apr": 0.00035645076206247656,
+   "apy": 0.13018896862917462,
+   "has_farm": false,
+   "farm_apr": 0.0,
+   "farm_apy": 0.0,
+   "volume": {
+    "30m": 2469.9510078100534,
+    "1h": 3169.9885341100367,
+    "2h": 6543.952440851119,
+    "4h": 17981.659352506627,
+    "12h": 30496.97071796481,
+    "24h": 95491.227096591
+   },
+   "fees": {
+    "30m": 0.6756676450973192,
+    "1h": 0.8646994936865905,
+    "2h": 1.7773169992162143,
+    "4h": 4.874910340650428,
+    "12h": 8.264163287045912,
+    "24h": 25.931632214884544
+   },
+   "protocol_fees": {
+    "30m": 0.07505909248947577,
+    "1h": 0.09604953807094292,
+    "2h": 0.1968196802091738,
+    "4h": 0.5392345162642358,
+    "12h": 0.914681895333546,
+    "24h": 2.867193531894733
+   },
+   "fee_tvl_ratio": {
+    "30m": 9.28758533208168e-06,
+    "1h": 1.1885977362531983e-05,
+    "2h": 2.443062563696145e-05,
+    "4h": 6.700949217202326e-05,
+    "12h": 0.00011359745029028334,
+    "24h": 0.00035645076206247656
+   },
+   "cumulative_metrics": {
+    "volume": 929346137.2779304,
+    "fees": 686627.5228984319
+   },
+   "is_blacklisted": false,
+   "launchpad": "",
+   "tags": []
+  },
+  {
+   "address": "DgZxADiFDXTbDHayt6MsHt3LwoM3GWuxtSUZFt7NBJw5",
+   "name": "BSTD-USDT",
+   "token_x": {
+    "address": "Ar2T3uZtoTfao7jK475VZnyax3SyzsFX3B5ZBinF173q",
+    "name": "BSTD",
+    "symbol": "BSTD",
+    "decimals": 9,
+    "is_verified": false,
+    "holders": 3,
+    "freeze_authority_disabled": true,
+    "total_supply": 1000000000.0,
+    "price": 0.0,
+    "market_cap": 0.0
+   },
+   "token_y": {
+    "address": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+    "name": "USDT",
+    "symbol": "USDT",
+    "decimals": 6,
+    "is_verified": true,
+    "holders": 2305507,
+    "freeze_authority_disabled": false,
+    "total_supply": 3839902467.679633,
+    "price": 0.9986386792628734,
+    "market_cap": 3834675128.8218374
+   },
+   "reserve_x": "Ch7zMgPVy7S67QNVoXoCbZBPtLSB3FBKHSBp8Qf9ujPn",
+   "reserve_y": "6a6Cwg8iLpA2mPVyy9krWuxnzLv3iANJwC3ZxTiP6YpH",
+   "token_x_amount": 49998.809264963005,
+   "token_y_amount": 5021.191157,
+   "created_at": 1798311829000,
+   "reward_mint_x": "11111111111111111111111111111111",
+   "reward_mint_y": "11111111111111111111111111111111",
+   "pool_config": {
+    "bin_step": 1,
+    "base_fee_pct": 0.01,
+    "max_fee_pct": 0.0,
+    "protocol_fee_pct": 10.0,
+    "collect_fee_mode": 0,
+    "pair_type": 3
+   },
+   "dynamic_fee_pct": 0.0,
+   "tvl": 0.0,
+   "current_price": 1.00000066095929,
+   "apr": 0.0,
+   "apy": 0.0,
+   "has_farm": false,
+   "farm_apr": 0.0,
+   "farm_apy": 0.0,
+   "volume": {
+    "30m": 0.0,
+    "1h": 0.0,
+    "2h": 0.0,
+    "4h": 0.0,
+    "12h": 0.0,
+    "24h": 0.0
+   },
+   "fees": {
+    "30m": 0.0,
+    "1h": 0.0,
+    "2h": 0.0,
+    "4h": 0.0,
+    "12h": 0.0,
+    "24h": 0.0
+   },
+   "protocol_fees": {
+    "30m": 0.0,
+    "1h": 0.0,
+    "2h": 0.0,
+    "4h": 0.0,
+    "12h": 0.0,
+    "24h": 0.0
+   },
+   "fee_tvl_ratio": {
+    "30m": 0.0,
+    "1h": 0.0,
+    "2h": 0.0,
+    "4h": 0.0,
+    "12h": 0.0,
+    "24h": 0.0
+   },
+   "cumulative_metrics": {
+    "volume": 0.0,
+    "fees": 0.0
+   },
+   "is_blacklisted": true,
+   "launchpad": "",
+   "tags": []
+  }
+ ]
+}

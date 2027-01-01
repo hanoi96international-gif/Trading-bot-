@@ -150,6 +150,28 @@ für den ganzen Tausch …“, mit dem Hinweis auf eine breitere Range oder eine
 Wallet und wird nachgelegt, sobald es passt. Im Test (Uniswap-Pool mit wenig Liquidität, Preis 25 % aus der Range)
 verlor der alte Ablauf 31 % Preiswirkung mit drei Tauschen, der neue 0,6 % mit einem.
 
+**Weggesprungener Preis (ab 2.3.3):** Verlässt der Preis die Range, liegt in einem kleinen Pool am neuen Preis oft kaum
+noch Geld von anderen. Dann kann jemand den Preis fast umsonst weit verschieben, und eine neue Position um diesen
+falschen Preis verlöre die Differenz an ihn (beim zehnfachen Preis fast die Hälfte). Vor jedem automatischen Rebalance
+vergleicht der Bot den Preis des Pools deshalb mit dem, was die beiden Token anderswo kosten: in anderen Pools an der
+Chain und bei DexScreener, auf Solana dazu bei Jupiter. Der Pool selbst zählt dabei nicht mit.
+
+- **Andere nennen etwa denselben Preis** (bis 2 % und die Gebühr des Pools daneben): Es geht sofort weiter. So ist es fast
+  immer.
+- **Andere widersprechen:** Der Bot lässt die Position, wie sie ist, und wartet, bis der Preis wieder passt. An der
+  Position steht, warum. Dauert es länger als 5 Minuten, bekommst du eine Meldung. „Neu aufstellen“ an der Position
+  nimmt den Preis trotzdem, die App sagt vorher, wie weit er daneben liegt.
+- **Sonst nennt niemand einen Preis:** Bei etwa jedem dritten Pool ist er der einzige brauchbare Markt eines Tokens. Dann
+  gilt sein Preis. Nur nach einem Sprung um mehr als 25 % über die Range hinaus muss er erst eine Stunde stehen bleiben.
+- **Wer den Preis kennt, antwortet gerade nicht:** Steht der Preis nahe an der Range, geht es sofort weiter, sonst wartet
+  der Bot bis zu 10 Minuten auf eine Antwort.
+- **Mitten im Rebalance:** Springt der Preis weg, wenn die alte Position schon aufgelöst ist, liegen die Token so lange im
+  Wallet, und der Bot sieht alle 2 Minuten nach. „Jetzt weiter“ an der Position nimmt den Preis, wie er ist. Was der Bot
+  mit seinem eigenen Tausch im Preis eines dünnen Pools bewegt, zählt dabei nicht als Sprung.
+
+Die Wartezeit vor einem Rebalance (30 Sekunden) bleibt, wie sie ist. Gemessen am 31.12.2026 an 3.904 Pools, in denen
+gehandelt wird: Nur bei 13 (0,3 %) nannten andere in dem Moment einen Preis, der weiter daneben lag.
+
 Der Bot funktioniert auf allen Chains, auf denen Aero läuft (Base, OP Mainnet, Arbitrum, Ethereum, Ink,
 Robinhood Chain, Arc): Die Aero-Verträge haben überall dieselben Adressen. Für Base, OP Mainnet, Arbitrum,
 Ethereum und Ink kennt er zusätzlich den Reward-Token und die Dollar-Stablecoins. Auf Robinhood Chain und Arc

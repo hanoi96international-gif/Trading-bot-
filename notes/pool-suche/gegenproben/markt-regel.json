@@ -1,0 +1,82 @@
+[
+ [
+  "Ein Kurs ohne Geld dahinter zählt",
+  "!numbers?.prices || numbers.provenUsd === 0 ||",
+  "!numbers?.prices ||"
+ ],
+ [
+  "Ohne Handel zählt das ganze Geld",
+  "held: numbers.provenUsd ?? numbers.tvlUsd });",
+  "held: numbers.tvlUsd });"
+ ],
+ [
+  "Was die App weiß, zählt nie",
+  "const said = traded < ENOUGH_TRADED_USD ? known(...(key.split(':') as [string, string])) : undefined;",
+  "const said = undefined;"
+ ],
+ [
+  "Was die App weiß, zählt immer",
+  "const said = traded < ENOUGH_TRADED_USD ? known(",
+  "const said = true ? known("
+ ],
+ [
+  "Kein Handel und nichts bekannt: der erste beste",
+  "const weight = traded > 0 ? 'traded' : 'held';",
+  "const weight = 'traded';"
+ ],
+ [
+  "Milliarden kommen hinein",
+  "if (numbers.tvlUsd > MOST_POOL_USD) return 'Kurs nur aus diesem Pool';\n",
+  ""
+ ],
+ [
+  "Auch gehandelte Pools gelten als verlassen",
+  "volumeUsd1d < QUIET_USD && !isFair(",
+  "!isFair("
+ ],
+ [
+  "Verlassen ist jeder stille Pool",
+  "volumeUsd1d < QUIET_USD && !isFair(rate * usd[1], usd[0]));",
+  "volumeUsd1d < QUIET_USD);"
+ ],
+ [
+  "Der Kurs wird andersherum gerechnet",
+  "!isFair(rate * usd[1], usd[0])",
+  "!isFair(rate * usd[0], usd[1])"
+ ],
+ [
+  "Ein Pool mit einem Dollar, der keiner ist, braucht nur Geld",
+  "  const known = tokens.filter((token) => isMoney(chainId, token));\n  if (known.length === tokens.length)",
+  "  const known = tokens.filter((token) => trustedToken(chainId, token));\n  if (known.length === tokens.length)"
+ ],
+ [
+  "… oder so viel wie der eines ganz Unbekannten",
+  "tokens.every((token) => trustedToken(chainId, token) || listed.has(`${chainId}:${token}`))) return AGAINST_LISTED;",
+  "tokens.every((token) => known.includes(token) || listed.has(`${chainId}:${token}`))) return AGAINST_LISTED;"
+ ],
+ [
+  "… und zählt, wo niemand sonst zählt, als bekanntes Geld",
+  "    knownUsd: sum([first, second].filter((token) => isMoney(chainId, token))),",
+  "    knownUsd: sum([first, second].filter((token) => trustedToken(chainId, token))),"
+ ],
+ [
+  "Einen Coin, der sich nur Dollar nennt, nennt die Hilfe „unbekannt“",
+  "return unnamed ? 'unbekannter Token' : 'Geld nur in unbekannten Token';",
+  "return 'unbekannter Token';"
+ ],
+ [
+  "Auch wo niemand den Token kennt, heißt es „Geld nur in …“",
+  "return unnamed ? 'unbekannter Token' : 'Geld nur in unbekannten Token';",
+  "return 'Geld nur in unbekannten Token';"
+ ],
+ [
+  "Die Millionen des letzten Verzeichnisses gelten für ihn weiter",
+  "knownUsd: none ? 0 : tvlUsd, volumeUsd1d",
+  "knownUsd: tvlUsd, volumeUsd1d"
+ ],
+ [
+  "Vom letzten Verzeichnis zählt nichts",
+  "knownUsd: none ? 0 : tvlUsd, volumeUsd1d",
+  "knownUsd: 0, volumeUsd1d"
+ ]
+]

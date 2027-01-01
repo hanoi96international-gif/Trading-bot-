@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { id as topicOf, AbiCoder } from 'ethers';
 import { dexContracts } from '../../src/dexes.ts';
 import { rpcUrlOf } from '../../src/app/settings.ts';
-import { GECKO_API } from '../../src/pool-sources.ts';
+import { GECKO_API } from '../../src/gecko-networks.ts';
 import { post, settings } from '../apr-pruefung/app-liste.ts';
 import type { Pair } from './dexscreener-alle.ts';
 

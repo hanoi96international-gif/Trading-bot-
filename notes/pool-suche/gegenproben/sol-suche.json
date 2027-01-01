@@ -1,0 +1,57 @@
+[
+ [
+  "Adresse kleingeschrieben",
+  "return isSolanaAddress(text) ? text : text.toLowerCase();",
+  "return text.toLowerCase();"
+ ],
+ [
+  "trotz Eintrag gefragt",
+  "if (this.list.has(RWA_SOLANA, address)) return { added: 0 };",
+  ""
+ ],
+ [
+  "stumme Chain: kein Hinweis",
+  "if (!place) return { added: 0, note: 'Solana antwortet gerade nicht: Suche in ein paar Minuten noch einmal.' };",
+  "if (!place) return { added: 0 };"
+ ],
+ [
+  "abgelehnter Pool kommt in die Liste",
+  "if (found.refused) return { added: 0, note: refusal(name, found.refused) };",
+  ""
+ ],
+ [
+  "leerer Pool ohne Hinweis",
+  "found.pool.tvlUsd < MIN_SOURCE_TVL_USD ?",
+  "false ?"
+ ],
+ [
+  "kleine Pools eines Token zählen",
+  "const worth = pools.filter(({ pool }) => pool.tvlUsd >= LEAST_POOL_USD);",
+  "const worth = pools;"
+ ],
+ [
+  "abgelehnte Pools eines Token zählen",
+  "const open = worth.filter(({ refused }) => !refused);",
+  "const open = worth;"
+ ],
+ [
+  "fehlende DEXe verschwiegen",
+  "if (place.silent.length) return { added: fresh.length, note:",
+  "if (false) return { added: fresh.length, note:"
+ ],
+ [
+  "Pool ohne Range als fremder DEX",
+  "Object.keys(DEX_NAMES).includes(String(pair.dexId)) ? 'keine Range' : 'anderer DEX'",
+  "'anderer DEX'"
+ ],
+ [
+  "stummes DexScreener als nichts",
+  "if (!answer) return { added: 0, note: 'DexScreener",
+  "if (false) return { added: 0, note: 'DexScreener"
+ ],
+ [
+  "Einzahl und Mehrzahl",
+  "place.silent.length > 1 ? 'antworten' : 'antwortet'",
+  "place.silent.length > 9 ? 'antworten' : 'antwortet'"
+ ]
+]

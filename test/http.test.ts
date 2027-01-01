@@ -120,6 +120,31 @@ test('one RPC only: one more try after a short pause, then the error; HTTP 4xx i
   bad.destroy();
 });
 
+test('one RPC only, and it has just refused others: a new request is asked at once and again after a pause', async () => {
+  // (Robinhood Chain has one node, it takes about 25 requests a second: an offer with 60 of them got "HTTP 429" at once)
+  let [free, tries] = [false, 0];
+  const provider = new PostRpcProvider(
+    'https://only.example',
+    async (_url, body) => {
+      tries++;
+      const { id } = JSON.parse(body) as { id: number };
+      return free ? { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id, result: '0x20' }) } : { status: 429, body: '' };
+    },
+    8453n,
+    { retryPauseMs: 5 },
+  );
+  await assert.rejects(provider.getBlockNumber(), /HTTP 429/);
+  assert.equal(tries, 2);
+  const [first, second] = [provider.getBlockNumber(), provider.getBlockNumber()];
+  setTimeout(() => (free = true), 1);
+  assert.deepEqual(await Promise.all([first, second]), [32, 32]);
+  tries = 0;
+  free = false;
+  await assert.rejects(provider.getBlockNumber(), /HTTP 429/);
+  assert.equal(tries, 2, 'nicht ohne Ende');
+  provider.destroy();
+});
+
 test('HTTP 4xx with a JSON-RPC error: its message is kept (without the key in the URL)', async () => {
   const provider = new PostRpcProvider(
     RPC,

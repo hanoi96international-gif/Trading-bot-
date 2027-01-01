@@ -24,6 +24,8 @@ const DEXES = {
   hybra: 'hybra-v4',
   'supernova-cl': 'supernova-cl',
   alandale: 'alandale-v3',
+  'community-v3': 'communityv3',
+  agni: 'agni-finance',
   // the Solana DEXes of the app
   orca: 'orca',
   raydium: 'raydium',

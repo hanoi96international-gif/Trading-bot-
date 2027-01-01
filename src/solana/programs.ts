@@ -14,6 +14,14 @@ export const MEMO_PROGRAM_V1 = 'Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo';
 export const WSOL_MINT = 'So11111111111111111111111111111111111111112';
 export const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 export const USDT_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
+/** Dollar stablecoins on Solana: worth a dollar when Jupiter names no price (USDC, USDT, USDG, PYUSD, USD1). */
+export const SOLANA_DOLLARS: ReadonlySet<string> = new Set([
+  USDC_MINT,
+  USDT_MINT,
+  '2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH',
+  '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo',
+  'USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB',
+]);
 /** Native SOL in the app (same as Relay): the address of the system program. */
 export const NATIVE_SOL = SYSTEM_PROGRAM;
 export const SOL_DECIMALS = 9;
@@ -156,6 +164,13 @@ export function mintTransferFeeBps(owner: string, data: Uint8Array): number {
   }
   return 0;
 }
+
+/** A token's own account (its mint), not one that holds some of it: those of Token-2022 say which they are after the base account. */
+export const isMintAccount = ({ owner, data }: { owner: string; data: Uint8Array }): boolean =>
+  isTokenProgram(owner) && (data.length === 82 || (owner === TOKEN_2022_PROGRAM && data.length > 165 && data[165] === 1));
+
+/** A single piece that cannot be divided: an NFT, such as a position of Orca or Raydium. */
+export const isNftMint = (data: Uint8Array): boolean => data[44] === 0 && new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(36, true) === 1n;
 
 /** Fields of a token account (165 bytes, also the base of a Token-2022 account). */
 export interface TokenAccountData {

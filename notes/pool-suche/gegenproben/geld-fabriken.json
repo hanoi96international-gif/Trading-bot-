@@ -1,0 +1,47 @@
+[
+ [
+  "GeckoTerminals Geld gilt neben einem Unbekannten als bekannt",
+  "knownUsd: tokens.every((token) => isMoney(chainId, token)) ? tvlUsd : 0,",
+  "knownUsd: tokens.some((token) => isMoney(chainId, token)) ? tvlUsd : 0,"
+ ],
+ [
+  "GeckoTerminals Milliarden gelten",
+  "!(tvlUsd >= 0 && tvlUsd <= MOST_POOL_USD)) continue;",
+  "!(tvlUsd >= 0)) continue;"
+ ],
+ [
+  "Unzählbar heißt leer",
+  "    if (unknown) return undefined;\n",
+  ""
+ ],
+ [
+  "Leer heißt unzählbar",
+  "if (!held?.held0 && !held?.held1) return { symbols: new Map(), tvlUsd: 0, knownUsd: 0, volumeUsd1d: 0, gecko: true };",
+  "if (!held?.held0 && !held?.held1) return undefined;"
+ ],
+ [
+  "Ohne Kurs beider Token gilt der Pool als leer",
+  "unknown = !(usd[0] || usd[1]);",
+  "unknown = false;"
+ ],
+ [
+  "Ohne Tick-Abstand gilt der Pool als leer",
+  "unknown ||= !step;",
+  ""
+ ],
+ [
+  "GeckoTerminals Geld gilt neben einem Dollar, der keiner ist, als bekannt",
+  "knownUsd: tokens.every((token) => isMoney(chainId, token)) ? tvlUsd : 0,",
+  "knownUsd: tokens.every((token) => isMoney(chainId, token) || symbolAt(chainId, token)) ? tvlUsd : 0,"
+ ],
+ [
+  "Ein Dollar, der keiner ist, zählt als zweiter Token",
+  "knownUsd: (isMoney(this.chainId, tokens[1]) ? partnerUsd : 0)",
+  "knownUsd: partnerUsd"
+ ],
+ [
+  "Ein Dollar, der keiner ist, zählt als erster Token",
+  "+ (isMoney(this.chainId, tokens[0]) ? ownUsd : 0),",
+  "+ ownUsd,"
+ ]
+]
