@@ -136,9 +136,9 @@ interface World {
   /** Withdrawals asked for: everything or a part, and the caller's own shares. */
   withdrawals: { all: boolean; own?: bigint }[];
   /** Hyperliquid's perps account of the world: value, positions, open stops, and the actions signed by the wallet. */
-  perps: { value: number; positions: Map<string, { size: number; entry: number }>; orders: { coin: string; oid: number; size: number; triggerPx: number; isBuy: boolean }[]; actions: Record<string, unknown>[]; nextOid: number; marks: Map<string, number>; dropAnswer?: boolean; refuse?: boolean; liquidation?: Map<string, number>; fills: Record<string, unknown>[] };
+  perps: { value: number; positions: Map<string, { size: number; entry: number }>; orders: { coin: string; oid: number; size: number; triggerPx: number; isBuy: boolean }[]; actions: Record<string, unknown>[]; nextOid: number; marks: Map<string, number>; dropAnswer?: boolean | string; refuse?: boolean; liquidation?: Map<string, number>; fills: Record<string, unknown>[] };
   /** HyperCore's spot account (USDC, UBTC, UETH), funding per hour of the perps, and the transfers spot ↔ perps. */
-  core: { spot: Map<string, number>; funding: Map<string, number>; transfers: { amount: number; toPerp: boolean }[]; refuseSpot?: boolean; paid: Map<string, number> };
+  core: { dropAnswer?: boolean | string; spot: Map<string, number>; funding: Map<string, number>; transfers: { amount: number; toPerp: boolean }[]; refuseSpot?: boolean; paid: Map<string, number> };
   nonce: number;
   openTx: number;
   /** The next swap gets no confirmation: its transaction was mined (the nonce moves on) or is still open. */
@@ -671,6 +671,11 @@ function coreExchange(world: World, body: string): { status: number; body: strin
   if (usdcLeft < -1e-9 || coinLeft < -1e-9) return { status: 200, body: JSON.stringify({ status: 'ok', response: { type: 'order', data: { statuses: [{ error: 'Insufficient spot balance asset=10151' }] } } }) };
   world.core.spot.set('USDC', usdcLeft);
   world.core.spot.set(coin, coinLeft);
+  if (typeof world.core.dropAnswer === 'string') {
+    const answer = world.core.dropAnswer;
+    world.core.dropAnswer = false;
+    return { status: 200, body: answer };
+  }
   return { status: 200, body: JSON.stringify({ status: 'ok', response: { type: 'order', data: { statuses: [{ filled: { totalSz: order.s, avgPx: String(mark), oid: world.perps.nextOid++ } }] } } }) };
 }
 
@@ -703,9 +708,11 @@ function perpsExchange(world: World, body: string): { status: number; body: stri
     return { filled: { totalSz: order.s, avgPx: String(mark), oid: world.perps.nextOid++ } };
   });
   // the network dropped after the exchange filled the order: the app gets no answer
+  // (or one that does not say what became of the order)
   if (world.perps.dropAnswer && statuses.some((status) => 'filled' in status)) {
+    const answer = world.perps.dropAnswer;
     world.perps.dropAnswer = false;
-    return { status: 0, body: '' };
+    return typeof answer === 'string' ? { status: 200, body: answer } : { status: 0, body: '' };
   }
   return { status: 200, body: JSON.stringify({ status: 'ok', response: { type: 'order', data: { statuses } } }) };
 }
@@ -4808,17 +4815,30 @@ test('bot runner: the perps trader with real money sets the leverage, buys at on
   assert.ok(world.api.some((request) => /userFillsByTime/.test(request.body ?? '')), 'the fills were read');
 });
 
-test('bot runner: the perps trader takes over a position whose order answer got lost, and protects it with a stop', async () => {
+/** Answers to an order that was filled, which do not say so: with a hole in them, or nothing at all (true). */
+const LOST_ANSWERS: (true | string)[] = [
+  true,
+  '{"status":null,"response":{"type":"order","data":{"statuses":[{"filled":{"totalSz":"0.1394","avgPx":"3000","oid":1003}}]}}}',
+  '{"status":"ok","response":null}',
+  '{"status":"ok","response":{"type":"order","data":{"statuses":null}}}',
+  '{"status":"ok","response":{"type":"order","data":{"statuses":[null]}}}',
+  '{"status":"ok","response":{"type":"order","data":{"statuses":[{"filled":null}]}}}',
+  '{"status":"ok","response":{"type":"order","data":{"statuses":[{"filled":{"totalSz":null,"avgPx":"3000","oid":1003}}]}}}',
+  'null',
+];
+
+for (const lost of LOST_ANSWERS) test(`bot runner: the perps trader takes over a position whose order answer got lost, and protects it with a stop (${lost})`, async () => {
   const world = makeWorld([portfolioBot({ mode: 'auto', budgetUsd: 1000, risk: 'calm', venue: 'perps', leverage: 1, chains: [], maxTradeUsd: 2000 })]);
   world.daily.set('ETH', dailyTo(500, 3000, 0.003));
   world.perps.marks.set('ETH', 3000);
   world.perps.value = 1200;
-  world.perps.dropAnswer = true;
+  world.perps.dropAnswer = lost;
   await world.runner.run();
   assert.ok(world.perps.positions.get('ETH'), 'filled at the exchange');
   const first = world.runner.state('bot-portfolio-1').portfolio!;
   assert.equal(first.perpsOrder?.coin, 'ETH', 'the order is kept until its answer is booked');
   assert.equal(first.perps!.ETH, undefined, 'not booked without an answer');
+  assert.equal(world.runner.state('bot-portfolio-1').failures, 0, 'no answer is no failure of the bot');
   now += 6 * 60_000;
   await world.runner.run();
   const state = world.runner.state('bot-portfolio-1');
@@ -5086,6 +5106,28 @@ test('bot runner: the funding carry takes over its short when the answer to the 
   assert.ok(world.perps.orders.some((order) => order.coin === 'ETH' && order.isBuy), 'a stop on the short');
   assert.ok(world.messages.some((text) => /Antwort auf das Öffnen des Carrys in ETH kam nicht an/.test(text)), world.messages.join('\n'));
   assert.equal(world.perps.positions.get('BTC'), undefined);
+});
+
+for (const lost of LOST_ANSWERS.slice(1)) test(`bot runner: the funding carry whose spot leg was bought without the answer saying so keeps both legs (${lost})`, async () => {
+  const world = makeWorld([carryBot({ mode: 'auto' })]);
+  world.core.spot.set('USDC', 1000);
+  world.core.spot.set('UETH', 0.5); // the user's own
+  world.core.dropAnswer = lost as string;
+  await world.runner.run();
+  // the short stays: to close it would leave coins the bot knows nothing of
+  const short = -(world.perps.positions.get('ETH')?.size ?? 0);
+  assert.ok(short > 0 && Math.abs((world.core.spot.get('UETH') ?? 0) - 0.5 - short) < 1e-9, `spot ${world.core.spot.get('UETH')}, short ${short}`);
+  assert.equal(world.runner.state('bot-carry-1').failures, 0, 'no answer is no failure of the bot');
+  const orders = () => world.perps.actions.filter((action) => action.type === 'order' && !JSON.stringify(action).includes('trigger')).length;
+  assert.equal(orders(), 2);
+  for (let i = 0; i < 2; i++) {
+    now += 3 * 60_000;
+    await world.runner.run();
+  }
+  const book = world.runner.state('bot-carry-1').carry!;
+  assert.deepEqual([book.coin, book.opening, orders()], ['ETH', undefined, 2], 'taken over as it is');
+  assert.ok(Math.abs((book.size ?? 0) - short) < 1e-9);
+  assert.ok(world.perps.orders.some((order) => order.coin === 'ETH' && order.isBuy), 'a stop on the short');
 });
 
 test('bot runner: a buy and a sale of the portfolio trader found in a block later are booked', async () => {

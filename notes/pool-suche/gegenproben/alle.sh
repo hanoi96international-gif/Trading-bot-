@@ -146,4 +146,6 @@ run src/app/bridge-ui.ts bridge-off.test.ts stoerung-bridgeui.json
 run src/app/bot-runner.ts bot-runner.test.ts stoerung-runner.json
 run src/rebalancer.ts lost-nodes.test.ts stoerung-rebalancer.json
 run src/app/engine.ts lost-nodes.test.ts stoerung-engine.json
+run src/hypercore.ts hypercore.test.ts order-hypercore.json
+run src/app/bot-runner.ts bot-runner.test.ts order-bots.json
 echo "Ende"

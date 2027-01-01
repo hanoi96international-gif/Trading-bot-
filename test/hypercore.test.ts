@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { isSilentService } from '../src/no-connection.ts';
 import { useDelay } from '../src/timers.ts';
 import { Interface, Wallet, ZeroAddress, verifyTypedData } from 'ethers';
 import {
@@ -205,6 +206,12 @@ test('answers of /exchange', () => {
     error: 'Order could not immediately match against any resting orders.',
   });
   assert.deepEqual(parseExchange({ status: 'ok', response: { type: 'default' } }), { ok: true, data: undefined });
+  assert.deepEqual(parseExchange({ status: 'err', response: null }), { ok: false, error: 'abgelehnt, ohne einen Grund zu nennen' });
+  for (const body of [null, {}, { status: null, response: 'Insufficient balance' }, 'ok']) assert.throws(() => parseExchange(body), (error) => isSilentService(error));
+  // taken, but no word of what became of it: lost, and not "not filled"
+  for (const data of [undefined, null, {}, { statuses: [] }, { statuses: [null] }, { statuses: [{}] }, { statuses: [{ filled: null }] }, { statuses: [{ filled: { totalSz: null, avgPx: '3' } }] }]) assert.equal(parseOrderResult(data).lost, true, JSON.stringify(data));
+  assert.equal(parseOrderResult({ statuses: [{ error: 'Order price cannot be more than 80% away.' }] }).lost, undefined);
+  assert.deepEqual(parseOrderResult({ statuses: [{ resting: { oid: 7 } }] }), { resting: { oid: 7 } });
 });
 
 test('system addresses: HYPE 0x2222…2222, other tokens 0x20 and their index (UBTC 197 = 0x20…c5, seen on chain)', () => {
@@ -318,6 +325,9 @@ test('sendAction: an answer that got lost is asked for with the same action, and
       const { result, calls } = await run([refused(text)]);
       assert.ok(result instanceof HyperCoreError && calls === 1, text);
     }
+    // an answer with a hole says nothing either: the same once more, never "refused"
+    assert.deepEqual(await run([{ ...ok, status: null }, refused('Invalid nonce: duplicate nonce')]), { result: ANSWER_LOST, calls: 2 });
+    assert.deepEqual(await run([null, ok]), { result: ok.response.data, calls: 2 });
     // surely not taken: said at once; nobody answers at all: open, and no "failed"
     assert.deepEqual((await run([new Error('zu viele Anfragen')])).calls, 1);
     const silent = await run([new Error('timeout')]);

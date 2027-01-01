@@ -17,6 +17,7 @@
 import { Signature, ZeroAddress, getAddress, keccak256, toUtf8Bytes } from 'ethers';
 import { lazyInterface } from './lazy-interface.ts';
 import { HL_INFO_URL } from './hyperliquid-funds.ts';
+import { NoConnectionError } from './no-connection.ts';
 import { sleep } from './timers.ts';
 
 export const HL_EXCHANGE_URL = 'https://api.hyperliquid.xyz/exchange';
@@ -232,12 +233,15 @@ export function exchangeBody(action: Record<string, unknown>, nonce: number, sig
   return JSON.stringify({ action, nonce, signature, vaultAddress: null, expiresAfter: null });
 }
 
-/** Answer of /exchange: the data of an accepted action, or the reason HyperCore gives. */
+/**
+ * Answer of /exchange: the data of an accepted action, or the reason HyperCore gives. Anything else says nothing about the
+ * action (it may well have been carried out) and throws like an answer that never came: never a refusal.
+ */
 export function parseExchange(body: unknown): { ok: true; data: unknown } | { ok: false; error: string } {
   const answer = body as { status?: unknown; response?: unknown };
   if (answer?.status === 'ok') return { ok: true, data: (answer.response as { data?: unknown } | undefined)?.data };
-  const reason = typeof answer?.response === 'string' ? answer.response : JSON.stringify(answer ?? null).slice(0, 200);
-  return { ok: false, error: reason };
+  if (answer?.status !== 'err') throw new NoConnectionError('HyperCore: unerwartete Antwort zum Auftrag');
+  return { ok: false, error: typeof answer.response === 'string' && answer.response ? answer.response : 'abgelehnt, ohne einen Grund zu nennen' };
 }
 
 /** What went wrong on HyperCore, in words for the user. */
@@ -269,16 +273,33 @@ export async function sendAction(call: () => Promise<unknown>, clear: (error: un
   }
 }
 
-/** What happened to an order: filled (amount of the base token, average price) or the reason it was refused. */
-export function parseOrderResult(data: unknown): { filled?: { size: number; avgPx: number; oid?: number }; error?: string; resting?: boolean } {
-  const status = (data as { statuses?: unknown[] } | undefined)?.statuses?.[0] as Record<string, unknown> | string | undefined;
-  if (!status) return { error: 'keine Antwort zur Order' };
+/**
+ * What happened to an order: filled (amount of the base token, average price), waiting in the book, or the reason it was
+ * refused. `lost`: it was taken, but the answer does not say what became of it: never a refusal, only the account tells.
+ */
+export interface OrderOutcome {
+  filled?: { size: number; avgPx: number; oid?: number };
+  resting?: { oid?: number };
+  error?: string;
+  lost?: true;
+}
+
+/** One entry of the "statuses" HyperCore answers orders with. */
+export function orderOutcome(status: unknown): OrderOutcome {
+  if (!status) return { error: 'keine Antwort zur Order', lost: true };
   if (typeof status === 'string') return status === 'success' ? {} : { error: status };
-  if (typeof status.error === 'string') return { error: status.error };
-  const filled = status.filled as { totalSz?: string; avgPx?: string; oid?: number } | undefined;
-  if (filled) return { filled: { size: Number(filled.totalSz), avgPx: Number(filled.avgPx), oid: filled.oid } };
-  if (status.resting) return { resting: true };
-  return { error: JSON.stringify(status).slice(0, 200) };
+  const { error, filled, resting } = status as { error?: unknown; filled?: { totalSz?: string; avgPx?: string; oid?: number }; resting?: { oid?: number } };
+  if (typeof error === 'string') return { error };
+  if (filled) {
+    const [size, avgPx] = [Number(filled.totalSz), Number(filled.avgPx)];
+    return size > 0 && avgPx > 0 && Number.isFinite(size * avgPx) ? { filled: { size, avgPx, oid: filled.oid } } : { error: 'keine Zahlen zur Order', lost: true };
+  }
+  return resting ? { resting: { oid: resting.oid } } : { error: 'unerwartete Antwort zur Order', lost: true };
+}
+
+/** What happened to the only order of an action. */
+export function parseOrderResult(data: unknown): OrderOutcome {
+  return orderOutcome((data as { statuses?: unknown[] } | undefined)?.statuses?.[0]);
 }
 
 // ------------------------------------------------------------------ numbers as HyperCore writes them

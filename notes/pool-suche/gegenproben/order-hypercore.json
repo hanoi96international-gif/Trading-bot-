@@ -1,0 +1,22 @@
+[
+[
+"a strange answer is a refusal",
+"if (answer?.status !== 'err') throw new NoConnectionError('HyperCore: unerwartete Antwort zum Auftrag');",
+""
+],
+[
+"no status: refused",
+"  if (!status) return { error: 'keine Antwort zur Order', lost: true };",
+"  if (!status) return { error: 'keine Antwort zur Order' };"
+],
+[
+"no numbers: refused",
+"{ error: 'keine Zahlen zur Order', lost: true }",
+"{ error: 'keine Zahlen zur Order' }"
+],
+[
+"strange entry: refused",
+"{ error: 'unerwartete Antwort zur Order', lost: true }",
+"{ error: 'unerwartete Antwort zur Order' }"
+]
+]

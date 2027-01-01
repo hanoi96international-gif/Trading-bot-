@@ -140,6 +140,7 @@ import {
   floorTo,
   infoRequest,
   orderAction,
+  type OrderOutcome,
   parseExchange,
   parseOrderResult,
   parseSpotBalances,
@@ -356,6 +357,13 @@ function positionUsd(view: PositionView): number | undefined {
 
 /** A service gave no usable answer (no connection, rate limit, a server error): the next look may work. */
 class BotNoAnswer extends BotError {}
+
+/** An order's outcome, if the exchange named it: a refusal is an error, and no word about it "no answer" (never a refusal). */
+function knownOutcome(outcome: OrderOutcome): OrderOutcome {
+  if (outcome.lost) throw new BotNoAnswer(`HyperCore: ${outcome.error}. Der Bot sieht beim nächsten Mal im Konto nach, was daraus wurde.`);
+  if (outcome.error) throw new BotError(coreErrorText(outcome.error));
+  return outcome;
+}
 
 /** Waiting after looks without an answer of the network: 2, 5, then every 10 minutes (it never switches off). */
 const OFFLINE_RETRY_MS = [2 * 60_000, 5 * 60_000, 10 * 60_000];
@@ -5077,6 +5085,9 @@ export class BotRunner {
         try {
           spotFill = await this.coreSpotOrder(legs, true, shortFill.size, progress);
         } catch (error) {
+          // (nobody knows whether the spot leg was filled: `opening` stays, and the next look takes over the short and evens out
+          // the spot side. To close the short here would leave coins the bot knows nothing of)
+          if (error instanceof BotNoAnswer || isSilentService(error)) throw error;
           // without the spot leg the short would bet on falling prices: it goes again at once
           const back = await this.corePerpOrder(asset, shortFill.size, true, progress).then(() => true, () => false);
           // taken back: nothing is open; else the next look takes the short over and buys the spot leg
@@ -5162,9 +5173,8 @@ export class BotRunner {
   private async corePerpOrder(asset: PerpAsset, size: number, close: boolean, progress: Progress): Promise<{ size: number; avgPx: number }> {
     progress(close ? `${asset.name}-Short verkleinern …` : `${asset.name} shorten …`);
     const answer = await this.coreAction(perpOrderAction([marketOrder(asset, close ? size : -size, CARRY_SLIPPAGE, close)]));
-    const [status] = parseOrderStatuses(answer);
-    if (!status || status.error) throw new BotError(coreErrorText(status?.error ?? 'keine Antwort zur Order'));
-    if (!status.filled || !(status.filled.size > 0)) throw new BotError(`Hyperliquid hat die ${asset.name}-Order nicht ausgeführt (kein Gegenüber innerhalb von 1 %).`);
+    const status = knownOutcome(parseOrderResult(answer));
+    if (!status.filled) throw new BotError(`Hyperliquid hat die ${asset.name}-Order nicht ausgeführt (kein Gegenüber innerhalb von 1 %).`);
     return status.filled;
   }
 
@@ -5176,9 +5186,8 @@ export class BotRunner {
     const reference = pair.price ?? asset.markPx;
     progress(`${token.name} ${isBuy ? 'kaufen' : 'verkaufen'} …`);
     const answer = await this.coreAction(orderAction(SPOT_ASSET_OFFSET + pair.index, isBuy, spotPrice(reference * (isBuy ? 1 + CARRY_SLIPPAGE : 1 - CARRY_SLIPPAGE), token.szDecimals), wireNumber(amount, token.szDecimals)));
-    const result = parseOrderResult(answer);
-    if (result.error) throw new BotError(coreErrorText(result.error));
-    if (!result.filled || !(result.filled.size > 0)) throw new BotError(`HyperCore hat die ${token.name}-Order nicht ausgeführt (kein Gegenüber innerhalb von 1 %).`);
+    const result = knownOutcome(parseOrderResult(answer));
+    if (!result.filled) throw new BotError(`HyperCore hat die ${token.name}-Order nicht ausgeführt (kein Gegenüber innerhalb von 1 %).`);
     return result.filled;
   }
 
@@ -5425,10 +5434,11 @@ export class BotRunner {
           if (error instanceof CoreRefusal) book.perpsOrder = undefined;
           throw error;
         }
-        book.perpsOrder = undefined;
-        const [status] = parseOrderStatuses(answer);
-        if (!status || status.error) throw new BotError(coreErrorText(status?.error ?? 'keine Antwort zur Order'));
-        if (!status.filled || !(status.filled.size > 0)) throw new BotError('Hyperliquid hat die Order nicht ausgeführt (kein Gegenüber innerhalb von 1 %).');
+        const outcome = parseOrderResult(answer);
+        // (an answer that does not say what became of it: the next look takes over what it filled)
+        if (!outcome.lost) book.perpsOrder = undefined;
+        const status = knownOutcome(outcome);
+        if (!status.filled) throw new BotError('Hyperliquid hat die Order nicht ausgeführt (kein Gegenüber innerhalb von 1 %).');
         const filled = Math.sign(size) * status.filled.size;
         const profit = this.bookPerpsFill(bot, state, book, move.coin, filled, status.filled.avgPx, Date.now());
         const left = book.perps![move.coin];

@@ -4,7 +4,7 @@
 // hyperliquid-python-sdk (utils/signing.py: order_request_to_order_wire, order_type_to_wire; exchange.py:
 // update_leverage, bulk_cancel); signed with signL1Action of src/hypercore.ts like the spot orders.
 
-import { floorTo, wireNumber } from './hypercore.ts';
+import { type OrderOutcome, floorTo, orderOutcome, wireNumber } from './hypercore.ts';
 
 /** A perpetual of Hyperliquid's main list: its asset number is its place in the list. */
 export interface PerpAsset {
@@ -291,17 +291,7 @@ export function closedByFills(fills: readonly PerpFill[], coin: string, size: nu
 }
 
 /** What happened to each order of an order action: filled, resting (a stop waits), or the reason it was refused. */
-export function parseOrderStatuses(data: unknown): { filled?: { size: number; avgPx: number; oid?: number }; resting?: { oid?: number }; error?: string }[] {
+export function parseOrderStatuses(data: unknown): OrderOutcome[] {
   const statuses = (data as { statuses?: unknown[] } | undefined)?.statuses;
-  if (!Array.isArray(statuses)) return [{ error: 'keine Antwort zur Order' }];
-  return statuses.map((status) => {
-    if (typeof status === 'string') return status === 'success' ? {} : { error: status };
-    const entry = status as Record<string, unknown>;
-    if (typeof entry?.error === 'string') return { error: entry.error };
-    const filled = entry?.filled as { totalSz?: string; avgPx?: string; oid?: number } | undefined;
-    if (filled) return { filled: { size: Number(filled.totalSz), avgPx: Number(filled.avgPx), oid: filled.oid } };
-    const resting = entry?.resting as { oid?: number } | undefined;
-    if (resting) return { resting: { oid: resting.oid } };
-    return { error: JSON.stringify(status).slice(0, 200) };
-  });
+  return Array.isArray(statuses) ? statuses.map(orderOutcome) : [orderOutcome(undefined)];
 }

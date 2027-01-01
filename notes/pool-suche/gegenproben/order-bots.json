@@ -1,0 +1,17 @@
+[
+[
+"the order is forgotten",
+"if (!outcome.lost) book.perpsOrder = undefined;",
+"book.perpsOrder = undefined;"
+],
+[
+"the short is closed",
+"          if (error instanceof BotNoAnswer || isSilentService(error)) throw error;\n          // without",
+"          // without"
+],
+[
+"lost counts as failure",
+"  if (outcome.lost) throw new BotNoAnswer(",
+"  if (outcome.lost) throw new BotError("
+]
+]

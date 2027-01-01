@@ -1239,7 +1239,8 @@ export class HyperCoreView {
     const holding = () => this.coreHolding(received)?.amount ?? 0;
     const before = holding();
     const answer = await this.exchange(exchangeBody(action, nonce, signature));
-    if (answer === ANSWER_LOST) {
+    const result = answer === ANSWER_LOST ? undefined : parseOrderResult(answer);
+    if (!result || result.lost) {
       // it was taken: the balance tells what it brought
       await this.read(engine.address);
       const got = holding() - before;
@@ -1250,7 +1251,6 @@ export class HyperCoreView {
       this.hooks.toast(`Getauscht: ${title}`);
       return this.bump();
     }
-    const result = parseOrderResult(answer);
     if (result.error) throw new HyperCoreError(coreErrorText(result.error));
     const filled = result.filled;
     if (!filled || !(filled.size > 0)) throw new HyperCoreError('Die Order wurde nicht ausgeführt: nichts getauscht.');

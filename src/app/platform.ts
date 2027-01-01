@@ -203,6 +203,9 @@ const LIMITED = /rate|too many|request limit|quota|usage limit|capacity|compute 
 /** Reads no node is without. */
 const EVERY_NODE_HAS = /"method":"eth_(?:blockNumber|call|getCode|getBalance|getTransactionCount|getBlockByNumber|getTransactionReceipt|gasPrice)"/;
 
+/** Reads whose answer is never "null" (a receipt, a transaction or a block by its number may well not be there). */
+const NEVER_NULL = /"method":"eth_(?:blockNumber|call|chainId|estimateGas|feeHistory|gasPrice|getBalance|getCode|getLogs|getStorageAt|getTransactionCount|maxPriorityFeePerGas)"/;
+
 /**
  * What a reply says about the node instead of answering: its gateway sent a page of its own, or it says in words, often
  * with HTTP 200, that it is limited or has nothing behind it. Undefined: a real answer, also a revert or a refusal of
@@ -235,6 +238,7 @@ function troubleOf(response: HttpResponse, body: string): string | undefined {
   }
   // (also a bare word or number: "Forbidden")
   if (!answer || typeof answer !== 'object' || !('result' in answer || 'error' in answer)) return ok ? 'antwortet ohne Ergebnis' : `antwortet mit HTTP ${response.status}`;
+  if (answer.result == null && (NEVER_NULL.test(body) || (body.includes('"method":"eth_getBlockByNumber"') && body.includes('"latest"')))) return 'antwortet ohne Ergebnis';
   // Unichain's own node, 30.12.2026: "no backend is currently healthy" (HTTP 503) to everything, but HTTP 200 and block 0 here
   if (/^0x0*$/.test(String(answer.result)) && body.includes('"method":"eth_blockNumber"')) return 'ist gestört (nennt keinen Block)';
   const number = (answer.result as { number?: unknown } | null | undefined)?.number;

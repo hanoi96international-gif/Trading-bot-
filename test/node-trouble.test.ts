@@ -173,6 +173,9 @@ test('a node that says with HTTP 200 (or 401, 403) that it is in trouble: the ne
     { body: '"Forbidden"' },
     { body: '5' },
     { body: 'null' },
+    // an answer with a hole where there always is a number
+    { body: '{"jsonrpc":"2.0","id":1,"result":null}' },
+    { body: '{"jsonrpc":"2.0","id":1,"result":null,"error":null}' },
     { body: `{"jsonrpc":"2.0","id":1,"result":"0x${'0'.repeat(5000)}` },
     // dRPC for Ink, 1 January 2027, as long as it had no node for the chain
     { status: 400, body: '{"id":1,"jsonrpc":"2.0","error":{"message":"the method eth_gasPrice does not exist/is not available","code":-32601}}' },
@@ -184,6 +187,20 @@ test('a node that says with HTTP 200 (or 401, 403) that it is in trouble: the ne
     assert.deepEqual(calls, ['a eth_gasPrice', 'b eth_gasPrice', 'b eth_gasPrice'], `${JSON.stringify(trouble).slice(0, 90)}: danach eine Weile nicht mehr gefragt`);
     provider.destroy();
   }
+});
+
+test('a receipt, a transaction or a block by its number that is not there is an answer; the newest block is always there', async () => {
+  const nothing: Reply = { body: '{"jsonrpc":"2.0","id":1,"result":null}' };
+  for (const [method, params] of [['eth_getTransactionReceipt', [`0x${'ab'.repeat(32)}`]], ['eth_getTransactionByHash', [`0x${'ab'.repeat(32)}`]], ['eth_getBlockByNumber', ['0x5', false]]] as [string, unknown[]][]) {
+    const { provider, calls } = pair(() => nothing);
+    assert.equal(await provider.send(method, params), null);
+    assert.deepEqual(calls, [`a ${method}`]);
+    provider.destroy();
+  }
+  const { provider, calls } = pair(() => nothing);
+  await provider.send('eth_getBlockByNumber', ['latest', false]);
+  assert.deepEqual(calls, ['a eth_getBlockByNumber', 'b eth_getBlockByNumber']);
+  provider.destroy();
 });
 
 test('a refusal of the request itself is an answer: no other node is asked', async () => {
