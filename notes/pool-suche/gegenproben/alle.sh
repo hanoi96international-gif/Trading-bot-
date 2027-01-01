@@ -139,4 +139,11 @@ run src/app/platform.ts node-trouble.test.ts antwort-evm.json
 run src/solana/rpc.ts solana-send.test.ts antwort-solana.json
 run src/rebalancer.ts reward-offer.test.ts reward-angebot.json
 run src/prices.ts prices.test.ts staub-markt.json
+run src/app/platform.ts node-trouble.test.ts,multicall.test.ts,lost-nodes.test.ts stoerung-platform.json
+run src/app/relay.ts bridge-off.test.ts stoerung-relay.json
+run src/app/solana-swap.ts bridge-off.test.ts stoerung-solana.json
+run src/app/bridge-ui.ts bridge-off.test.ts stoerung-bridgeui.json
+run src/app/bot-runner.ts bot-runner.test.ts stoerung-runner.json
+run src/rebalancer.ts lost-nodes.test.ts stoerung-rebalancer.json
+run src/app/engine.ts lost-nodes.test.ts stoerung-engine.json
 echo "Ende"

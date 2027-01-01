@@ -1,0 +1,1 @@
+[["V3: halted", "if (this.knownContracts) throw contractNotYet(this.chain.chainName, `den ${this.dex.name}-Position-Manager`);", ""], ["also own contracts of a test", "!this.cfg.testChain && this.cfg.rewardToken === undefined && isOwnManager", "isOwnManager"]]

@@ -95,6 +95,10 @@ Dabei gilt:
   Transaktion, wartet vor jedem Schritt, bis die RPC diesen Block kennt, und nimmt nie eine schon benutzte Nonce.
   Scheitert eine Gas-Schätzung oder Probe-Ausführung nur, weil der Knoten die letzte Freigabe noch nicht kennt, zählt
   das nicht als Fehler: Der Bot prüft am Block seiner letzten Transaktion nach und versucht es Sekunden später neu.
+- **Gestörte Knoten (ab 2.4.1):** Verliert der Anbieter eines Knotens seine Rechner, kann er die Chain vom ersten Tag zeigen: ohne Verträge, ohne
+  Guthaben (Ink am 01.01.2027). Bis 2.4.0 hielt der Bot eine Position dann an: „Auf Ink gibt es unter … keinen Uniswap V3-Position-Manager“. Jetzt
+  fragt die App bei jeder leeren Antwort nach, ob der Knoten überhaupt einen Block nennt, nimmt sonst einen anderen und wartet, bis wieder einer
+  richtig antwortet. Steht bei dir noch „Angehalten“ mit diesem Text: Es geht mit „Fortsetzen“ weiter, das Geld liegt unverändert in der Position.
 - **Enge Ranges:** Die Mindestbeträge beim Anlegen, Einzahlen und Abziehen hingen bisher an den Beträgen. In einer
   Range von ±1 % ändert aber schon 0,01 % Preisbewegung den Anteil eines Tokens um 1 %. So scheiterte das Anlegen
   oft mit „Price slippage check“. Jetzt scheitert es nur, wenn sich der **Preis** um mehr als die Slippage bewegt.

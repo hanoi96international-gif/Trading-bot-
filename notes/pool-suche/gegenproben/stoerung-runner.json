@@ -1,0 +1,1 @@
+[["switcher asks the way without", "        await this.hooks.bridge!.checkCalm(fromChain, toChain);\n", ""], ["switcher sends without", "          await bridge.checkCalm(fromChain, toChain);\n", ""], ["portfolio sends without", "      await bridge.checkCalm(from.chainId, toChain);\n", ""]]

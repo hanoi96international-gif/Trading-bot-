@@ -210,7 +210,7 @@ function world(options: Played = {}) {
     }
     return { status: 400, body: JSON.stringify({ error: 'No routes found' }) };
   };
-  const relay = { rawQuote: async () => Promise.reject(down('relay') ? new Error('Relay ist gerade nicht erreichbar (timeout).', { cause: new NoConnectionError('timeout') }) : new Error('kein Weg')) };
+  const relay = { rawQuote: async () => Promise.reject(down('relay') ? new Error('Relay ist gerade nicht erreichbar (timeout).', { cause: new NoConnectionError('timeout') }) : new Error('kein Weg')), trouble: async () => undefined };
   const trader = new SolanaTrader(wallet as never, requester as never, relay as never, 1);
   const holding = { mint: USDC_MINT, symbol: 'USDC', decimals: 6, amount: usdcBefore, uiAmount: 250, accounts: [], verified: true };
   return { trader, holding, seen, amount, out };

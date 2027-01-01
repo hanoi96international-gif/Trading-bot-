@@ -6,8 +6,10 @@ import test from 'node:test';
 import { Bridge, BridgeError, type BridgeInput } from '../src/app/bridge.ts';
 import { BridgeView } from '../src/app/bridge-ui.ts';
 import { NATIVE, RelayClient, ownOff, parseChains } from '../src/app/relay.ts';
+import { SolanaTrader } from '../src/app/solana-swap.ts';
 import type { WalletHome } from '../src/app/wallet-home.ts';
 import { isSilentService } from '../src/no-connection.ts';
+import { NATIVE_SOL, TOKEN_PROGRAM, USDC_MINT } from '../src/solana/programs.ts';
 import { type TinyElement, tiny, useTinyDom } from './helpers/tiny-dom.ts';
 
 useTinyDom();
@@ -50,7 +52,7 @@ test('the chains Relay has off are known as off; those of the app are named, the
 test('a bot sends nothing while many chains are off, and never to or from one that is; that is no failure of it', async () => {
   const silent = (text: RegExp) => (error: unknown) => isSilentService(error) && text.test((error as Error).message);
   const many = relay(() => REAL).client;
-  await assert.rejects(many.checkCalm('10', '57073'), silent(/^Relay hat gerade 7 Chains abgeschaltet \(.*Base.*\): .* so lange nichts über Relay\.$/));
+  await assert.rejects(many.checkCalm('10', '57073'), silent(/^Relay hat gerade 7 Chains abgeschaltet \(.*Base.*\): .* so lange nichts von selbst über Relay\.$/));
   const one = relay(() => withOff(8453, 33003)).client;
   await one.checkCalm('10', '57073');
   for (const [from, to] of [['8453', '10'], ['10', '8453']] as const) await assert.rejects(one.checkCalm(from, to), silent(/^Relay hat Base gerade abgeschaltet\.$/));
@@ -93,6 +95,24 @@ test('while chains are off the list is asked for every five minutes, else every 
 });
 const settleNow = () => new Promise((resolve) => setImmediate(resolve));
 
+test('a swap on Solana, by hand or by a bot, does not go over Relay either while it has many chains off; the other sources stay', async () => {
+  const quote = readFileSync(new URL('./fixtures/relay-quote-solana.json', import.meta.url), 'utf8');
+  const user = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM'; // (the one Relay made this quote for)
+  const trader = (chains: () => { status: number; body: string }) => {
+    const client = new RelayClient(async ({ url }) => (new URL(url).pathname === '/chains' ? chains() : { status: 200, body: quote }), () => undefined);
+    const wallet = { address: user, tokens: { info: async () => new Map() }, rpc: { mintInfo: async () => ({ program: TOKEN_PROGRAM, decimals: 6 }) } };
+    return new SolanaTrader(wallet as never, (async () => ({ status: 400, body: '{"error":"No routes found"}' })) as never, client as never, 1);
+  };
+  const sol = { mint: NATIVE_SOL, symbol: 'SOL', decimals: 9, amount: 10n ** 12n, uiAmount: 1000, accounts: [], verified: true };
+  const plan = (chains: () => { status: number; body: string }) => trader(chains).prepare(sol as never, USDC_MINT, 10n ** 9n, 50);
+  const list = (chains: unknown) => () => ({ status: 200, body: JSON.stringify(chains) });
+  assert.deepEqual((await plan(list(withOff()))).quotes.map((each) => each.source), ['relay']);
+  // (one chain off far from Solana is no reason, nor a list that does not come)
+  assert.deepEqual((await plan(list(withOff(8453)))).quotes.map((each) => each.source), ['relay']);
+  assert.deepEqual((await plan(() => ({ status: 503, body: '' }))).quotes.map((each) => each.source), ['relay']);
+  await assert.rejects(plan(list(withOff(1, 8453, 42161))), (error) => isSilentService(error) && /Relay hat gerade 3 Chains abgeschaltet/.test((error as Error).message));
+});
+
 // ------------------------------------------------------------------ the page
 
 function page(chains: () => unknown) {
@@ -113,13 +133,13 @@ function page(chains: () => unknown) {
     keyProblem: () => undefined,
   } as never);
   const cards = (): TinyElement[] => view.page().filter(Boolean).map(tiny);
-  return { view, asked, toasts, opened, cards, drawn: () => drawn };
+  return { view, client, asked, toasts, opened, cards, drawn: () => drawn };
 }
 const options = (select: TinyElement) => select.all('option').map((option) => `${plain(option.textContent)}${option.disabled || 'disabled' in option.attributes ? ' -' : ''}`);
 
 test('the page says which chains are off and why, and shows them at the end of both lists, not to be chosen', async () => {
   let list: unknown = REAL;
-  const { view, cards, toasts, drawn } = page(() => list);
+  const { view, cards, toasts, drawn, asked, client } = page(() => list);
   cards();
   await settle();
   const note = cards().find((card) => card.classList.contains('relay-off'))!;
@@ -140,6 +160,13 @@ test('the page says which chains are off and why, and shows them at the end of b
   tiny(note.all('button').find((button) => button.textContent === 'Jetzt nachsehen')!).fire('click');
   await settle();
   assert.deepEqual([toasts.pop(), drawn()], ['Bei Relay sind noch 7 Chains aus.', before]);
+  // tapped while the page reads the list on its own: one question, and one answer, however often
+  const before2 = asked('/chains');
+  client.forgetChains();
+  void (view as unknown as { loadChains(force: boolean, quiet: boolean): Promise<void> }).loadChains(true, true);
+  for (let i = 0; i < 3; i++) note.all('button')[0]!.fire('click');
+  await settle();
+  assert.deepEqual([toasts.splice(0), asked('/chains') - before2], [['Bei Relay sind noch 7 Chains aus.'], 1]);
   list = withOff();
   note.all('button')[0]!.fire('click');
   await settle();
@@ -148,7 +175,6 @@ test('the page says which chains are off and why, and shows them at the end of b
   assert.ok(!cards().some((card) => card.classList.contains('relay-off')));
   const back = options(cards().find((card) => card.classList.contains('bridge-card'))!.all('[aria-label=Von Chain]')[0]!);
   assert.ok(back.includes('Base') && !back.some((name) => name.endsWith('-')));
-  void view;
 });
 
 test('one chain off is told without an alarm; with all of them off there is no form, only the reason', async () => {

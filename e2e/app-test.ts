@@ -4820,7 +4820,7 @@ console.log('\n=== Bridge (Relay, gespielt) ===');
     await note.scrollIntoViewIfNeeded();
     await shot('27a-bridge-relay-aus');
     await note.getByRole('button', { name: 'Jetzt nachsehen' }).click();
-    await until('noch aus', async () => /Bei Relay sind noch \d+ Chains aus/.test((await text()).replace(/\s+/g, ' ')), 10);
+    await until('noch aus', async () => /Bei Relay sind noch 3 Chains aus/.test((await page.locator('.toasts').innerText()).replace(/\s+/g, ' ')), 10);
     relayOff.clear();
     await note.getByRole('button', { name: 'Jetzt nachsehen' }).click();
     await until('alle Chains wieder an', async () => (await note.count()) === 0 && (await fromChain.locator('option[value="8453"]:not([disabled])').count()) === 1, 10);

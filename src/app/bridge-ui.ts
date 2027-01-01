@@ -122,7 +122,9 @@ export class BridgeView {
   private chains?: RelayChain[];
   private chainsError?: string;
   private chainsFailedAt = -Infinity;
-  private chainsLoading = false;
+  /** The list of chains on its way, and whether the user waits for it ("Jetzt nachsehen"). */
+  private reading?: Promise<void>;
+  private looking = false;
   /** Relay's token list per chain. */
   private readonly tokens = new Map<string, RelayToken[]>();
   private readonly tokensLoading = new Set<string>();
@@ -196,9 +198,15 @@ export class BridgeView {
 
   /** Asked for by hand: are the chains back? Says so either way. */
   private async lookAgain(): Promise<void> {
-    if (this.chainsLoading) return;
-    this.hooks.bridge.relay.forgetChains();
-    await this.loadChains(true, true);
+    if (this.looking) return;
+    this.looking = true;
+    // (a list that is on its way already is as new as one asked for now: wait for it, and still say what it brought)
+    if (!this.reading) {
+      this.hooks.bridge.relay.forgetChains();
+      void this.loadChains(true, true);
+    }
+    await this.reading;
+    this.looking = false;
     const off = ownOff(this.chains ?? []).length;
     this.hooks.toast(this.chainsError ?? (off ? `Bei Relay ${off === 1 ? 'ist noch eine Chain' : `sind noch ${off} Chains`} aus.` : 'Bei Relay sind alle Chains wieder an.'), this.chainsError !== undefined);
   }
@@ -227,10 +235,9 @@ export class BridgeView {
   }
 
   private async loadChains(force = false, quiet = false): Promise<void> {
-    if (this.chainsLoading || (this.chainsError && !force)) return;
-    this.chainsLoading = true;
+    if (this.reading || (this.chainsError && !force)) return;
     if (!quiet) this.chainsError = undefined;
-    await this.hooks.bridge.relay
+    this.reading = this.hooks.bridge.relay
       .chains()
       .then((chains) => {
         const open = (list: readonly RelayChain[] = []) => list.map((chain) => `${chain.id}${chain.off ? '-' : chain.depositEnabled ? '' : '<'}`).join();
@@ -247,9 +254,10 @@ export class BridgeView {
         return !this.chains;
       })
       .then((changed) => {
-        this.chainsLoading = false;
+        this.reading = undefined;
         if (changed) this.bump();
       });
+    await this.reading;
   }
 
   /** The app can send from this chain: a network of the app, or Solana with the app's Solana wallet. */

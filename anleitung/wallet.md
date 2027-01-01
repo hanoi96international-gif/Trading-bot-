@@ -247,6 +247,11 @@ Auswahl.
   die App das Angebot ohne ihn, solange Relay das zulässt, und der Reiter „Bridge“ zeigt einen Hinweis. Mit Schlüssel
   ging bis 1.65.0 die Bridge von Solana aus nicht, und die Gebühren fehlten im Angebot; beides geht jetzt. Auch der
   Tausch auf Solana fragt Relay mit dem Schlüssel.
+- **Wenn Relay Chains abschaltet (ab 2.4.1):** Relay kann einzelne Chains jederzeit aus- und wieder einschalten, am 01.01.2027 waren es nach einem
+  Angriff auf Relay selbst zuerst alle. Die App kann das nicht ändern, sagt es jetzt aber: Oben steht, welche Chains gerade aus sind, und in der
+  Auswahl stehen sie ausgegraut am Ende („Base (bei Relay gerade aus)“); bis 2.4.0 fehlten sie ohne ein Wort. Dein Guthaben auf diesen Chains ist
+  davon nicht betroffen. Solange etwas aus ist, fragt die App alle fünf Minuten nach, mit „Jetzt nachsehen“ sofort. „Seite von Relay“ öffnet
+  deren Störungsmeldungen. Sind drei oder mehr Chains der App aus, schicken auch die Bots nichts über Relay und warten, ohne das als Fehler zu zählen; Tausche auf Solana gehen dann nur über die anderen Quellen.
 
 ## HyperCore: Token in der Wallet, Bridge, Perps-Konto, Tauschen, große Blöcke (ab 1.27.0)
 

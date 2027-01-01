@@ -29,12 +29,12 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (01.01.2027, released ist 2.4.0)
+## Stand und offene Punkte (01.01.2027, released ist 2.4.1)
 
-### Übergabe (01.01.2027, zweiundsechzigster Stand): hier anfangen
+### Übergabe (01.01.2027, dreiundsechzigster Stand): hier anfangen
 
 **Zuerst nach neueren Branches sehen** (`git fetch origin; git for-each-ref --sort=-committerdate refs/remotes | head`): Eine neue Session beginnt bei `main`, die neueste Übergabe liegt oft auf einem Branch. Am 31.12.2026 übersah ich das und merkte es erst vor dem Release; der Nutzer fand es zu Recht „ärgerlich“.
-**Stand:** Auf `main` ist 2.4.0 (versionCode 114): Byreal und PancakeSwap auf Solana, schnelleres erstes Tausch-Angebot; davor 2.3.4 (Tempo von „Finden“) und 2.3.3 (die vier Aufträge vom 30.12.2026). Was offen ist, steht in `notes/offene-punkte.md`.
+**Stand:** Auf `main` ist 2.4.1 (versionCode 115): gestörte Knoten halten keine Position mehr an, die Bridge nennt Chains, die Relay abgeschaltet hat; davor 2.4.0 (Byreal und PancakeSwap auf Solana), 2.3.4 (Tempo von „Finden“) und 2.3.3 (die vier Aufträge vom 30.12.2026). Was offen ist, steht in `notes/offene-punkte.md`.
 Auftrag des Nutzers (01.01.2027): „Weiter mit Übergabe vom 01.01.27 / Alles offenen abschließend fixen und dann released“, erledigt. „Alles was nicht übernommen wird löschen“ (fünf alte Branches, siehe „Releases und Branches“): aus der Cloud abgelehnt.
 - **Aus der letzten Runde (01.01.2027):** Ein Häkchen einer Probe an einer Kopie hieß bei einigen neuen DEXen nur „nichts angelegt, also nichts gescheitert“. Jede Probe muss sagen, was sie getan hat; `fork:anlegen` scheitert jetzt, wenn ein genannter DEX keine Position bekam.
   Proben müssen nah am Markt bleiben: Über 2 % daneben wartet der Bot zu Recht, das sieht dann aus wie ein Hänger. In dünnen Pools den Kurs in kleinen Schritten schieben und hin und zurück gleich viel tauschen.
@@ -103,7 +103,7 @@ Zeilen der Steuertabelle, Zahl der Bots). Vor jeder Vermutung messen: Drei Fehls
 **Nicht fragen:** nach dem Relay-Schlüssel für die Cloud-Umgebung (der Nutzer hat das Formular abgelehnt).
 **Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).
 
-**Release-Weg, der sich bewährt hat (1.57.0 bis 2.4.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
+**Release-Weg, der sich bewährt hat (1.57.0 bis 2.4.1):** Code committen, `git worktree add --detach <ordner> <commit>`,
 dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `metadex-slipstream-public`,
 `pancake-artefakte`, `pancake-v3-contracts`, `uniswap-v4-artefakte`, `solana-artefakte`, `algebra-artefakte`), `android/local.properties` und
 `android/keystore.properties` als Kopie. Dann `npm run build:web`, `test:app` (eigener `E2E_PORT`, knapp 12 min),
@@ -111,7 +111,7 @@ dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `meta
 die Symlinks), Vorfahren-Prüfung, Push auf Branch und `main`. Während ein App-Test läuft, in dessen Ordner kein
 `build:web`, auch nicht über Gradle (das baut die Seite selbst neu). Ketten-Tests und App-Test laufen gut nebeneinander.
 
-**Umgebung der letzten Session (01.01.2027 mittags):** `env_01PqbSQQu9g4NWyDkwmrhwnh`; zu den freien Hosts unten kamen mit dem Einverständnis des Nutzers `sol-explorer.pancakeswap.com`, `pancakeswap.finance`, `pancake.xyz` und `api.mainnet-beta.solana.com`. `api.byreal.io` und `www.byreal.io` sind auch frei, weisen die Cloud aber selbst ab.
+**Umgebung der letzten Session (01.01.2027 abends):** `env_01PqbSQQu9g4NWyDkwmrhwnh`; zu den freien Hosts unten kamen mit dem Einverständnis des Nutzers `sol-explorer.pancakeswap.com`, `pancakeswap.finance`, `pancake.xyz`, `api.mainnet-beta.solana.com`, `status.relay.link`, `ink.drpc.org`, `bsc.drpc.org`, `polygon.drpc.org` und Arcs Knoten (`rpc.quicknode`, `rpc.blockdaemon`, `rpc.drpc`, je `.mainnet.arc.io`). `api.byreal.io` und `www.byreal.io` sind auch frei, weisen die Cloud aber selbst ab.
 **Umgebung (01.01.2027, mit `get_environment` nachgesehen):** Jede Session kann in einer anderen laufen, auch am selben Tag: am Anfang nachsehen, statt dieser Liste zu glauben. Diese hier war `env_013qUU7gmuiNfVY6Vp3pkHne`, „Trading-bot-“, mit dem Repo verknüpft. **Dort gesperrt** sind api.jup.ag, api.gopluslabs.io, api.paraswap.io (Velora), `dlmm.datapi.meteora.ag`, `token-icons.llamao.fi`, `sourcify.dev`,
 die privaten Knoten (rpc.mevblocker.io, rpc.flashbots.net, rpc.48.club, bscrpc.pancakeswap.finance), api.routescan.io, ipfs.filebase.io, arweave.net und die eigene Web-App. Die folgende Liste galt für die der anderen Session:
 **Umgebung (31.12.2026, 16 Uhr UTC, mit `get_environment` nachgesehen):** Es gibt `env_01PqbSQQu9g4NWyDkwmrhwnh`, „Trading-bot-“, persönlich, mit dem Repo verknüpft (die andere, `env_017U…`, ist weg), und die leere „Default“. Umgebungen kamen und gingen am selben Tag: am Anfang nachsehen, welche es ist, statt dieser Liste zu glauben.
@@ -119,6 +119,16 @@ Das Setup-Skript legt die Werkzeuge nach `/opt/conan-tools`, dazu `npm ci`, `and
 **Frei:** DexScreener, GeckoTerminal, CoinGecko, Orca, Raydium, Meteora (`dlmm.datapi.meteora.ag`; `dlmm-api` gibt es nicht mehr, 404), Jupiter (`api.jup.ag`: ohne Schlüssel 5 Anfragen je 10 Sekunden, `lite-api.jup.ag`), GoPlus, KyberSwap, Velora, Merkl, DefiLlama (`yields.llama.fi`, `api.llama.fi`), Relay, Hyperliquid, `app.rwa.xyz`, `sourcify.dev`, die Knoten aller 14 Chains und von Solana, die privaten (`rpc.mevblocker.io`, `rpc.flashbots.net`, `rpc.48.club`, `bscrpc.pancakeswap.finance`), die Logos (`icons.llamao.fi`, `token-icons.llamao.fi`, CoinGecko) und die eigene Web-App.
 **Gesperrt:** `api.routescan.io`, `ipfs.filebase.io`, `arweave.net` (Bilder der NFTs), `xstocks.com`, `drpc.org` außer Base und Ethereum, `polygon-rpc.com`. Freigeben mit `update_environment` (der Nutzer bestätigt). `defillama.com` weist Skripte ab (403): nicht umgehen.
 Node-`fetch` braucht `NODE_USE_ENV_PROXY=1`, gegen anvil und in `e2e:solana` dazu `NO_PROXY=127.0.0.1,localhost`. Der **Keystore** liegt nirgends in der Cloud: Für ein Release braucht jede Session ihn wieder vom Nutzer.
+
+### 2.4.1 (released 01.01.2027, Branch `claude/nifty-lovelace-vqaopp`, versionCode 115): gestörte Knoten, abgeschaltete Chains der Bridge
+
+Meldungen des Nutzers: ein Foto („Angehalten: Auf Ink gibt es unter … keinen Uniswap V3-Position-Manager. Stimmt die RPC-URL?“) und „Bei Bridge sind base ink etc. Weg“. Beides lag an fremden Diensten, und beide Male sagte die App es falsch oder gar nicht. Aufbau in `notes/entwickler.md` („Neu in 2.4.1“). Was nicht im Code steht:
+- **Eine leere Antwort ist auch nur eine Behauptung.** Inks Gateway ohne Knoten las die Chain am Block 0: kein Vertrag, kein Guthaben, kein Fehler. „0x“ galt seit jeher als endgültig. Gefunden, weil der Knoten beim Nachsehen noch gestört war: **bei so einer Meldung sofort selbst fragen** (`curl`), eine Stunde später ging er wieder.
+- **Ersatz-Knoten sterben still,** solange der erste antwortet: Der von Ink war abgeschaltet, mit HTTP 403. Vor jedem Release `NODE_USE_ENV_PROXY=1 npx tsx notes/tempo/knoten-pruefen.ts` (alle Knoten der App, unter einer Minute). `1rpc.io` weist die Cloud oft nur wegen ihres Limits ab.
+- **Was ein Dienst weglässt, fällt niemandem auf, bis es fehlt.** Die App warf abgeschaltete Chains beim Lesen heraus und las die Liste danach bis zum Neustart nicht mehr. Wer etwas aus einer fremden Liste streicht, das der Nutzer kennt, sagt warum.
+- **Nach einem Vorfall bei einem Dienst zuerst dessen eigene Statusseite lesen** (`status.relay.link/api/v2/incidents.json`): Dort stand, dass niemand Freigaben widerrufen muss; die Zeitungen schrieben zum Teil das Gegenteil. Die App selbst gibt Relay ohnehin nur den genauen Betrag frei.
+- **Eine frische Test-Chain steht am Block 0** und gilt jetzt zu Recht als gestört: In neuen Tests erst einen Block machen (`anvil_mine`). Nachgespielte Knoten müssen `eth_blockNumber` und die Blockzeit (`0x0f28c97d`) beantworten, sonst gilt ihre leere Antwort nicht.
+- **Geprüft am 01.01.2027:** (läuft, wird vor dem Release eingetragen)
 
 ### 2.4.0 (released 01.01.2027, Branch `claude/nifty-lovelace-vqaopp`, versionCode 114): Byreal und PancakeSwap auf Solana, erstes Angebot in einer halben Sekunde
 

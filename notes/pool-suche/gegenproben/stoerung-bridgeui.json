@@ -1,0 +1,57 @@
+[
+[
+"no card",
+"return [this.offCard(), this.keyNotice",
+"return [null, this.keyNotice"
+],
+[
+"form without chains",
+"const form = this.fromChains().length ?",
+"const form = true ?"
+],
+[
+"off ones can be chosen",
+"disabled: true, selected: chain.id === value",
+"selected: chain.id === value"
+],
+[
+"off ones to send from: all",
+"!sending || this.canSend(chain.id)",
+"true"
+],
+[
+"off ones among the good",
+"this.ordered((this.chains ?? []).filter((chain) => !chain.off))",
+"this.ordered(this.chains ?? [])"
+],
+[
+"drawn each time",
+"return !same;",
+"return true;"
+],
+[
+"never drawn",
+"if (changed) this.bump();",
+""
+],
+[
+"warning also for one",
+"off.length >= MANY_OFF\n",
+"off.length >= 1\n"
+],
+[
+"asked by hand: old list",
+"      this.hooks.bridge.relay.forgetChains();\n",
+""
+],
+[
+"silent while it reads",
+"    if (this.looking) return;\n",
+"    if (this.looking || this.reading) return;\n"
+],
+[
+"an answer for each tap",
+"    this.looking = true;\n",
+""
+]
+]

@@ -223,11 +223,17 @@ export class RelayClient {
 
   /** Before a bot sends money on its own: throws (as for a service that does not answer) while Relay has trouble. */
   async checkCalm(fromChainId: string, toChainId: string): Promise<void> {
+    const trouble = await this.trouble(fromChainId, toChainId);
+    if (trouble) throw trouble;
+  }
+
+  /** What speaks against sending over Relay now: one of the chains, or many of the app's, switched off. */
+  async trouble(fromChainId: string, toChainId: string): Promise<RelayError | undefined> {
     const off = ownOff(await this.chains());
     const names = off.map((chain) => ownLabel(chain.id)).join(', ');
-    if (off.length >= MANY_OFF) throw new RelayError(`Relay hat gerade ${off.length} Chains abgeschaltet (${names}): Dort ist wohl etwas passiert, deshalb schickt der Bot so lange nichts über Relay.`, silentCause('abgeschaltet'));
+    if (off.length >= MANY_OFF) return new RelayError(`Relay hat gerade ${off.length} Chains abgeschaltet (${names}): Dort ist wohl etwas passiert, deshalb geht so lange nichts von selbst über Relay.`, silentCause('abgeschaltet'));
     const hit = off.find((chain) => chain.id === fromChainId || chain.id === toChainId);
-    if (hit) throw new RelayError(`Relay hat ${ownLabel(hit.id)} gerade abgeschaltet.`, silentCause('abgeschaltet'));
+    return hit && new RelayError(`Relay hat ${ownLabel(hit.id)} gerade abgeschaltet.`, silentCause('abgeschaltet'));
   }
 
   /** Tokens on a chain: Relay's list, or those matching a name, symbol or address. */

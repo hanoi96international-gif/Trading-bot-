@@ -34,6 +34,7 @@ import {
 } from '../solana/tx.ts';
 import { sleep } from '../timers.ts';
 import { NoConnectionError, busyCause, isSilentService } from '../no-connection.ts';
+import { SOLANA_RELAY_ID } from '../chains.ts';
 import { reasonOf } from '../readable.ts';
 import { isSilence, silence } from './chain-error.ts';
 import type { Requester } from './relay.ts';
@@ -343,7 +344,10 @@ export class SolanaTrader {
       amount: amount.toString(),
       slippageTolerance: String(slippageBps),
     };
-    const json = await this.relay.rawQuote(body);
+    // (the other sources are there: none of the app's swaps on Solana, by hand or by a bot, goes over Relay while it has
+    // trouble on other chains. A list that cannot be read says nothing about that)
+    const [json, trouble] = await Promise.all([this.relay.rawQuote(body), this.relay.trouble(SOLANA_RELAY_ID, SOLANA_RELAY_ID).catch(() => undefined)]);
+    if (trouble) throw trouble;
     const parsed = parseRelaySolanaQuote(json, this.wallet.address);
     return { source: 'relay', outAmount: parsed.outAmount, minOut: parsed.minOut, route: 'Relay', data: parsed };
   }

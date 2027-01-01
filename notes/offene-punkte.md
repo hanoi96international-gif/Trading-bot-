@@ -1,9 +1,16 @@
-# Offene Punkte (Stand 01.01.2027, released ist 2.4.0)
+# Offene Punkte (Stand 01.01.2027, released ist 2.4.1)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 ## 0. Aufträge des Nutzers, die gerade laufen
+
+**Foto „Angehalten: Auf Ink gibt es … keinen Uniswap V3-Position-Manager“** und **„Bei Bridge sind base ink etc. Weg“** (Nutzer, 01.01.2027), beides released mit 2.4.1:
+- [x] Ink: Der Knoten zeigte die Chain am Block 0. Eine leere Antwort zählt jetzt nur noch von einem Knoten, der einen Block nennt; ein Vertrag, den die App selbst nennt, hält nie mehr eine Position an.
+- [x] Inks Ersatz-Knoten war abgeschaltet (niemandem fiel es auf, weil der erste immer ging): ersetzt, ebenso bei Polygon; Arc hat jetzt drei.
+- [x] Bridge: Relay hatte nach einem Angriff auf sich selbst alle Chains abgeschaltet und schaltet sie nach und nach wieder ein. Die App nennt sie jetzt mit Namen und fragt von selbst nach.
+- [ ] **Robinhood Chain hat weiter nur einen Knoten.** Geprüft und verworfen: thirdweb (weist fast jede Anfrage ab). dRPC und PublicNode bieten die Chain nicht an.
+- [ ] Idee, nicht gebaut: ein zweiter Anbieter für die Bridge. Fällt Relay aus, geht heute gar nichts.
 
 **„Wenn ich von empfohlen auf apr 24hr Wechsel oder so macht er das nicht oder dauert ewig / Pools mit apr laden dauert auch ewig“** (Nutzer, 01.01.2027), released mit 2.3.4:
 - [x] Die Reihenfolge wechselt nach 0,1 s, die APR je Range steht nach 3 bis 10 statt nach 20 bis 35 Sekunden (`notes/tempo/README.md`).

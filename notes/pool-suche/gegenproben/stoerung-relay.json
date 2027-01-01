@@ -1,0 +1,47 @@
+[
+[
+"off chains left out",
+"if (typeof entry?.id !== 'number') continue;",
+"if (typeof entry?.id !== 'number' || entry.disabled === true) continue;"
+],
+[
+"off may still send",
+"depositEnabled: entry.depositEnabled !== false && entry.disabled !== true,",
+"depositEnabled: entry.depositEnabled !== false || entry.disabled === true,"
+],
+[
+"off list kept long",
+"if (ownOff(all).length) list.ttlMs = OFF_TTL_MS;",
+""
+],
+[
+"many off is calm",
+"if (off.length >= MANY_OFF) return",
+"if (off.length >= 99) return"
+],
+[
+"one of both off is calm",
+"return hit && new RelayError",
+"return undefined && new RelayError"
+],
+[
+"CHAIN_DISABLED is a failure",
+"...(off ? silentCause('abgeschaltet') : busyCause(status))",
+"...busyCause(status)"
+],
+[
+"CHAIN_DISABLED keeps the list",
+"if (off) this.forgetChains();",
+""
+],
+[
+"CHAIN_DISABLED in English",
+"if (/CHAIN_DISABLED|chain disabled/i.test(code + message)) return",
+"if (false) return"
+],
+[
+"foreign chains count as own",
+"chain.off && (chainInfo(chain.id) !== undefined || chain.id === SOLANA_CHAIN_ID)",
+"chain.off"
+]
+]
