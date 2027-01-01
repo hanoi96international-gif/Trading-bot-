@@ -3096,6 +3096,13 @@ test('bot runner: the pool switcher moves a position to another chain with Relay
   world.ended = [{ id: 'pos-uniswap-v3-8453-7', endedAt: now, paid: PAID }];
   world.balances.set(USDC.toLowerCase(), parseUnits('2500', 6));
   now += 20_000;
+  // (Relay has switched a chain off in between: nothing goes out, the money waits in the wallet)
+  world.relayTrouble = unanswered('Relay hat Arbitrum gerade abgeschaltet.');
+  await world.runner.run();
+  assert.equal(world.bridged.length, 0);
+  assert.match(state.note ?? '', /nach Arbitrum ging nicht .*Relay hat Arbitrum gerade abgeschaltet/);
+  world.relayTrouble = undefined;
+  now = state.nextAt!;
   await world.runner.run();
   assert.equal(state.move?.phase, 'bridge');
   assert.deepEqual(world.bridged.map((input) => [input.from.address, input.to.address, input.amount]), [[WETH, ARB_WETH, '0.5']]);

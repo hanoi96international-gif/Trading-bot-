@@ -35,14 +35,14 @@ function lost(names: () => string) {
   };
 }
 
-function engineWith(names: () => string) {
+function engineWith(names: () => string, contracts: typeof DEFAULT_CONTRACTS = DEFAULT_CONTRACTS) {
   const settings = defaultSettings();
   settings.slots.push({ ...newSlot(INK, '7', 'uniswap-v3'), mode: 'automatisch' });
   const notes: string[] = [];
   const engine = new Engine(KEY, {
     platform: { storage: memoryStorage(), post: lost(names), notify: (title: string, text: string) => notes.push(`${title} ${text}`) },
     settings,
-    contracts: DEFAULT_CONTRACTS,
+    contracts,
     log: new LogBuffer(memoryStorage() as never),
     sending: () => false,
   } as never);
@@ -67,6 +67,13 @@ test('a position is not halted by a node that reads at block 0, also if it names
     assert.deepEqual([found, failed.includes('Ink')], [[], true]);
     await engine.stop();
   }
+});
+
+test('on a test chain with contracts of its own a missing one is a wrong setting, as before: the position is halted', async () => {
+  const { engine } = engineWith(() => '0x3e4c764', { ...DEFAULT_CONTRACTS, rewardToken: MULTICALL3 });
+  await engine.refreshAll();
+  assert.match(engine.status().slots[0]!.error ?? '', /^Auf Ink gibt es unter 0x\w+ keinen Uniswap V3-Position-Manager\. Stimmt die RPC-URL\?$/);
+  await engine.stop();
 });
 
 test('the contracts the app names itself are there, whatever a node says; for others the answer counts', async () => {

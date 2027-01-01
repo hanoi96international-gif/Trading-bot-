@@ -145,6 +145,13 @@ test('a phone whose clock is half a year ahead: the chain counts, asked about on
   assert.equal(await read(), 'a');
   assert.deepEqual(calls, ['a eth_call']);
   provider.destroy();
+  // also while nobody else can confirm it: no second and third request with every read
+  const lonely = clocks({ [A]: 180 * 86_400, [B]: 'silent' });
+  await lonely.read();
+  lonely.calls.length = 0;
+  await lonely.read();
+  assert.deepEqual(lonely.calls, ['a eth_call']);
+  lonely.provider.destroy();
 });
 
 test('a node that says with HTTP 200 (or 401, 403) that it is in trouble: the next one is asked', async () => {

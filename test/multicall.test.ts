@@ -135,6 +135,21 @@ test('no Multicall3 on the chain: the reads go out alone, from then on without t
   provider.destroy();
 });
 
+test('no Multicall3, perhaps only for a node in trouble: asked again after ten minutes', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const options = { multicall: false };
+  const { provider, requests, balance } = chain(options);
+  await Promise.all([balance(A), balance(C)]);
+  options.multicall = true;
+  for (const [minutes, asked] of [[9, [A, A]], [2, ['multicall']]] as const) {
+    requests.length = 0;
+    t.mock.timers.tick(minutes * 60_000);
+    await Promise.all([balance(A), balance(A)]);
+    assert.deepEqual(requests.map((r) => r.to), asked, `nach weiteren ${minutes} Minuten`);
+  }
+  provider.destroy();
+});
+
 test('no answer for the batch: every read fails with the network error, nothing is asked twice per read', async () => {
   const { provider, balance } = chain({ fail: true });
   const results = await Promise.allSettled([balance(A), balance(B)]);

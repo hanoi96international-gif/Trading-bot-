@@ -153,6 +153,8 @@ await hyperProvider.send('anvil_setCode', [
   '0xcA11bde05977b3631167028862bE2a173976CA11',
   MULTICALL3_CODE,
 ]);
+// (no real chain is at block 0: the app takes a node that says so for one that has lost its chain)
+await hyperProvider.send('anvil_mine', ['0x1']);
 const HYPEREVM_RPCS = ['https://rpc.hyperliquid.xyz/evm', 'https://rpc.hypurrscan.io'];
 const BASE_RPCS = [chainInfo('8453')!.rpcUrl, ...(chainInfo('8453')!.fallbackRpcUrls ?? [])];
 
