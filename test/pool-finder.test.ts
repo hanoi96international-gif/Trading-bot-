@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { PoolFinder } from '../src/app/pool-finder.ts';
+import type { PoolListing } from '../src/app/pool-listing.ts';
+import type { FinderPool, GaugeAprs } from '../src/pools.ts';
 import type { AppPlatform, ApiRequest } from '../src/app/device.ts';
 import { DexPages } from '../src/app/dex-pages.ts';
 
@@ -117,4 +119,111 @@ test('pool finder: started without a network it reads the lists again by itself'
   const count = asked.length;
   await new Promise((resolve) => setTimeout(resolve, 80));
   assert.equal(asked.length, count);
+});
+
+const AERO_POOLS = [1, 2, 3].map((n) => `0x${String(n).repeat(40)}`);
+/** An Aero pool of Base as the directory names it, or (with its gauge) as the app reads it from the chain. */
+const aero = (address: string, rewards?: number): FinderPool => ({
+  id: `8453:${address}`,
+  chain: 'Base',
+  chainId: '8453',
+  address,
+  project: 'aero-slipstream',
+  dex: 'Aerodrome',
+  pair: 'WETH/USDC',
+  tokens: ['0x4200000000000000000000000000000000000006', '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'],
+  categories: ['crypto'],
+  kind: 'ETH/Stable',
+  tvlUsd: 1_000_000,
+  apy: 20,
+  apyBase: 20,
+  tickSpacing: Number(address[2]),
+  url: '',
+  bot: 'aero',
+  sources: [rewards === undefined ? 'dexscreener' : 'chain'],
+  ...(rewards === undefined ? {} : { gauge: { ranges: [], stakedShare: 0.5, reward: 'AERO', rewardsUsdYear: rewards } as unknown as GaugeAprs }),
+}) as FinderPool;
+const directory = (pools: readonly FinderPool[]) => ({ entries: () => pools, gone: () => false, has: () => true, renewed: (pool: FinderPool) => pool, refresh: async () => undefined, fresh: () => true, onLoaded: () => undefined, counted: () => undefined }) as unknown as PoolListing;
+const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+test('pool finder: the pools on screen are asked for before all others, and the last gauges stay until the chain is read', async () => {
+  const first: string[][] = [];
+  let few: (pools: readonly FinderPool[]) => void = () => undefined;
+  let chain: (answer: { pools: FinderPool[]; failed: string[] }) => void = () => undefined;
+  let came: ((pools: readonly FinderPool[]) => void) | undefined;
+  const reader = {
+    read: (tell?: (pools: readonly FinderPool[]) => void) => ((came = tell), new Promise<{ pools: FinderPool[]; failed: string[] }>((resolve) => (chain = resolve))),
+    few: async (wanted: readonly FinderPool[], tell: (pools: readonly FinderPool[]) => void) => (first.push(wanted.map((pool) => pool.address!)), void (few = tell)),
+  };
+  const listed = AERO_POOLS.map((address) => aero(address));
+  const finder = new PoolFinder(platform([]), () => undefined, undefined, reader, undefined, undefined, undefined, undefined, directory(listed));
+  const gauges = () => finder.state().pools.filter((pool) => pool.bot === 'aero').map((pool) => pool.gauge?.rewardsUsdYear);
+  finder.first(listed);
+  assert.equal(first.length, 0, 'ohne Durchgang nichts zu fragen');
+  const reading = finder.refresh();
+  await tick();
+  assert.deepEqual(gauges(), [undefined, undefined, undefined]);
+  finder.first(finder.state().pools.slice(0, 2));
+  finder.first(finder.state().pools.slice(0, 2));
+  assert.equal(first.length, 1, 'jeder nur einmal');
+  assert.equal(first[0]!.length, 2);
+  const [asked] = first[0]!;
+  few([aero(asked!, 7)]);
+  await tick();
+  assert.deepEqual(finder.state().pools.find((pool) => pool.address === asked)!.gauge!.rewardsUsdYear, 7);
+  assert.equal(finder.state().loading, true, 'und der große Durchgang läuft noch');
+  chain({ pools: AERO_POOLS.map((address) => aero(address, 100)), failed: [] });
+  await reading;
+  assert.deepEqual(gauges(), [100, 100, 100]);
+  // (an answer that comes after the whole reading is older than it)
+  few([aero(asked!, 8)]);
+  await tick();
+  assert.deepEqual(gauges(), [100, 100, 100]);
+  finder.first(listed);
+  assert.equal(first.length, 1, 'alles gelesen');
+
+  // the next reading: what the directory does not say stays, a chain that answers first is shown at once
+  const again = finder.refresh();
+  await tick();
+  assert.deepEqual(gauges(), [100, 100, 100], 'bis 2.3.3 waren die Karten hier leer');
+  came!([aero(AERO_POOLS[1]!, 200)]);
+  await new Promise((resolve) => setTimeout(resolve, 1_700));
+  assert.deepEqual(gauges().sort(), [100, 100, 200]);
+  // (an answer to the reading before this one)
+  few([aero(asked!, 8)]);
+  await tick();
+  assert.deepEqual(gauges().sort(), [100, 100, 200]);
+  chain({ pools: [aero(AERO_POOLS[0]!, 300), aero(AERO_POOLS[1]!, 300)], failed: [] });
+  await again;
+  // the third has no gauge any more
+  assert.deepEqual(gauges().sort(), [300, 300, undefined]);
+});
+
+test('pool finder: a list that takes long to put together is not put together anew for each source', async () => {
+  let drawn = 0;
+  let busy = 0;
+  const slow = directory([]);
+  // (40 ms each time the list is put together)
+  slow.entries = () => {
+    const from = performance.now();
+    while (performance.now() - from < 40);
+    busy++;
+    return [];
+  };
+  let chain: (answer: { pools: FinderPool[]; failed: string[] }) => void = () => undefined;
+  const reader = { read: () => new Promise<{ pools: FinderPool[]; failed: string[] }>((resolve) => (chain = resolve)) };
+  const finder = new PoolFinder(platform([]), () => drawn++, undefined, reader, async () => ({ currency0: '', currency1: '', fee: 3000, hooks: ZERO }), undefined, undefined, undefined, slow);
+  const reading = finder.refresh();
+  await tick();
+  for (let i = 0; i < 10; i++) await tick();
+  const sources = busy;
+  assert.ok(sources <= 2, `${sources}-mal zusammengestellt`);
+  // looked up by hand: at once
+  finder.add([aero(AERO_POOLS[2]!)]);
+  assert.equal(busy, sources + 1);
+  assert.ok(finder.state().pools.some((pool) => pool.address === AERO_POOLS[2]));
+  chain({ pools: [aero(AERO_POOLS[0]!, 5)], failed: [] });
+  await reading;
+  assert.equal(finder.state().pools.find((pool) => pool.address === AERO_POOLS[0])?.gauge?.rewardsUsdYear, 5, 'am Ende steht alles da');
+  assert.ok(finder.state().pools.length >= 5);
 });

@@ -4,7 +4,7 @@
 import { amountHint, typedAmount } from '../numbers.ts';
 import { chainInfo, chainLabel, explorerOf } from '../chains.ts';
 import { type BridgePlan, Bridge, BridgeError, QUOTE_MAX_AGE_MS, chainName, destinationNote, feeLine, plainAmount } from './bridge.ts';
-import { type Child, append, clock, dotted, h, money, relative } from './dom.ts';
+import { type Child, append, clock, dotted, h, money, onChoice, relative } from './dom.ts';
 import type { LogBuffer } from './engine.ts';
 import { icon } from './icons.ts';
 import { chainLogoUrl, remoteLogoUrl, tokenAvatar } from './logos.ts';
@@ -417,8 +417,8 @@ export class BridgeView {
       { 'aria-label': 'Slippage' },
       ...SLIPPAGES.map((value) => h('option', { value, selected: value === form.slippage }, value === 'auto' ? 'Automatisch (Relay)' : `${value.replace('.', ',')} %`)),
     );
-    slippage.addEventListener('change', () => {
-      form.slippage = slippage.value;
+    onChoice(slippage, (value) => {
+      form.slippage = value;
       this.changedForm();
     });
 
@@ -819,7 +819,7 @@ function chainSelect(label: string, chains: readonly RelayChain[], value: string
   } else {
     append(select, chains.map(option));
   }
-  bindChange(select, onChange);
+  onChoice(select, onChange);
   return select;
 }
 
@@ -828,22 +828,6 @@ function tokenSelect(label: string, tokens: readonly RelayToken[], value: string
   for (const token of tokens) {
     select.appendChild(h('option', { value: token.address, selected: token.address === value }, isNativeToken(token) ? token.symbol : `${token.symbol}${token.name && token.name !== token.symbol ? ` · ${token.name}` : ''}`));
   }
-  bindChange(select, onChange);
+  onChoice(select, onChange);
   return select;
 }
-
-/** Android's WebView sends input, some pickers only change: react once per choice. */
-function bindChange(select: HTMLSelectElement, onChange: (value: string) => void): void {
-  let shown = select.value;
-  const changed = () => {
-    if (select.value === shown) return;
-    shown = select.value;
-    // leave the select before the page is drawn again (a focused select keeps the page from redrawing)
-    select.blur();
-    onChange(select.value);
-  };
-  select.addEventListener('change', changed);
-  select.addEventListener('input', changed);
-}
-
-

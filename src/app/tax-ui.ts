@@ -4,7 +4,7 @@ import { currencyAt } from '../currencies.ts';
 import { fundWords } from '../fund-tokens.ts';
 import { FREE_INCOME_EUR, FREE_SALES_EUR, type KnownCost, type OpenLot, type TaxReport, assetOf, openLots, taxCsv, taxReport, taxYears } from '../tax.ts';
 import { type HeldAsset, losses, saleHint } from '../tax-hint.ts';
-import { type Child, dateTime, exactInput, glue, h, num, parseNumber } from './dom.ts';
+import { type Child, dateTime, exactInput, glue, h, num, onChoice, parseNumber } from './dom.ts';
 import { amountHint } from '../numbers.ts';
 import { icon } from './icons.ts';
 import type { Ledger } from './ledger.ts';
@@ -219,8 +219,8 @@ export class TaxView {
       });
     }
     const select = h('select', { 'aria-label': 'Jahr der Steuer-Übersicht' }, ...years.map((entry) => h('option', { value: String(entry), selected: entry === year }, String(entry))));
-    select.addEventListener('change', () => {
-      this.year = Number(select.value);
+    onChoice(select, (value) => {
+      this.year = Number(value);
       this.hooks.changed();
     });
     const head = [h('h2', {}, 'Steuer-Übersicht'), h('label', { class: 'field inline' }, h('span', {}, 'Jahr'), select)];

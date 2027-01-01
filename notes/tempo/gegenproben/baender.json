@@ -1,0 +1,42 @@
+[
+ [
+  "abgeschnittene Antwort",
+  "if (BigInt(data.length - 2 - 2 * WORD) < count * BigInt(size * WORD)) return undefined;",
+  ""
+ ],
+ [
+  "keine Liste",
+  "|| BigInt(data.slice(0, 2 + WORD)) !== 32n) return undefined;",
+  ") return undefined;"
+ ],
+ [
+  "falsche Spalte",
+  "perLiquidity: 4,",
+  "perLiquidity: 5,"
+ ],
+ [
+  "Gebühren aus der falschen Spalte",
+  "fee0: 8, fee1: 9",
+  "fee0: 9, fee1: 8"
+ ],
+ [
+  "fremde Pools gelten",
+  "|| (only && addressIn(at(11)) !== pool)",
+  ""
+ ],
+ [
+  "einzelne Pools bei Listen-Farmen",
+  "if (only && !canScanFew(target)) throw new Error('einzelne Pools sind hier nicht zu lesen');",
+  ""
+ ],
+ [
+  "einzelne Pools lesen doch alle",
+  "if (!only && known.length < length)",
+  "if (known.length < length)"
+ ],
+ [
+  "Tick ohne Vorzeichen",
+  "BigInt.asIntN(24, BigInt(`0x${data.slice(66, 130)}`))",
+  "BigInt.asUintN(24, BigInt(`0x${data.slice(66, 130)}`))"
+ ]
+]

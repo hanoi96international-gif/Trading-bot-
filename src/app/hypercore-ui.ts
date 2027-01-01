@@ -71,7 +71,7 @@ import {
 } from '../hypercore.ts';
 import { sleep } from '../timers.ts';
 import type { ApiRequest } from './device.ts';
-import { exactInput, type Child, compactUsd, dateTime, h, money } from './dom.ts';
+import { exactInput, type Child, compactUsd, dateTime, h, money, onChoice } from './dom.ts';
 import type { LogBuffer } from './engine.ts';
 import type { HomeToken } from './home-tokens.ts';
 import { tokenAvatar } from './logos.ts';
@@ -658,17 +658,15 @@ export class HyperCoreView {
     const tokens = this.bridgeTokens();
     const picker = h(
       'select',
-      {
-        'aria-label': 'Token',
-        onchange: (event: Event) => {
-          form.token = Number((event.target as HTMLSelectElement).value);
-          form.amount = '';
-          this.bridgeMessage = '';
-          this.bump();
-        },
-      },
+      { 'aria-label': 'Token' },
       ...tokens.map((entry) => h('option', { value: String(entry.index), selected: entry.index === token.index }, entry.name)),
     );
+    onChoice(picker, (value) => {
+      form.token = Number(value);
+      form.amount = '';
+      this.bridgeMessage = '';
+      this.bump();
+    });
     const input = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,0', 'aria-label': `${token.name}-Betrag`, autocomplete: 'off', value: form.amount });
     input.addEventListener('input', () => {
       form.amount = input.value;
@@ -1056,8 +1054,8 @@ export class HyperCoreView {
       { 'aria-label': 'Von' },
       ...holdings.map((holding) => h('option', { value: String(holding.token), selected: holding.token === form.pay }, `${holding.coin} (${num(holding.available, 8)})`)),
     );
-    paySelect.addEventListener('change', () => {
-      form.pay = Number(paySelect.value);
+    onChoice(paySelect, (value) => {
+      form.pay = Number(value);
       form.amount = '';
       this.plan = undefined;
       this.swapMessage = '';
@@ -1068,8 +1066,8 @@ export class HyperCoreView {
       { 'aria-label': 'Zu' },
       ...targets.map((token) => h('option', { value: String(token.index), selected: token.index === form.receive }, token.fullName && token.fullName !== token.name ? `${token.name} · ${token.fullName}` : token.name)),
     );
-    receiveSelect.addEventListener('change', () => {
-      form.receive = Number(receiveSelect.value);
+    onChoice(receiveSelect, (value) => {
+      form.receive = Number(value);
       this.plan = undefined;
       this.swapMessage = '';
       this.bump();
@@ -1123,8 +1121,8 @@ export class HyperCoreView {
       { 'aria-label': 'Höchste Slippage' },
       ...SLIPPAGES.map((value) => h('option', { value: String(value), selected: value === form.slippage }, `${value.toLocaleString('de-DE')} %`)),
     );
-    slippage.addEventListener('change', () => {
-      form.slippage = Number(slippage.value);
+    onChoice(slippage, (value) => {
+      form.slippage = Number(value);
       this.plan = undefined;
       this.bump();
     });

@@ -1,6 +1,6 @@
 // Quotes can be asked for together, many in one call through Multicall3 (src/app/platform.ts): what a quoter answers depends
 // on the pool and on who started the transaction (tx.origin: some DEXes give an address a lower fee), not on who called it.
-// An offer for a swap asks dozens of them, and the phone sends only four requests at once. Everything else with a sender (a
+// An offer for a swap asks dozens of them, and the phone sends only four requests at once to a host (Lanes.java). Everything else with a sender (a
 // simulation of the wallet's own swap, mint or claim) depends on it and goes out on its own.
 import { DEXES } from './dexes.ts';
 import { SWAP_QUOTER_ADDRESS, SWAP_QUOTER_CODE } from './swap-quoter.ts';

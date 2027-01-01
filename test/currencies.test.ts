@@ -197,7 +197,7 @@ const pool = (id: string, pair: string, tokens: string[], more: Partial<FinderPo
   return { id, chain: 'Ethereum', chainId: '1', project: 'uniswap-v3', dex: 'Uniswap V3', bot: 'uniswap-v3', pair: pair.replace('-', '/'), tokens, categories, kind, tvlUsd: 50_000, apy: 10, url: '', ...more } as FinderPool;
 };
 
-test('the finder: by currency, counted, and found by the words for it', () => {
+test('the finder: by currency, counted, and found by the words for it', async () => {
   const pools = [
     pool('chf', 'ZCHF-USDC', [ZCHF, USDC]),
     pool('chf-eur', 'EURC-CHFAU', [EURC, CHFAU]),
@@ -220,7 +220,7 @@ test('the finder: by currency, counted, and found by the words for it', () => {
   assert.equal(fundWords('1', [ZCHF]), '', 'ein Franken ist kein Fonds');
   // few of them are the best of any order: they are kept for the next start all the same
   const many = Array.from({ length: 30 }, (_, i) => pool(`d${i}`, 'USDC-USDT', [USDC, '0xdac17f958d2ee523a2206206994597c13d831ec7'], { tvlUsd: 1e6 + i, apy: 50 + i }));
-  assert.ok(keepBest([...many, ...pools], 3).some(({ id }) => id === 'chf'));
+  assert.ok((await keepBest([...many, ...pools], 3)).some(({ id }) => id === 'chf'));
   // a pool kept by an older version gets its currency when it is read again
   assert.equal(reclassify({ ...pools[0]!, categories: ['crypto'], kind: 'Stable/Andere' }).kind, 'CHF/USD');
 });

@@ -15,7 +15,7 @@ import { SolanaRpc } from '../solana/rpc.ts';
 import type { SolLend } from '../solana/lending.ts';
 import { SOL_STAKE_TOKENS, type SolStaking } from '../solana/staking.ts';
 import { parseSeedPhrase } from '../wallet.ts';
-import { type Child, amount as amountText, compactUsd, h, money, percent, shortAddress, time } from './dom.ts';
+import { type Child, amount as amountText, compactUsd, h, money, onChoice, percent, shortAddress, time } from './dom.ts';
 import { shownSign } from '../currency.ts';
 import type { LogBuffer } from './engine.ts';
 import type { HomeToken } from './home-tokens.ts';
@@ -1421,8 +1421,8 @@ export class SolanaView {
       { 'aria-label': 'Von' },
       ...holdings.map((holding) => h('option', { value: holding.mint, selected: holding.mint === this.form.from }, `${holding.symbol} (${amountText(holding.uiAmount)})`)),
     );
-    fromSelect.addEventListener('change', () => {
-      this.form.from = fromSelect.value;
+    onChoice(fromSelect, (value) => {
+      this.form.from = value;
       this.form.amount = '';
       this.changed(true);
       this.bump();
@@ -1436,8 +1436,8 @@ export class SolanaView {
         h('option', { value: choice.mint, selected: choice.mint === this.form.to }, `${choice.symbol}${choice.name && choice.name !== choice.symbol ? ` · ${choice.name}` : ''}${choice.verified === false ? ' (nicht geprüft)' : ''}`),
       ),
     );
-    toSelect.addEventListener('change', () => {
-      this.form.to = toSelect.value;
+    onChoice(toSelect, (value) => {
+      this.form.to = value;
       this.changed(true);
       this.bump();
     });
@@ -1496,8 +1496,8 @@ export class SolanaView {
       { 'aria-label': 'Höchste Slippage' },
       ...SLIPPAGES.map((bps) => h('option', { value: String(bps), selected: bps === this.form.slippageBps }, `${(bps / 100).toLocaleString('de-DE')} %`)),
     );
-    slippage.addEventListener('change', () => {
-      this.form.slippageBps = Number(slippage.value);
+    onChoice(slippage, (value) => {
+      this.form.slippageBps = Number(value);
       this.changed();
       this.bump();
     });

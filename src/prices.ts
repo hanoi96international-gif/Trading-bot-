@@ -1,9 +1,10 @@
 // Dollar prices from the pools of a DEX factory, the Aero factory by default, and further factories of the chain
 // (Uniswap V3 …) where Aero has no pool of a token (spot prices, for display and cost estimates only).
 import { Contract, type Provider, ZeroAddress, getAddress } from 'ethers';
-import { COMMON_POOL_ABI, ERC20_ABI, FACTORY_ABI, V4_QUOTER_ABI, V4_STATE_VIEW_ABI } from './abis.ts';
+import { ERC20_ABI, FACTORY_ABI, V4_QUOTER_ABI, V4_STATE_VIEW_ABI } from './abis.ts';
 import { contractSaysNo, isDefinite } from './apr.ts';
 import { isNoAnswer } from './chain.ts';
+import { v3Pool, v3PoolOf, v4Liquidity, v4SqrtPrice } from './light-read.ts';
 import { chainInfo } from './chains.ts';
 import type { DexAdapter } from './dex-adapter.ts';
 import { V4_UNLISTED } from './gecko-networks.ts';
@@ -695,12 +696,12 @@ export class PriceOracle {
     const states = await Promise.all(
       [...pools.filter((found) => !this.isHollow(found)), ...mine.filter((found) => !seen.has(key(found)))].filter((found) => key(found) !== doubted).map(async (found) => {
         if ('v4' in found) {
-          const [slot0, active] = await Promise.all([found.stateView.getSlot0(found.v4), found.stateView.getLiquidity(found.v4)]);
-          return { sqrtPriceX96: slot0.sqrtPriceX96 as bigint, liquidity: active as bigint, pool: found };
+          const [sqrtPriceX96, liquidity] = await Promise.all([v4SqrtPrice(found.stateView, found.v4), v4Liquidity(found.stateView, found.v4)]);
+          return { sqrtPriceX96, liquidity, pool: found };
         }
-        const pool = found.dex ? found.dex.pool(found.address, this.provider) : new Contract(found.address, COMMON_POOL_ABI, this.provider);
-        const [slot0, active] = await Promise.all([pool.slot0(), pool.liquidity()]);
-        return { sqrtPriceX96: slot0.sqrtPriceX96 as bigint, liquidity: active as bigint, pool: found };
+        const pool = found.dex ? found.dex.pool(found.address, this.provider) : v3Pool(found.address, this.provider);
+        const [{ sqrtPriceX96 }, liquidity] = await Promise.all([pool.slot0(), pool.liquidity()]);
+        return { sqrtPriceX96, liquidity, pool: found };
       }),
     );
     let best: { price: number; liquidity: bigint; pool: FoundPool } | undefined;
@@ -762,11 +763,12 @@ export class PriceOracle {
         if ('v4' in source) {
           const weth = this.gasIsToken ? undefined : (source.v4.weth ?? this.weth);
           const keys = candidateKeys(a, b, weth);
-          const slots = await Promise.all(keys.map((k) => source.view.getSlot0(poolIdOf(k))));
+          const ids = keys.map(poolIdOf);
+          const prices = await Promise.all(ids.map((id) => v4SqrtPrice(source.view, id)));
           return keys.flatMap((k, i) => {
-            if ((slots[i]!.sqrtPriceX96 as bigint) === 0n) return [];
+            if (prices[i] === 0n) return [];
             const first = isNativeCurrency(k.currency0) ? getAddress(weth!) : k.currency0;
-            return [{ v4: poolIdOf(k), token0: first, stateView: source.view, key: k, ...(source.quoter ? { quoter: source.quoter } : {}) }];
+            return [{ v4: ids[i]!, token0: first, stateView: source.view, key: k, ...(source.quoter ? { quoter: source.quoter } : {}) }];
           });
         }
         source.list ??= source.keys(source.factory);
@@ -779,7 +781,7 @@ export class PriceOracle {
         }
         const { dex } = source;
         const pools = await Promise.all(
-          list.map(async (k) => (dex ? dex.poolOf(source.factory, a, b, k) : getAddress(await source.factory.getPool(a, b, k)))),
+          list.map(async (k) => (dex ? dex.poolOf(source.factory, a, b, k) : v3PoolOf(source.factory, a, b, k))),
         );
         return pools.filter((pool) => pool !== ZeroAddress).map((address) => ({ address, token0, dex }));
       }),

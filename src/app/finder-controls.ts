@@ -4,7 +4,7 @@
 import { CURRENCIES, currencyLabel } from '../currencies.ts';
 import { EARNS_NAMES, type PoolEarns } from '../pools.ts';
 import { readable } from '../readable.ts';
-import { type Child, h, num } from './dom.ts';
+import { type Child, h, num, onChoice } from './dom.ts';
 import { type IconName, icon } from './icons.ts';
 
 /** A round choice with an icon ("Hervorgehoben", "Handelbar"). */
@@ -48,6 +48,13 @@ export function showReading(card: ParentNode, { loading, supported }: FinderRead
   }
 }
 
+/** The select of a choice; the page is drawn anew with what was picked. */
+function choice(label: string, value: string, options: [string, string][], onPick: (value: string) => void): HTMLSelectElement {
+  const select = h('select', { 'aria-label': label }, ...options.map(([key, text]) => h('option', { value: key, selected: key === value }, text)));
+  onChoice(select, onPick);
+  return select;
+}
+
 /**
  * A choice as a pill: the logo of what is chosen, the select over the whole pill. `bare`: only the words, as wide as
  * what is chosen (a select is as wide as its longest choice, so it lies unseen over them).
@@ -59,25 +66,21 @@ export function finderPick(label: string, logo: Child, value: string, options: [
     logo,
     // (the chosen words themselves, the select lies unseen above them: a select is as wide as its longest choice)
     h('span', { class: 'finder-pick-text', 'aria-hidden': 'true' }, options.find(([key]) => key === value)?.[1] ?? ''),
-    h(
-      'select',
-      { 'aria-label': label, onchange: (event: Event) => onPick((event.target as HTMLSelectElement).value) },
-      ...options.map(([key, text]) => h('option', { value: key, selected: key === value }, text)),
-    ),
+    choice(label, value, options, onPick),
     icon('unfold'),
   );
 }
 
 /** What the pools of a list earn: all of them, fees alone, or a farming token too. */
 export function earnsPick(earns: PoolEarns | undefined, onPick: (earns: PoolEarns | undefined) => void): HTMLElement {
-  const choice = (value: PoolEarns | undefined, label: string) =>
+  const button = (value: PoolEarns | undefined, label: string) =>
     h('button', { type: 'button', class: earns === value ? 'active' : '', 'aria-pressed': String(earns === value), onclick: () => onPick(value) }, label);
   return h(
     'div',
     { class: 'segmented earns', role: 'group', 'aria-label': 'Was die Pools verdienen' },
-    choice(undefined, 'Alle'),
-    choice('fees', EARNS_NAMES.fees),
-    choice('rewards', EARNS_NAMES.rewards),
+    button(undefined, 'Alle'),
+    button('fees', EARNS_NAMES.fees),
+    button('rewards', EARNS_NAMES.rewards),
   );
 }
 
@@ -112,11 +115,7 @@ export function finderField(label: string, value: string, options: [string, stri
     'label',
     { class: 'field' },
     label,
-    h(
-      'select',
-      { 'aria-label': label, onchange: (event: Event) => onPick((event.target as HTMLSelectElement).value) },
-      ...options.map(([key, text]) => h('option', { value: key, selected: key === value }, text)),
-    ),
+    choice(label, value, options, onPick),
   );
 }
 

@@ -1,0 +1,22 @@
+[
+ [
+  "Wert fällt unter den Tisch",
+  "if (Object.values(rest).some((value) => value !== undefined && value !== null && value !== false)) return undefined;",
+  ""
+ ],
+ [
+  "Block fällt unter den Tisch",
+  "...(from ? { from } : {}) }, block];",
+  "...(from ? { from } : {}) }, 'latest'];"
+ ],
+ [
+  "Absender fällt unter den Tisch",
+  "...(from ? { from } : {}) }, block];",
+  "}, block];"
+ ],
+ [
+  "jede Antwort gilt",
+  "typeof result === 'string' && result.length % 2 === 0 && /^0x[0-9a-fA-F]*$/.test(result) ? result : hexlify(result as string)",
+  "result as string"
+ ]
+]

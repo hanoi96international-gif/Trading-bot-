@@ -2,6 +2,7 @@
 // the yields list of DefiLlama (yields.llama.fi/pools: one entry per pool of most DEXes, with TVL and APY), read and
 // filtered on the phone, together with the lists of more sources (KyberSwap, Merkl, GeckoTerminal; see
 // pool-sources.ts). The finder shows only pools the bot can deposit into.
+import { breathe } from './breathe.ts';
 import { CHAINS } from './chains.ts';
 import { COINBASE_CHAIN, coinbaseTokenNumber } from './coinbase-tokens.ts';
 import { CURRENCY_CODES, currencyAt, currencyNamed, isCurrency } from './currencies.ts';
@@ -1202,27 +1203,24 @@ const SORTS: PoolSort[] = ['score', 'apy', 'apy30', 'fees', 'earn', 'tvl', 'volu
 
 /**
  * What the app keeps between starts: the best pools of each group for every sort order, and the pools the bot can
- * manage. Until the next reading (at every start), filters and the search work on this part of the list.
+ * manage. Until the next reading (at every start), filters and the search work on this part of the list. A hundred orders
+ * of 11,000 pools: in one piece the page of a phone stood still for a second.
  */
-export function keepBest(pools: readonly FinderPool[], perGroup = 100): FinderPool[] {
+export async function keepBest(pools: readonly FinderPool[], perGroup = 100): Promise<FinderPool[]> {
   const kept = new Map<string, FinderPool>();
+  const keep = async (filter: PoolFilter) => {
+    await breathe();
+    for (const pool of rankPools(pools, filter).slice(0, perGroup)) kept.set(pool.id, pool);
+  };
   for (const group of Object.keys(GROUP_NAMES) as PoolGroup[]) {
-    for (const sort of SORTS) {
-      for (const pool of rankPools(pools, { group, sort }).slice(0, perGroup)) kept.set(pool.id, pool);
-    }
+    for (const sort of SORTS) await keep({ group, sort });
     // the other way round too: lowest APR and smallest pools first
-    for (const sort of ['apy', 'tvl'] as PoolSort[]) {
-      for (const pool of rankPools(pools, { group, sort, ascending: true }).slice(0, perGroup)) kept.set(pool.id, pool);
-    }
-    for (const pool of rankPools(pools, { group, botOnly: true }).slice(0, perGroup)) kept.set(pool.id, pool);
+    for (const sort of ['apy', 'tvl'] as PoolSort[]) await keep({ group, sort, ascending: true });
+    await keep({ group, botOnly: true });
   }
-  for (const tag of Object.keys(TAG_NAMES) as PoolTag[]) {
-    for (const pool of rankPools(pools, { group: 'all', tag, sort: 'score' }).slice(0, perGroup)) kept.set(pool.id, pool);
-  }
+  for (const tag of Object.keys(TAG_NAMES) as PoolTag[]) await keep({ group: 'all', tag, sort: 'score' });
   // (few pools are in francs or pounds: among all stablecoins they would not be the best of any order)
-  for (const currency of currencyCounts(pools).keys()) {
-    for (const pool of rankPools(pools, { group: 'stable', currency, sort: 'tvl' }).slice(0, perGroup)) kept.set(pool.id, pool);
-  }
+  for (const currency of currencyCounts(pools).keys()) await keep({ group: 'stable', currency, sort: 'tvl' });
   return [...kept.values()];
 }
 

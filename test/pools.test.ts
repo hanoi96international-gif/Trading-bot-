@@ -186,7 +186,7 @@ test('a 30-day mean far above the last days does not count: the APR of the last 
   assert.equal(meanDistorted(young!), false);
 });
 
-test('ranking per group, filter and search; the kept list covers every filter', () => {
+test('ranking per group, filter and search; the kept list covers every filter', async () => {
   const list: YieldPool[] = [
     base({ pool: 'a', symbol: 'cbBTC-USDC', apy: 40, apyMean30d: 10, apyBase: 2, tvlUsd: 200_000, volumeUsd1d: 10 }),
     base({ pool: 'b', symbol: 'cbBTC-WETH', apy: 30, apyMean30d: 28, apyBase: 25, tvlUsd: 5_000_000, volumeUsd1d: 30 }),
@@ -214,7 +214,12 @@ test('ranking per group, filter and search; the kept list covers every filter', 
   assert.deepEqual(ids({ group: 'all', query: ' usdc  pancake' }), ['e']);
   assert.deepEqual(ids({ group: 'all', query: 'arbitrum' }), ['c']);
   assert.deepEqual(ids({ group: 'all', query: 'btc/usdc' }), ['c', 'a']);
-  assert.deepEqual(keepBest(pools, 1).map((pool) => pool.id).sort(), ['b', 'c', 'd', 'e', 'f']);
+  assert.deepEqual((await keepBest(pools, 1)).map((pool) => pool.id).sort(), ['b', 'c', 'd', 'e', 'f']);
+  // (the page has its turn in between)
+  let turn = false;
+  setImmediate(() => (turn = true));
+  await keepBest(Array.from({ length: 3_000 }, (_, n) => ({ ...pools[n % pools.length]!, id: `p${n}` })), 1);
+  assert.ok(turn);
 });
 
 test('better pool for the same two tokens: same chain, bot-capable, clearly more over 30 days', () => {

@@ -29,12 +29,12 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (01.01.2027, released ist 2.3.3)
+## Stand und offene Punkte (01.01.2027, released ist 2.3.4)
 
-### Übergabe (01.01.2027, sechzigster Stand): hier anfangen
+### Übergabe (01.01.2027, einundsechzigster Stand): hier anfangen
 
 **Zuerst nach neueren Branches sehen** (`git fetch origin; git for-each-ref --sort=-committerdate refs/remotes | head`): Eine neue Session beginnt bei `main`, die neueste Übergabe liegt oft auf einem Branch. Am 31.12.2026 übersah ich das und merkte es erst vor dem Release; der Nutzer fand es zu Recht „ärgerlich“.
-**Stand:** Auf `main` ist 2.3.3 (versionCode 112), darin steckt alles: die vier Aufträge vom 30.12.2026 und die Prüfung jedes Tauschs der Bots. Kein Branch ist weiter. Was offen ist, steht in `notes/offene-punkte.md`.
+**Stand:** Auf `main` ist 2.3.4 (versionCode 113): 2.3.3 mit den vier Aufträgen vom 30.12.2026 und der Prüfung jedes Tauschs der Bots, dazu das Tempo von „Finden“. Was offen ist, steht in `notes/offene-punkte.md`.
 Auftrag des Nutzers (01.01.2027): „Weiter mit Übergabe vom 01.01.27 / Alles offenen abschließend fixen und dann released“, erledigt. „Alles was nicht übernommen wird löschen“ (fünf alte Branches, siehe „Releases und Branches“): aus der Cloud abgelehnt.
 - **Aus der letzten Runde (01.01.2027):** Ein Häkchen einer Probe an einer Kopie hieß bei einigen neuen DEXen nur „nichts angelegt, also nichts gescheitert“. Jede Probe muss sagen, was sie getan hat; `fork:anlegen` scheitert jetzt, wenn ein genannter DEX keine Position bekam.
   Proben müssen nah am Markt bleiben: Über 2 % daneben wartet der Bot zu Recht, das sieht dann aus wie ein Hänger. In dünnen Pools den Kurs in kleinen Schritten schieben und hin und zurück gleich viel tauschen.
@@ -118,6 +118,13 @@ Das Setup-Skript legt die Werkzeuge nach `/opt/conan-tools`, dazu `npm ci`, `and
 **Frei:** DexScreener, GeckoTerminal, CoinGecko, Orca, Raydium, Meteora (`dlmm.datapi.meteora.ag`; `dlmm-api` gibt es nicht mehr, 404), Jupiter (`api.jup.ag`: ohne Schlüssel 5 Anfragen je 10 Sekunden, `lite-api.jup.ag`), GoPlus, KyberSwap, Velora, Merkl, DefiLlama (`yields.llama.fi`, `api.llama.fi`), Relay, Hyperliquid, `app.rwa.xyz`, `sourcify.dev`, die Knoten aller 14 Chains und von Solana, die privaten (`rpc.mevblocker.io`, `rpc.flashbots.net`, `rpc.48.club`, `bscrpc.pancakeswap.finance`), die Logos (`icons.llamao.fi`, `token-icons.llamao.fi`, CoinGecko) und die eigene Web-App.
 **Gesperrt:** `api.routescan.io`, `ipfs.filebase.io`, `arweave.net` (Bilder der NFTs), `xstocks.com`, `drpc.org` außer Base und Ethereum, `polygon-rpc.com`. Freigeben mit `update_environment` (der Nutzer bestätigt). `defillama.com` weist Skripte ab (403): nicht umgehen.
 Node-`fetch` braucht `NODE_USE_ENV_PROXY=1`, gegen anvil und in `e2e:solana` dazu `NO_PROXY=127.0.0.1,localhost`. Der **Keystore** liegt nirgends in der Cloud: Für ein Release braucht jede Session ihn wieder vom Nutzer.
+
+### 2.3.4 (released 01.01.2027, Branch `claude/nifty-lovelace-vqaopp`, versionCode 113): „Finden“ reagiert sofort, APR je Range in Sekunden
+
+Meldung des Nutzers: „Wenn ich von empfohlen auf apr 24hr Wechsel oder so macht er das nicht oder dauert ewig / Pools mit apr laden dauert auch ewig“. Aufbau in `notes/entwickler.md` („Neu in 2.3.4“), Messungen in `notes/tempo/README.md`. Was nicht im Code steht:
+- **Playwright wählt in einem Auswahlfeld ohne Fokus, ein Finger mit.** Deshalb sah kein Test, dass die Seite nach der Wahl stehen blieb. Der App-Test nimmt jetzt überall den Fokus. Bei „macht er nicht“ zuerst nachstellen, wie ein Finger es tut.
+- **Erst das Profil zeigte den Engpass.** „Mehr Anfragen zugleich“ lag nahe und brachte nichts: Der Prozessor war mit dem Umwandeln beschäftigt (1,3 von 39,5 s frei). Bei allem, was „ewig lädt“, zuerst `PROFILE=` von `scripts/rehearsal/finden.ts` ansehen, dann die Zahl der Anfragen.
+- **Zahlen der Messung selbst prüfen:** Zuerst zählte sie Karten mit „liest …“ als fertig.
 
 ### 2.3.3 (released 01.01.2027, Branch `claude/nifty-lovelace-vqaopp`, versionCode 112): Alle Pools aus den Verträgen, alle Wege beim Tauschen, kein Tausch der Bots ohne Prüfung
 
@@ -408,6 +415,10 @@ Release:
   `httpRequest` → `__apiRequest` mit nachgespieltem Relay und KyberSwap).
 
 ## Stolpersteine
+
+- **Auswahlfelder (ab 2.3.4):** Zeichnet die Wahl in einem `<select>` die Seite neu, immer `onChoice` (`dom.ts`) nehmen, nie `onchange` direkt: Das Feld behält sonst den Fokus, und solange zeichnet sich nichts.
+- **Häufige Fragen an Verträge (ab 2.3.4):** Was zu Hunderten gefragt wird, über `light-read.ts` (von Hand geschrieben, mit den Fehlern von ethers), nicht über ein `Contract`-Objekt. Neues dort gegen ethers testen (`test/light-read.test.ts`). Ein ABI mit anderem Aufbau der ersten Wörter gehört nicht hinein.
+- **Anfragen am Handy (ab 2.3.4):** vier je Host, 24 insgesamt (`Lanes.java`). Was „am Handy“ gemessen wird, braucht diese Bahnen und einen gebremsten Prozessor.
 
 - **Was ein Dollar ist (ab 2.3.3):** nur `isDollarAt` und `listedDollar`, nach der Adresse; der Name zählt nur auf einer Test-Chain. Neue Vergleiche mit „USDC“ oder `isStableSymbol` sind fast immer ein Fehler. Soll ein Test-Token als Dollar gelten, braucht der Test `wrappedGas` oder eine Adresse aus der Liste.
 - **Kurse fremder Dienste (ab 2.3.3):** nur über `screener.ts` (`provenUsd`, `isUnpriced`, `priceUnknown`), nie `priceUsd` direkt lesen.

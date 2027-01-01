@@ -66,8 +66,10 @@ export const POOL_SOURCES: readonly PoolSource[] = ['defillama', 'dexscreener', 
 
 /** Reads the pools with a gauge from the chains (Aero on its chains, up. on Robinhood Chain). */
 export interface ChainPoolReader {
-  /** The pools of every chain that answered; `failed` names the others (with the reason). */
-  read(): Promise<{ pools: FinderPool[]; failed: string[] }>;
+  /** The pools of every chain that answered; `failed` names the others (with the reason). `came`: those of each as they come. */
+  read(came?: (pools: readonly FinderPool[]) => void): Promise<{ pools: FinderPool[]; failed: string[] }>;
+  /** These alone, as far as single pools can be read, before the others are. */
+  few?(wanted: readonly FinderPool[], came: (pools: readonly FinderPool[]) => void): Promise<void>;
 }
 
 /** How a source did at the last reading. */
@@ -119,6 +121,8 @@ interface Got {
   merkl?: FinderPool[];
   gecko?: FinderPool[];
   chain?: FinderPool[];
+  /** Those of the chains that are read, while others are not: nothing is missing from the list for that. */
+  chainSoFar?: readonly FinderPool[];
   /** DexScreener's numbers of the CAKE farms read from the chain (volume, fees of the last day). */
   screener?: FinderPool[];
   /** The pools the app was made with, of the tokenized metals, commodities, funds and stocks. */
@@ -133,6 +137,16 @@ interface Got {
   /** Pools the app looked up itself, for a token or an address searched for (pool-lookup.ts). */
   looked?: readonly FinderPool[];
 }
+
+/** The pools of the chains read within this time join the list together. */
+const CHAINS_TOGETHER_MS = 1500;
+/**
+ * Putting the list together anew takes a phone a third of a second, and at the start a dozen sources answer within a few
+ * seconds: afterwards it rests so many times as long as the last time took, and takes what came meanwhile in one go.
+ * (Not for a computer that needs no time worth speaking of.)
+ */
+const RESTS = 4;
+const NO_TIME_MS = 30;
 
 /** Longest pause between two readings while nothing answers. */
 const RETRY_MAX_MS = 5 * 60_000;
@@ -232,23 +246,59 @@ export class PoolFinder {
     if (!pools.length) return;
     for (const pool of pools) this.looked.set(pool.id, pool);
     this.lastGot ??= {};
-    this.takeLatePools();
+    this.takeLatePools(true);
+  }
+
+  /** Asked for alone in this reading (chain and address). */
+  private readonly askedFirst = new Set<string>();
+
+  /**
+   * The pools on the screen: what their gauges pay is read before that of the 1,500 others, as long as those are not read
+   * (until 2.3.3 the cards of Aero's pools stood without an APR by range for 20 seconds and more).
+   */
+  first(pools: readonly FinderPool[]): void {
+    const got = this.lastGot;
+    if (!this.chain?.few || !got || got.chain || !this.statuses?.get('chain')?.loading) return;
+    const next = pools.filter((pool) => !pool.gauge && (pool.bot === 'aero' || pool.bot === 'up') && pool.address !== undefined && !this.askedFirst.has(pool.id));
+    if (!next.length) return;
+    for (const pool of next) this.askedFirst.add(pool.id);
+    void this.chain.few(next, (found) => {
+      if (got.chain || this.lastGot !== got) return;
+      got.chainSoFar = [...new Map([...(got.chainSoFar ?? []), ...found].map((pool) => [pool.id, pool])).values()];
+      this.takeSoon(got, this.lastPrevious);
+    });
   }
 
   /** New pools of the sources that read slowly: they join the list at once (not only at the next reading). */
-  private takeLatePools(): void {
+  private takeLatePools(now = false): void {
     if (!this.lastGot) return;
     this.lastGot.catalog = this.catalog?.pools();
     this.lastGot.pages = this.pages?.pools();
     this.lastGot.fables = this.fables?.fees();
     this.lastGot.listing = this.listing;
     this.lastGot.looked = [...this.looked.values()];
-    this.take(this.lastGot, this.lastPrevious);
+    if (now) this.take(this.lastGot, this.lastPrevious);
+    else this.takeSoon(this.lastGot, this.lastPrevious);
+  }
+
+  private soon?: ReturnType<typeof setTimeout>;
+  private restUntil = 0;
+
+  /** As `take`, a moment later where the last time was only just now. */
+  private takeSoon(got: Got, previous: readonly FinderPool[]): void {
+    const wait = this.restUntil - performance.now();
+    if (wait <= 0) return this.take(got, previous);
+    this.soon ??= setTimeout(() => this.take(this.lastGot ?? got, this.lastPrevious), wait);
   }
 
   /** The list of what has come in so far, and how many pools each source has in it. */
   private take(got: Got, previous: readonly FinderPool[]): void {
+    clearTimeout(this.soon);
+    this.soon = undefined;
+    const began = performance.now();
     this.pools = compose(got, previous);
+    const took = performance.now() - began;
+    this.restUntil = took > NO_TIME_MS ? performance.now() + RESTS * took : 0;
     const { statuses } = this;
     if (statuses) {
       this.sources = POOL_SOURCES.filter((source) => statuses.has(source)).map((source) => {
@@ -366,11 +416,12 @@ export class PoolFinder {
     const got: Got = { catalog: this.catalog?.pools(), pages: this.pages?.pools(), fables: this.fables?.fees(), listing: this.listing, looked: [...this.looked.values()] };
     this.lastGot = got;
     this.lastPrevious = previous;
+    this.askedFirst.clear();
     const statuses = new Map<PoolSource, SourceStatus>(POOL_SOURCES.map((source) => [source, { source, loading: true }]));
     this.statuses = statuses;
     const missing = (source: PoolSource, message: string) => statuses.set(source, { source, error: message });
     // what has come in so far, shown soon (the sources still loading keep their pools of the last reading)
-    const show = () => this.take(got, previous);
+    const show = () => this.takeSoon(got, previous);
     const llama = load
       ? (async () => {
           try {
@@ -430,7 +481,15 @@ export class PoolFinder {
     const chain = this.chain
       ? (async () => {
           try {
-            const { pools, failed } = await this.chain!.read();
+            let soon: ReturnType<typeof setTimeout> | undefined;
+            const { pools, failed } = await this.chain!.read((found) => {
+              got.chainSoFar = [...new Map([...(got.chainSoFar ?? []), ...found].map((pool) => [pool.id, pool])).values()];
+              // (the list is put together anew with each: those of a second together)
+              soon ??= setTimeout(() => {
+                soon = undefined;
+                if (!got.chain) show();
+              }, CHAINS_TOGETHER_MS);
+            }).finally(() => clearTimeout(soon));
             if (!pools.length && failed.length) throw new Error(failed.join(', '));
             got.chain = pools;
             statuses.set('chain', { source: 'chain', ...(failed.length ? { note: `ohne ${failed.join(', ')}` } : {}) });
@@ -462,6 +521,7 @@ export class PoolFinder {
     this.running = (async () => {
       try {
         await Promise.all([llama, kyber, merkl, gecko, chain, listing]);
+        if (this.soon) this.take(got, previous);
         const answered = [...statuses.values()].filter((status) => !status.error);
         if (!answered.length) {
           this.error = `Pool-Listen nicht geladen: ${[...statuses.values()].map(({ source, error }) => reasonOf(SOURCE_NAMES[source], error ?? '')).join(' · ')}.`;
@@ -484,7 +544,7 @@ export class PoolFinder {
           rules: FINDER_RULES,
           updatedAt: this.updatedAt,
           checked: this.checked ?? 0,
-          pools: keepBest(this.pools, KEPT_PER_CATEGORY),
+          pools: await keepBest(this.pools, KEPT_PER_CATEGORY),
           vaults: keepBestVaults(this.vaults),
           solStaking: this.staking,
           sources: this.sources,
@@ -607,9 +667,15 @@ function compose(got: Got, previous: readonly FinderPool[]): FinderPool[] {
   };
   const merged = mergePools(
     got.llama ?? [],
-    [got.chain ?? [], got.screener ?? [], got.kyber ?? [], got.gecko ?? [], [...(got.pages ?? [])], [...(got.catalog ?? [])], listed, [...(got.looked ?? [])], got.merkl ?? []],
+    [got.chain ?? [...(got.chainSoFar ?? [])], got.screener ?? [], got.kyber ?? [], got.gecko ?? [], [...(got.pages ?? [])], [...(got.catalog ?? [])], listed, [...(got.looked ?? [])], got.merkl ?? []],
     got.trending ?? [],
   ).flatMap((pool) => ownOf(pool) ?? (hidden(pool) ? [] : (listing?.renewed(pool) ?? pool)));
+  if (!got.chain) {
+    // the directory names them as well, without what their gauge pays and the APR by range: until the chain is read anew,
+    // the last reading stays (until 2.3.3 each new reading left the cards of Aero's pools empty for 20 seconds and more)
+    const before = new Map(previous.flatMap((pool) => (pool.gauge && pool.sources?.includes('chain') ? [[pool.id, pool] as const] : [])));
+    if (before.size) merged.forEach((pool, index) => (merged[index] = (!pool.gauge && before.get(pool.id)) || pool));
+  }
   const ids = new Set(merged.map((pool) => pool.id));
   const carried = previous.filter((pool) => !ids.has(pool.id) && !hidden(pool) && (pool.bot !== undefined || pool.solana !== undefined) && (pool.sources ?? ['defillama']).every((source) => !have.has(source)));
   return withFablesFees([...merged, ...carried], got.fables ?? []);

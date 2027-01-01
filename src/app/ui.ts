@@ -2824,6 +2824,7 @@ export class AppUi {
   /** Has the liquidity at the price of these pools read, in the background (Solana's needs no EVM wallet). */
   private wantRanges(pools: readonly FinderPool[]): void {
     this.rangeReader.want(this.engine ? pools : pools.filter((pool) => pool.solana));
+    this.hooks.poolFinder.first(pools);
   }
 
   /** The APR by range of a pool as a card shows it: known, being read, not to be had just now, or never (undefined). */

@@ -2,8 +2,9 @@
 // gauges and the tapes of Metadex, the numbers the finder makes of them and how they join DefiLlama's entries.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Interface, getAddress } from 'ethers';
-import { type GaugeDexTarget, type MulticallFn, gaugeFinderPools, gaugePoolNumbers, newScanMemory, poolDepthGauge, priceTokens, readMany, scanGaugePools, tapeGrowth } from '../src/gauge-pools.ts';
+import { Interface, type Provider, getAddress } from 'ethers';
+import { ChainPools } from '../src/app/chain-pools.ts';
+import { type GaugeDexTarget, type MulticallFn, gaugeFinderPools, gaugePoolNumbers, newScanMemory, poolDepthGauge, priceTokens, readMany, scanGaugePools, tapeGrowth, tapeRows } from '../src/gauge-pools.ts';
 import { mergePools } from '../src/pool-sources.ts';
 import { type FinderPool, type GaugeAprs, rangeApr } from '../src/pools.ts';
 import { sqrtPriceAtTick } from '../src/math.ts';
@@ -31,6 +32,7 @@ const abi = new Interface([
   'function symbol() view returns (string)',
   'function gaugeFactory() view returns (address)',
   'function clGaugeTape() view returns (address)',
+  'function getPool(address, address, int24) view returns (address)',
 ]);
 const gaugeTape = new Interface([
   'function observe(address gauge, uint48[] secondsAgo) view returns (tuple(uint112 cumulativeEffective, uint112 cumulativeCredited, uint32 blockTimestamp)[])',
@@ -74,6 +76,8 @@ interface FakePool {
   emissions?: bigint;
   fees?: [bigint, bigint];
   volume?: [bigint, bigint];
+  /** Looks like a pool of the factory and is none of it. */
+  foreign?: boolean;
 }
 
 const tokens: Record<string, { symbol: string; decimals: number }> = {
@@ -196,6 +200,7 @@ function fakeChain(past: { seconds: number; staked: number; active: number }[] =
       if (call.name === 'allPoolsLength') return result(pools.length);
       if (call.name === 'allPools') return result(pools[Number(call.args[0])]!.address);
       if (call.name === 'clPoolTape') return result(POOL_TAPE);
+      if (call.name === 'getPool') return result(pools.find((pool) => !pool.foreign && pool.token0 === call.args[0] && pool.token1 === call.args[1] && BigInt(pool.spacing) === call.args[2])?.address ?? '0x0000000000000000000000000000000000000000');
     }
     if (to === GAUGE_FACTORY && call.name === 'clGaugeTape') return result(GAUGE_TAPE);
     if (byGauge.has(to) && call.name === 'gaugeFactory') return result(GAUGE_FACTORY);
@@ -245,7 +250,7 @@ function fakeChain(past: { seconds: number; staked: number; active: number }[] =
     });
     return multicall.encodeFunctionResult('aggregate3', [rows]);
   };
-  return { call, calls };
+  return { call, calls, pools, byAddress };
 }
 
 const target: GaugeDexTarget = { chainId: '8453', dex: 'aero', positionManager: NPM, rewardToken: AERO, stables: [USDC] };
@@ -277,6 +282,82 @@ test('reads the pools with a gauge, their tokens and prices; what never changes 
     assert.ok(!chain.calls.includes(name), `${name} read again`);
   }
   assert.ok(chain.calls.length < first);
+});
+
+test('a few pools alone: only they are asked about, the same numbers, and none the factory does not know', async () => {
+  const chain = fakeChain();
+  const all = await scanGaugePools(chain.call, target, newScanMemory(), NOW * 1000);
+  const memory = newScanMemory();
+  chain.calls.length = 0;
+  // (at(21) has no gauge)
+  const few = await scanGaugePools(chain.call, target, memory, NOW * 1000, [at(22).toLowerCase(), at(21), at(22)]);
+  assert.deepEqual(few.pools, all.pools.filter((pool) => pool.address === at(22)));
+  assert.ok(!chain.calls.includes('allPools'), 'die Liste aller Pools ist nicht nötig');
+  assert.equal(chain.calls.filter((name) => name === 'slot0').length, 1);
+  assert.equal(memory.pools.size, 0, 'der große Durchgang liest sie weiter ganz');
+  // a contract that answers like a pool, with a gauge of its own making
+  const copy = { ...chain.pools[0]!, address: at(99), foreign: true };
+  chain.byAddress.set(copy.address, copy);
+  assert.deepEqual((await scanGaugePools(chain.call, target, newScanMemory(), NOW * 1000, [at(99)])).pools, []);
+  // DEXes whose farms stand in a list of all of them
+  await assert.rejects(scanGaugePools(chain.call, { ...target, voter: at(50) }, newScanMemory(), NOW * 1000, [at(22)]), /einzelne Pools/);
+});
+
+test('the chains one by one: each told as it is read, the pools on screen before them, AERO from the oracle', async () => {
+  const chain = fakeChain();
+  const seen: string[] = [];
+  let destroyed = 0;
+  // OP Mainnet: no pool there says what AERO costs
+  const optimism: GaugeDexTarget = { ...target, chainId: '10' };
+  const other = fakeChain();
+  other.pools.splice(3, 1);
+  const provider = (chainId: string) => ({ call: async ({ data }: { data: string }) => (seen.push(chainId), (chainId === '10' ? other : chain).call(data)), getBlockNumber: () => Promise.reject(new Error('alt')), destroy: () => void destroyed++ }) as unknown as Provider;
+  const asked: string[] = [];
+  const prices: Record<string, number> = { [AERO]: 0.5, [WETH]: 2000, [TKN]: 2 };
+  const pools = new ChainPools(() => [target, optimism], provider, async (chainId, token) => (asked.push(`${chainId} ${token}`), chainId === '10' && getAddress(token) === AERO ? undefined : prices[getAddress(token)]));
+  const few: FinderPool[] = [];
+  await pools.few([{ bot: 'aero', chainId: '10', address: at(22) }, { bot: 'uniswap-v3', chainId: '8453', address: at(20) }, { bot: 'aero', chainId: '8453', address: 'x' }], (found) => few.push(...found));
+  assert.deepEqual(few.map((pool) => [pool.chainId, pool.address]), [['10', at(22)]]);
+  assert.deepEqual([...new Set(seen)], ['10'], 'Base wird dafür nicht gefragt');
+  assert.ok(few[0]!.gauge!.rewardsUsdYear! > 0, 'mit dem Kurs von AERO');
+  assert.equal(destroyed, 1);
+  assert.ok(asked.includes(`8453 ${AERO}`));
+  const told: FinderPool[][] = [];
+  const { pools: all, failed } = await pools.read((found) => void told.push([...found]));
+  assert.deepEqual(failed, []);
+  assert.equal(told.length, 2, 'jede Chain für sich gemeldet');
+  assert.deepEqual(told.flat().map((pool) => pool.id).sort(), all.map((pool) => pool.id).sort());
+  const same = all.find((pool) => pool.chainId === '10' && pool.address === at(22))!;
+  assert.ok(Math.abs(same.gauge!.rewardsUsdYear! / few[0]!.gauge!.rewardsUsdYear! - 1) < 0.01);
+  // Base is silent: the others are there all the same
+  const quiet = new ChainPools(() => [target, optimism], (chainId) => (chainId === '8453' ? ({ call: () => Promise.reject(new Error('stumm')), destroy: () => undefined } as unknown as Provider) : provider(chainId)));
+  const rest = await quiet.read();
+  assert.equal(rest.failed.length, 1);
+  assert.ok(rest.pools.length > 0 && rest.pools.every((pool) => pool.chainId === '10'));
+  // silent only later: its pools stay as they were
+  let down = false;
+  const later = new ChainPools(() => [target, optimism], (chainId) => (down && chainId === '8453' ? ({ call: () => Promise.reject(new Error('stumm')), destroy: () => undefined } as unknown as Provider) : provider(chainId)));
+  const before = await later.read();
+  down = true;
+  const after = await later.read();
+  assert.equal(after.failed.length, 1);
+  assert.deepEqual(after.pools.map((pool) => pool.id).sort(), before.pools.map((pool) => pool.id).sort());
+});
+
+test('the tapes read by hand are what ethers reads, and no answer of them is none', () => {
+  const big = (bits: number, n: number) => (1n << BigInt(bits)) - BigInt(n);
+  const rows = Array.from({ length: 25 }, (_, n) => [big(160, n + 1), 1_800_000_000 - n, n, -n, big(160, 7 * n + 2), big(48, n + 1), big(120, n + 1), BigInt(n), big(120, 3 * n + 1), 5n * BigInt(n), 1n, 2n, 3n, 4n]);
+  const data = poolTape.encodeFunctionResult('observe', [rows]);
+  const [theirs] = poolTape.decodeFunctionResult('observe', data) as unknown as [bigint[][]];
+  const bits = [160, 40, 32, 24, 160, 48, 120, 120, 120, 120, 120, 120, 120, 120];
+  const ours = tapeRows(data, 14)!;
+  assert.equal(ours.length, 25);
+  ours.forEach((row, n) => bits.forEach((size, column) => column !== 3 && assert.equal(row(column, size), theirs[n]![column], `Zeile ${n}, Spalte ${column}`)));
+  assert.equal(tapeRows(undefined, 14), undefined);
+  assert.equal(tapeRows('0x', 14), undefined);
+  assert.equal(tapeRows(data.slice(0, -64), 14), undefined, 'abgeschnitten');
+  assert.equal(tapeRows(`0x${'0'.repeat(62)}40${data.slice(66)}`, 14), undefined, 'keine Liste');
+  assert.deepEqual(tapeRows(poolTape.encodeFunctionResult('observe', [[]]), 14), []);
 });
 
 test('the numbers of a pool: TVL, rewards and fees of a year, volume, APR of the narrowest range', async () => {

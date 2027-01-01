@@ -72,7 +72,7 @@ Aus dem ersten Lauf (31.12.2026):
 
 ## Das Tempo eines Angebots (31.12.2026)
 
-Das Handy schickt höchstens **vier Anfragen zugleich** (`NativeBridge.java`); was auf dem Rechner parallel geht, wartet dort. Ein Angebot auf Base brauchte rund 240 Anfragen: im Mittel 5,0 s, mit den neuen DEXen 6,7 s. Deshalb zählt die Zahl der Anfragen, nicht nur ihre Dauer.
+Das Handy schickt höchstens **vier Anfragen zugleich an einen Host** (`Lanes.java`; bis 2.3.3 vier an alle zusammen); was auf dem Rechner parallel geht, wartet dort. Ein Angebot auf Base brauchte rund 240 Anfragen: im Mittel 5,0 s, mit den neuen DEXen 6,7 s. Deshalb zählt die Zahl der Anfragen, nicht nur ihre Dauer.
 - **Kursfragen gehen gebündelt** über Multicall3 (`src/quoters.ts`, `platform.ts`): Was ein Quoter antwortet, hängt vom Pool ab, nicht davon, wer fragt. Ausnahme: V4-Pools mit Hook, die gehen einzeln (ein Hook darf nach dem Absender fragen).
 - **Höchstens 10 Kursfragen je Bündel** (`MAX_QUOTES`): An allen Knoten der 14 Chains gemessen, 10 gehen überall; 20 lehnen publicnode auf BNB Chain und Mantles eigener Knoten ab, 50 auch beide Knoten von Avalanche, der von Ethereum, der Robinhood Chain, rpc-gel auf Ink und publicnode auf OP Mainnet (Grenze: 50 Millionen Gas je Aufruf). Sagt ein Knoten trotzdem „zu viel“ (`TOO_MUCH`), teilt die App das Bündel.
 - **Die Pools eines Paars** merkt sich die App (`pool-map.ts`), statt sie bei jedem Angebot neu zu suchen.

@@ -44,6 +44,7 @@ import { AppUi, errorText, runningLabel } from './ui.ts';
 import { RESTART_NOTE_KEY } from './tools-ui.ts';
 import { frozenNote } from './web-operation.ts';
 import { unpackKeys } from './vault-secret.ts';
+import { rememberAddressHashes } from '../address-hash.ts';
 import { sleep, useDelay } from '../timers.ts';
 
 /** What the Java side calls on the page. */
@@ -89,6 +90,7 @@ const RECHECK_SHOWN_MS = 15_000;
 declare const __AERO_WEB__: boolean | undefined;
 
 export function start(): void {
+  rememberAddressHashes();
   window.__aeroStarted = true;
   const root = document.getElementById('app');
   if (!root) return;

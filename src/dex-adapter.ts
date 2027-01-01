@@ -10,7 +10,6 @@ import {
   ALGEBRA_POSITION_MANAGER_ABI,
   ALGEBRA_QUOTER_ABI,
   ALGEBRA_ROUTER_ABI,
-  COMMON_POOL_ABI,
   FACTORY_ABI,
   INTEGRAL_FACTORY_ABI,
   INTEGRAL_POOL_ABI,
@@ -44,6 +43,7 @@ import {
 } from './abis.ts';
 import { type RawCaller, SWAP_QUOTER_ADDRESS, quoteWithCode } from './swap-quoter.ts';
 import { isDefinite } from './apr.ts';
+import { v3Pool, v3PoolOf } from './light-read.ts';
 import { chefGaugeOf } from './masterchef.ts';
 import { type DexId, FEE_POOL_KEY } from './dexes.ts';
 import { marginalPriceAfter, MARGINAL_PART, priceAfter } from './uniswap-v4.ts';
@@ -187,14 +187,6 @@ const FACTORY_GETTER_ABI = ['function factory() view returns (address)'] as cons
 export async function factoryOf(adapter: DexAdapter, contract: string, provider: Provider): Promise<string> {
   if (adapter.factoryOf) return getAddress(await adapter.factoryOf(contract, provider));
   return getAddress(await new Contract(contract, FACTORY_GETTER_ABI, provider).factory());
-}
-
-async function v3PoolOf(factory: Contract, tokenA: string, tokenB: string, key: number): Promise<string> {
-  return getAddress(await factory.getPool(tokenA, tokenB, key));
-}
-
-function v3Pool(address: string, provider: Provider): PoolContract {
-  return new Contract(address, COMMON_POOL_ABI, provider) as unknown as PoolContract;
 }
 
 const aeroNpm = lazyInterface(POSITION_MANAGER_ABI);
@@ -443,6 +435,8 @@ export const PROJECT_X_FEE_TIERS: readonly number[] = [100, 500, 3000, 10000, 20
 export const PROJECT_X_ADAPTER: DexAdapter = feeKeyedAdapter('project-x', 'Project X', PROJECT_X_FEE_TIERS, FIRST_ROUTER);
 export const HYPERSWAP_V3_ADAPTER: DexAdapter = feeKeyedAdapter('hyperswap-v3', 'HyperSwap V3', UNISWAP_FEE_TIERS, FIRST_ROUTER);
 
+const algebraPoolAbi = lazyInterface(ALGEBRA_POOL_ABI);
+const integralPoolAbi = lazyInterface(INTEGRAL_POOL_ABI);
 const algebraNpm = lazyInterface(ALGEBRA_POSITION_MANAGER_ABI);
 const algebraRouter = lazyInterface(ALGEBRA_ROUTER_ABI);
 
@@ -451,7 +445,7 @@ const algebraRouter = lazyInterface(ALGEBRA_ROUTER_ABI);
  * the fee of the swap token0 → token1 first, the other direction after it), totalFeeGrowth is the fee growth.
  */
 function algebraPool(address: string, provider: Provider): PoolContract {
-  const pool = new Contract(address, ALGEBRA_POOL_ABI, provider);
+  const pool = new Contract(address, algebraPoolAbi, provider);
   const state = () => pool.globalState() as Promise<{ price: bigint; tick: bigint; fee: bigint }>;
   return {
     slot0: async () => {
@@ -677,7 +671,7 @@ export const UNKNOWN_KEY = -1;
  * next swap from fee() (the plugin's dynamic fee; the last one if fee() is missing), totalFeeGrowth as fee growth.
  */
 function integralPool(address: string, provider: Provider): PoolContract {
-  const pool = new Contract(address, INTEGRAL_POOL_ABI, provider);
+  const pool = new Contract(address, integralPoolAbi, provider);
   const state = () => pool.globalState() as Promise<{ price: bigint; tick: bigint; lastFee: bigint }>;
   return {
     slot0: async () => {

@@ -37,3 +37,48 @@ test('the text is only read at the first use', () => {
   assert.ok(lazy.getFunction('balanceOf'));
   assert.ok(reads > 0);
 });
+
+test('plain calls are written by hand exactly as ethers writes them, and wrong ones are refused as by ethers', () => {
+  const abi = [
+    'function f(address a, uint256 b, int24 c, uint8 d, int256 e) view returns (bool)',
+    'function g(address a, uint32[] b)',
+    'function h(bytes32 a)',
+    'function i(bool a)',
+    'function getPool(address, address, uint24) view returns (address)',
+    'function twice(uint8 a)',
+    'function twice(address a)',
+  ];
+  const [real, lazy] = [new Interface(abi), lazyInterface(abi)];
+  const B = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+  const calls: [string, unknown[]][] = [
+    ['f', [A, 0n, -1, 255, -(2n ** 255n)]],
+    ['f', [B, 2n ** 256n - 1n, -8388608, 0, 2n ** 255n - 1n]],
+    ['f', [B.toLowerCase(), 7, 8388607, 1n, 0]],
+    ['f', [B, '12', 5, 1, 1]],
+    ['g', [A, [0, 3600]]],
+    ['h', [`0x${'ab'.repeat(32)}`]],
+    ['i', [true]],
+    ['getPool', [A, B, 3000]],
+    ['getPool', [A, B, 3000n]],
+    ['twice(uint8)', [3]],
+    ['twice(address)', [B]],
+  ];
+  for (const [name, values] of calls) for (let time = 0; time < 2; time++) assert.equal(lazy.encodeFunctionData(name, values), real.encodeFunctionData(name, values), `${name} ${String(values)}`);
+  const wrong: [string, unknown[]][] = [
+    ['f', [A, -1, 0, 0, 0]],
+    ['f', [A, 2n ** 256n, 0, 0, 0]],
+    ['f', [A, 0, 8388608, 0, 0]],
+    ['f', [A, 0, 0, 256, 0]],
+    ['f', [A, 1.5, 0, 0, 0]],
+    ['f', [A, 0, 0, 0]],
+    ['f', [A, 0, 0, 0, 0, 0]],
+    ['f', [`${B.slice(0, -1)}4`, 0, 0, 0, 0]],
+    ['f', ['0x12', 0, 0, 0, 0]],
+    ['f', [undefined, 0, 0, 0, 0]],
+  ];
+  for (const [name, values] of wrong) {
+    let theirs: unknown;
+    assert.throws(() => real.encodeFunctionData(name, values), (error) => ((theirs = error), true));
+    assert.throws(() => lazy.encodeFunctionData(name, values), (error) => (error as Error).message === (theirs as Error).message, `${name} ${String(values)}`);
+  }
+});

@@ -48,6 +48,23 @@ export interface Attrs {
   onkeydown?: Handler<KeyboardEvent>;
 }
 
+/**
+ * What is picked in a select whose page is drawn anew with it. The field is left first: the page is not drawn while a
+ * field of it has the focus, and a select keeps it after the choice (until 2.3.3 a new order of the pool list showed only
+ * once the user tapped somewhere else). Android's WebView sends input, some pickers only change: told once per choice.
+ */
+export function onChoice(select: HTMLSelectElement, pick: (value: string) => void): void {
+  let shown = select.value;
+  const changed = () => {
+    if (select.value === shown) return;
+    shown = select.value;
+    select.blur();
+    pick(select.value);
+  };
+  select.addEventListener('change', changed);
+  select.addEventListener('input', changed);
+}
+
 export function h<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   attrs: Attrs = {},

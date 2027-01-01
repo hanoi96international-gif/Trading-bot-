@@ -1,12 +1,13 @@
 // The pools with a gauge of Aero (on all of its chains) and of up. (Robinhood Chain), PancakeSwap's CAKE farms (BNB
-// Chain) and the farms of Supernova, Blackhole, Thena and KittenSwap, read through the app's RPCs for the pool finder (src/gauge-pools.ts). Base goes first: AERO's dollar price there is the price of the reward tokens on
-// Aero's other chains (they are redeemed for AERO), which have no pools of their own.
-import type { Provider } from 'ethers';
+// Chain) and the farms of Supernova, Blackhole, Thena and KittenSwap, read through the app's RPCs for the pool finder (src/gauge-pools.ts). All
+// at once; only for AERO's dollar price the others wait for Base: it is the price of the reward tokens on Aero's other chains
+// (they are redeemed for AERO), which have no pools of their own.
+import { type Provider, isAddress } from 'ethers';
 import { REWARD_TOKENS } from '../apr.ts';
 import { chainInfo } from '../chains.ts';
 import { PANCAKE_MASTERCHEFS, dexContracts } from '../dexes.ts';
 import { BLACKHOLE_DEPLOYERS, SUPERNOVA_DEPLOYERS } from '../dex-adapter.ts';
-import { type AlgebraFarmList, type GaugeDexTarget, type GaugeScan, expectedGrowth, gaugeFinderPools, newScanMemory, scanGaugePools, tapeGrowth } from '../gauge-pools.ts';
+import { type AlgebraFarmList, type GaugeDexTarget, type GaugeScan, canScanFew, expectedGrowth, gaugeFinderPools, newScanMemory, scanGaugePools, tapeGrowth } from '../gauge-pools.ts';
 import { MULTICALL3 } from '../multicall.ts';
 import { PoolBooks, bookStyle } from '../pool-books.ts';
 import { dexPoolUrl, geckoPoolUrl } from '../pool-sources.ts';
@@ -113,6 +114,8 @@ export class ChainPools implements ChainPoolReader {
   /** Pools of each factory, tokens and tick spacing of each pool, symbols: they never change. */
   private readonly memory = newScanMemory();
   private readonly books: PoolBooks;
+  /** What each DEX on a chain had the last time it answered. */
+  private readonly last = new Map<string, { at: number; pools: FinderPool[] }>();
 
   constructor(
     private readonly targets: () => GaugeDexTarget[],
@@ -132,14 +135,14 @@ export class ChainPools implements ChainPoolReader {
   /**
    * Prices the pools of the scan do not give: the reward token, and at the farms of the smaller DEXes the tokens of
    * farms that pay (most of their pools are too thin to price a token from; the wallet's oracle reads the deeper pools
-   * of Uniswap and the other DEXes of the chain).
+   * of Uniswap and the other DEXes of the chain). `all`: of a few pools, which hardly price each other, every token.
    */
-  private async addPrices(target: GaugeDexTarget, scan: GaugeScan): Promise<void> {
+  private async addPrices(target: GaugeDexTarget, scan: GaugeScan, all = false): Promise<void> {
     if (!this.priceOf) return;
     const wanted = new Set<string>([target.rewardToken]);
-    if (target.algebraFarms || target.voter || target.rewardAtPool) {
+    if (all || target.algebraFarms || target.voter || target.rewardAtPool) {
       for (const read of scan.pools) {
-        if (!((read.emissionsPerSecond ?? 0) > 0)) continue;
+        if (!all && !((read.emissionsPerSecond ?? 0) > 0)) continue;
         wanted.add(read.token0);
         wanted.add(read.token1);
       }
@@ -155,7 +158,49 @@ export class ChainPools implements ChainPoolReader {
     }
   }
 
-  async read(): Promise<{ pools: FinderPool[]; failed: string[] }> {
+  /**
+   * One DEX on one chain: its pools for the finder (`only`: of these alone). `aeroUsd`: what AERO costs on Base, asked for
+   * where the pools of the chain do not say it; `told`: the scan, before what takes longer.
+   */
+  private async poolsOf(target: GaugeDexTarget, provider: Provider, aeroUsd: () => Promise<number | undefined>, only?: readonly string[], told?: (scan: GaugeScan) => void): Promise<FinderPool[]> {
+    const call = (data: string) => provider.call({ to: MULTICALL3, data });
+    const scan = await scanGaugePools(call, target, this.memory, Date.now(), only);
+    told?.(scan);
+    const reward = target.rewardToken.toLowerCase();
+    if (target.dex === 'aero' && !scan.prices.has(reward)) {
+      const usd = await aeroUsd();
+      if (usd) scan.prices.set(reward, usd);
+    }
+    // what the pools' own books say of the last day (nodes without old states: the finder reckons it)
+    const [growth] = await Promise.all([
+      this.books.growth(target.chainId, provider, scan.pools.map((pool) => ({ address: pool.address, style: bookStyle(target.dex), tickSpacing: pool.tickSpacing, expected: expectedGrowth(pool) }))),
+      this.addPrices(target, scan, only !== undefined),
+    ]);
+    const booked = growth.some(Boolean) ? growth : await tapeGrowth(call, scan).catch(() => growth);
+    scan.pools.forEach((pool, index) => (pool.growth = booked[index]));
+    return gaugeFinderPools(
+      scan,
+      {
+        chain: chainName(target),
+        project: FINDER_NAMES[target.dex].project,
+        reward: FINDER_NAMES[target.dex].reward,
+        url: (address) =>
+          dexPoolUrl({ bot: target.dex, chainId: target.chainId, address }) ??
+          geckoPoolUrl(target.chainId, address) ??
+          `${chainInfo(target.chainId)?.explorer ?? ''}/address/${address}`,
+      },
+      // the farms of the smaller DEXes are often small: every farm from 100 $ on (Supernova has 52, most below 1,000 $)
+      target.algebraFarms || target.voter || target.rewardAtPool ? FARM_MIN_TVL_USD : MIN_TVL_USD,
+    );
+  }
+
+  /** What AERO costs, from the wallet's oracle; the whole scan of Base, which says it as well, takes ten times as long. */
+  private aeroPrice(base: GaugeDexTarget | undefined): Promise<number | undefined> {
+    return base && this.priceOf ? this.priceOf(base.chainId, base.rewardToken).then((usd) => (usd !== undefined && Number.isFinite(usd) && usd > 0 ? usd : undefined), () => undefined) : Promise.resolve(undefined);
+  }
+
+  /** `came`: told the pools of each DEX on a chain as soon as it is read (some need ten times as long as others). */
+  async read(came?: (pools: readonly FinderPool[]) => void): Promise<{ pools: FinderPool[]; failed: string[] }> {
     const targets = this.targets();
     const pools: FinderPool[] = [];
     const failed: string[] = [];
@@ -168,54 +213,68 @@ export class ChainPools implements ChainPoolReader {
       }
       return provider;
     };
-    const run = async (target: GaugeDexTarget): Promise<GaugeScan | undefined> => {
-      const name = chainInfo(target.chainId)?.name ?? `Chain ${target.chainId}`;
+    const base = targets.find(isBase);
+    let tellAero: (usd: number | undefined) => void = () => undefined;
+    const fromBase = new Promise<number | undefined>((resolve) => (tellAero = resolve));
+    if (!base) tellAero(undefined);
+    let aero: Promise<number | undefined> | undefined;
+    const aeroUsd = () => (aero ??= Promise.race([fromBase, this.aeroPrice(base).then((usd) => usd ?? fromBase)]));
+    const run = async (target: GaugeDexTarget): Promise<void> => {
       try {
-        const provider = providerOf(target.chainId);
-        const call = (data: string) => provider.call({ to: MULTICALL3, data });
-        const scan = await scanGaugePools(call, target, this.memory);
-        // what the pools' own books say of the last day (nodes without old states: the finder reckons it)
-        const [growth] = await Promise.all([
-          this.books.growth(target.chainId, provider, scan.pools.map((pool) => ({ address: pool.address, style: bookStyle(target.dex), tickSpacing: pool.tickSpacing, expected: expectedGrowth(pool) }))),
-          this.addPrices(target, scan),
-        ]);
-        const booked = growth.some(Boolean) ? growth : await tapeGrowth(call, scan).catch(() => growth);
-        scan.pools.forEach((pool, index) => (pool.growth = booked[index]));
-        pools.push(
-          ...gaugeFinderPools(
-            scan,
-            {
-              chain: name,
-              project: FINDER_NAMES[target.dex].project,
-              reward: FINDER_NAMES[target.dex].reward,
-              url: (address) =>
-                dexPoolUrl({ bot: target.dex, chainId: target.chainId, address }) ??
-                geckoPoolUrl(target.chainId, address) ??
-                `${chainInfo(target.chainId)?.explorer ?? ''}/address/${address}`,
-            },
-            // the farms of the smaller DEXes are often small: every farm from 100 $ on (Supernova has 52, most below 1,000 $)
-            target.algebraFarms || target.voter || target.rewardAtPool ? FARM_MIN_TVL_USD : MIN_TVL_USD,
-          ),
-        );
-        return scan;
+        const found = await this.poolsOf(target, providerOf(target.chainId), target === base ? async () => undefined : aeroUsd, undefined, (scan) => target === base && tellAero(scan.prices.get(target.rewardToken.toLowerCase())));
+        this.last.set(nameOf(target), { at: Date.now(), pools: found });
+        pools.push(...found);
+        came?.(found);
       } catch (error) {
-        failed.push(`${FINDER_NAMES[target.dex].label} ${name}: ${short(error)}`);
-        return undefined;
+        // (silent this time: its pools stay as they were, otherwise their cards lose what the gauges pay)
+        const before = this.last.get(nameOf(target));
+        if (before && Date.now() - before.at < SILENT_KEEPS_MS) pools.push(...before.pools);
+        failed.push(`${FINDER_NAMES[target.dex].label} ${chainName(target)}: ${short(error)}`);
+      } finally {
+        // (Base did not answer: the others do without the price)
+        if (target === base) tellAero(undefined);
       }
     };
     try {
-      const base = targets.find((target) => target.chainId === '8453' && target.dex === 'aero');
-      const baseScan = base ? await run(base) : undefined;
-      const aeroUsd = base && baseScan?.prices.get(base.rewardToken.toLowerCase());
-      await Promise.all(
-        targets.filter((target) => target !== base).map((target) => run(target.dex === 'aero' && aeroUsd ? { ...target, rewardUsd: aeroUsd } : target)),
-      );
+      await Promise.all(targets.map(run));
     } finally {
       for (const provider of providers.values()) provider.destroy();
     }
     return { pools, failed };
   }
+
+  /**
+   * Some pools before all the others: those on the screen, while `read` is under way (it reads 1,500 of them, which takes a
+   * phone 10 to 20 seconds). Nothing is said of a pool that cannot be read alone; `read` will have it.
+   */
+  async few(wanted: readonly Pick<FinderPool, 'bot' | 'chainId' | 'address'>[], came: (pools: readonly FinderPool[]) => void): Promise<void> {
+    const targets = this.targets();
+    let aero: Promise<number | undefined> | undefined;
+    const aeroUsd = () => (aero ??= this.aeroPrice(targets.find(isBase)));
+    await Promise.all(
+      targets.filter(canScanFew).map(async (target) => {
+        const only = wanted.flatMap(({ bot, chainId, address }) => (bot === target.dex && chainId === target.chainId && address && isAddress(address) ? [address] : []));
+        if (!only.length) return;
+        const provider = this.connect(target.chainId);
+        try {
+          const found = await this.poolsOf(target, provider, aeroUsd, only);
+          if (found.length) came(found);
+        } catch {
+          // (said by `read`)
+        } finally {
+          provider.destroy();
+        }
+      }),
+    );
+  }
 }
+
+/** How long the pools of a chain that does not answer any more stay as they were last read. */
+const SILENT_KEEPS_MS = 6 * 3_600_000;
+
+const nameOf = (target: GaugeDexTarget): string => `${target.chainId}:${target.dex}`;
+const isBase = (target: GaugeDexTarget): boolean => target.chainId === '8453' && target.dex === 'aero';
+const chainName = (target: GaugeDexTarget): string => chainInfo(target.chainId)?.name ?? `Chain ${target.chainId}`;
 
 /** Tokens priced from the wallet's oracle at a time. */
 const PRICE_PARALLEL = 6;

@@ -1716,6 +1716,13 @@ Object.getPrototypeOf(page.locator('html')).allInnerTexts = async function (this
     if (texts) return texts;
   }
 };
+// A finger that picks from a select leaves the focus on it, and the page is not drawn while a field has the focus: a new order
+// of the pool list showed only after another tap (until 2.3.3), and no test saw it because Playwright picks without the focus.
+const choose = Object.getPrototypeOf(page.locator('html')).selectOption as (...args: unknown[]) => Promise<string[]>;
+Object.getPrototypeOf(page.locator('html')).selectOption = async function (this: any, ...args: unknown[]): Promise<string[]> {
+  await this.focus();
+  return choose.apply(this, args);
+};
 // The app keeps a number and its unit together with a protected space (glue in dom.ts). For the checks it is a space.
 const locators = Object.getPrototypeOf(page.locator('body')) as Record<string, (...args: unknown[]) => Promise<unknown>>;
 const spaced = (value: unknown): unknown => (typeof value === 'string' ? value.replace(/\u00a0/g, ' ') : Array.isArray(value) ? value.map(spaced) : value);

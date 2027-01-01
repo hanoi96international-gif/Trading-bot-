@@ -1,9 +1,15 @@
-# Offene Punkte (Stand 01.01.2027, released ist 2.3.3)
+# Offene Punkte (Stand 01.01.2027, released ist 2.3.4)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 ## 0. Aufträge des Nutzers, die gerade laufen
+
+**„Wenn ich von empfohlen auf apr 24hr Wechsel oder so macht er das nicht oder dauert ewig / Pools mit apr laden dauert auch ewig“** (Nutzer, 01.01.2027), released mit 2.3.4:
+- [x] Die Reihenfolge wechselt nach 0,1 s, die APR je Range steht nach 3 bis 10 statt nach 20 bis 35 Sekunden (`notes/tempo/README.md`).
+- [ ] Noch schneller ginge es mit dem Kurs aus dem Pool selbst statt der Suche über alle DEXe (Idee dort, nicht gebaut).
+
+**Byreal und PancakeSwap auf Solana in die App** (in Arbeit, noch nicht auf `main`).
 
 **Aufträge vom 30.12.2026, released mit 2.3.3** (01.01.2027, versionCode 112, Branch `claude/nifty-lovelace-vqaopp`).
 Messungen, Zahlen und Gründe: `notes/pool-suche/README.md`, `notes/tausch/README.md`, `notes/aktien-etf/README.md`, `notes/herausgeber/README.md`; Aufbau: `notes/entwickler.md`, „Neu in 2.3.3“.

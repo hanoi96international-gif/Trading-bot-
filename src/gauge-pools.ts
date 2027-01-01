@@ -50,6 +50,7 @@ const FACTORY_ABI = lazyInterface([
   'function allPoolsLength() view returns (uint256)',
   'function allPools(uint256) view returns (address)',
   'function clPoolTape() view returns (address)',
+  'function getPool(address, address, int24) view returns (address)',
 ]);
 const POOL_ABI = lazyInterface([
   'function gauge() view returns (address)',
@@ -288,6 +289,31 @@ function decode(iface: Interface, name: string, data: string | undefined): reado
   }
 }
 
+/**
+ * The rows of an answer of the tapes, each `size` words long, read by hand: 25 rows of 14 numbers for each of a few hundred
+ * pools, of which the app needs four or five columns (ethers made all of them, a third of what the whole scan cost a phone).
+ */
+type TapeRow = (column: number, bits: number) => bigint;
+export function tapeRows(data: string | undefined, size: number): TapeRow[] | undefined {
+  const WORD = 64;
+  // (one list: where it begins, how many rows it has, the rows)
+  if (data === undefined || data.length < 2 + 2 * WORD || BigInt(data.slice(0, 2 + WORD)) !== 32n) return undefined;
+  const count = BigInt(`0x${data.slice(2 + WORD, 2 + 2 * WORD)}`);
+  if (BigInt(data.length - 2 - 2 * WORD) < count * BigInt(size * WORD)) return undefined;
+  return Array.from({ length: Number(count) }, (_, row) => (column, bits) => {
+    const at = 2 + (2 + row * size + column) * WORD;
+    return BigInt.asUintN(bits, BigInt(`0x${data.slice(at, at + WORD)}`));
+  });
+}
+/** Columns of GAUGE_TAPE_ABI's and POOL_TAPE_ABI's observe, and how many there are. */
+const GAUGE_TAPE = { size: 3, effective: 0, time: 2 } as const;
+const POOL_TAPE = { size: 14, perStaked: 0, time: 1, perLiquidity: 4, volume0: 6, volume1: 7, fee0: 8, fee1: 9 } as const;
+
+/** Price and tick of a pool: the first two words of slot0, whatever the DEX has after them. */
+function slotOf(data: string | undefined): readonly [price: bigint, tick: bigint] | undefined {
+  return data !== undefined && /^0x[0-9a-fA-F]{128}/.test(data) ? [BigInt.asUintN(160, BigInt(data.slice(0, 66))), BigInt.asIntN(24, BigInt(`0x${data.slice(66, 130)}`))] : undefined;
+}
+
 function symbolOf(data: string | undefined): string | undefined {
   const text = decode(ERC20, 'symbol', data)?.[0];
   if (typeof text === 'string' && text.trim()) return clean(text);
@@ -309,9 +335,11 @@ function clean(text: string): string {
 
 /**
  * Reads one DEX on one chain: all pools of its factory, the gauge of each, the numbers of the pools with a gauge, their
- * tokens and the rewards of the gauges. `memory` keeps what does not change for the next reading.
+ * tokens and the rewards of the gauges. `memory` keeps what does not change for the next reading. `only`: of these pools
+ * alone, where the DEX can be asked about single ones (canScanFew); they must be the factory's own.
  */
-export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, memory: ScanMemory, now = Date.now()): Promise<GaugeScan> {
+export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, memory: ScanMemory, now = Date.now(), only?: readonly string[]): Promise<GaugeScan> {
+  if (only && !canScanFew(target)) throw new Error('einzelne Pools sind hier nicht zu lesen');
   if (target.masterChef) return scanChefPools(call, target, target.masterChef, memory, now);
   const key = `${target.chainId}:${target.dex}`;
   // Ramses V3 has no factory() at its position manager: its pools come from the voter
@@ -334,7 +362,7 @@ export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, 
   if (length < 0) throw new Error('Pools der Factory nicht lesbar');
   // the factory only ever adds pools: read the new ones
   const known = memory.pools.get(key) ?? [];
-  if (known.length < length) {
+  if (!only && known.length < length) {
     const indexes = Array.from({ length: length - known.length }, (_, index) => known.length + index);
     const answers = await readMany(
       call,
@@ -344,7 +372,7 @@ export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, 
     if (added.some((each) => each === undefined)) throw new Error('Pools der Factory nicht lesbar');
     memory.pools.set(key, [...known, ...(added as string[])]);
   }
-  const all = memory.pools.get(key)!;
+  const all = only ? [...new Set(only.map((pool) => getAddress(pool)))] : memory.pools.get(key)!;
   // a gauge can come later (or go): asked every time
   const gauges = (
     await readMany(
@@ -439,7 +467,9 @@ export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, 
       poolTape
         ? { to: poolTape, data: POOL_TAPE_ABI.encodeFunctionData('observe', [pool, [0, HOUR_SECONDS, DAY_SECONDS / 4]]) }
         : { to: pool, data: POOL_ABI.encodeFunctionData('fee') },
-      { to: pool, data: POOL_ABI.encodeFunctionData('fee') },
+      only
+        ? { to: factory, data: FACTORY_ABI.encodeFunctionData('getPool', [known.token0, known.token1, known.tickSpacing]) }
+        : { to: pool, data: POOL_ABI.encodeFunctionData('fee') },
     );
   }
   const answers = await readMany(call, calls);
@@ -448,15 +478,15 @@ export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, 
     await breathe();
     const at = (offset: number) => answers[index * PER_POOL + offset];
     const known = memory.static.get(pool)!;
-    const slot = decode(POOL_ABI, 'slot0', at(0));
+    const slot = slotOf(at(0));
     const liquidity = uintIn(at(1));
-    if (!slot || liquidity === undefined) continue;
+    if (!slot || liquidity === undefined || (only && addressIn(at(11)) !== pool)) continue;
     const read: GaugePoolRead = {
       address: pool,
       gauge,
       ...known,
-      sqrtPriceX96: slot[0] as bigint,
-      tick: Number(slot[1] as bigint),
+      sqrtPriceX96: slot[0],
+      tick: Number(slot[1]),
       liquidity,
       stakedLiquidity: uintIn(at(2)) ?? 0n,
       fee: Number(uintIn(at(3)) ?? 0n),
@@ -484,6 +514,9 @@ export async function scanGaugePools(call: MulticallFn, target: GaugeDexTarget, 
   }
   return { ...finishScan(target, memory, tokenSet, reads, all.length), ...(poolTape ? { poolTape } : {}) };
 }
+
+/** The pools of this DEX know their gauge themselves (the farms of the others are found over a list of all of them). */
+export const canScanFew = (target: GaugeDexTarget): boolean => !target.masterChef && !target.voter && !target.algebraFarms;
 
 /** The factory of the DEX's position manager (once). */
 async function factoryOf(call: MulticallFn, target: GaugeDexTarget, memory: ScanMemory): Promise<string> {
@@ -755,7 +788,7 @@ async function scanChefPools(call: MulticallFn, target: GaugeDexTarget, chef: st
     await breathe();
     const at = (offset: number) => answers[index * PER_POOL + offset];
     const full = decode(PANCAKE_POOL_ABI, 'slot0', at(0));
-    const slot = full ?? decode(POOL_ABI, 'slot0', at(0));
+    const slot = slotOf(at(0));
     const liquidity = uintIn(at(1));
     if (!slot || liquidity === undefined) continue;
     const period = decode(CHEF_ABI, 'getLatestPeriodInfo', at(4));
@@ -765,8 +798,8 @@ async function scanChefPools(call: MulticallFn, target: GaugeDexTarget, chef: st
       address: pool,
       gauge: getAddress(chef),
       ...memory.static.get(pool)!,
-      sqrtPriceX96: slot[0] as bigint,
-      tick: Number(slot[1] as bigint),
+      sqrtPriceX96: slot[0],
+      tick: Number(slot[1]),
       liquidity,
       stakedLiquidity: uintIn(at(5)) ?? 0n,
       fee,
@@ -824,12 +857,11 @@ export function slotFeeShare(slot0: string | undefined): number | undefined {
 
 /** Emissions per second over the window of an answer of the gauge tape (at least 10 minutes of it). */
 function tapeEmissions(data: string | undefined): number | undefined {
-  const rows = decode(GAUGE_TAPE_ABI, 'observe', data)?.[0] as { cumulativeEffective: bigint; blockTimestamp: bigint }[] | undefined;
-  const [now, then] = rows ?? [];
-  if (!now || !then || Number(then.blockTimestamp) === 0) return undefined;
-  const seconds = Number(now.blockTimestamp) - Number(then.blockTimestamp);
+  const [now, then] = (tapeRows(data, GAUGE_TAPE.size) ?? []).map((row) => ({ time: Number(row(GAUGE_TAPE.time, 32)), effective: row(GAUGE_TAPE.effective, 112) }));
+  if (!now || !then || then.time === 0) return undefined;
+  const seconds = now.time - then.time;
   if (seconds < 600) return undefined;
-  const delta = now.cumulativeEffective - then.cumulativeEffective;
+  const delta = now.effective - then.effective;
   return delta > 0n ? Number(delta) / seconds : 0;
 }
 
@@ -855,40 +887,39 @@ export async function tapeGrowth(call: MulticallFn, scan: Pick<GaugeScan, 'pools
 const TAPE_BATCH = 12;
 
 function growthOf(data: string | undefined, keep: number): BookGrowth | undefined {
-  const rows = decode(POOL_TAPE_ABI, 'observe', data)?.[0] as (TapeLiquidity & { cumulativeFee0: bigint; cumulativeFee1: bigint })[] | undefined;
-  if (!rows || rows.length < 2 || Number(rows[rows.length - 1]!.blockTimestamp) === 0) return undefined;
+  const rows = tapeRows(data, POOL_TAPE.size)?.map((row) => ({
+    time: Number(row(POOL_TAPE.time, 40)),
+    perLiquidity: row(POOL_TAPE.perLiquidity, 160),
+    fee0: row(POOL_TAPE.fee0, 120),
+    fee1: row(POOL_TAPE.fee1, 120),
+  }));
+  if (!rows || rows.length < 2 || rows[rows.length - 1]!.time === 0) return undefined;
   const sum = { growth0: 0, growth1: 0 };
   for (let part = 1; part < rows.length; part++) {
     const [late, early] = [rows[part - 1]!, rows[part]!];
-    const seconds = Number(late.blockTimestamp) - Number(early.blockTimestamp);
-    const inverse = Number(late.secondsPerLiquidityCumulativeX128 - early.secondsPerLiquidityCumulativeX128) / 2 ** 128 / seconds;
+    const seconds = late.time - early.time;
+    const inverse = Number(late.perLiquidity - early.perLiquidity) / 2 ** 128 / seconds;
     if (!(seconds > 0) || !(inverse > 0) || !Number.isFinite(inverse)) continue;
-    sum.growth0 += Number(late.cumulativeFee0 - early.cumulativeFee0) * inverse * keep;
-    sum.growth1 += Number(late.cumulativeFee1 - early.cumulativeFee1) * inverse * keep;
+    sum.growth0 += Number(late.fee0 - early.fee0) * inverse * keep;
+    sum.growth1 += Number(late.fee1 - early.fee1) * inverse * keep;
   }
-  const days = (Number(rows[0]!.blockTimestamp) - Number(rows[rows.length - 1]!.blockTimestamp)) / DAY_SECONDS;
+  const days = (rows[0]!.time - rows[rows.length - 1]!.time) / DAY_SECONDS;
   return days > 0.5 ? { growth0: sum.growth0 / days, growth1: sum.growth1 / days } : undefined;
 }
 
 /** Fees and volume of a day from an answer of the pool tape (scaled up from a shorter window). */
 function tapeFees(data: string | undefined): Pick<GaugePoolRead, 'fees0PerDay' | 'fees1PerDay' | 'volume0PerDay' | 'volume1PerDay'> | undefined {
-  const rows = decode(POOL_TAPE_ABI, 'observe', data)?.[0] as
-    | { blockTimestamp: bigint; cumulativeFee0: bigint; cumulativeFee1: bigint; cumulativeVolume0: bigint; cumulativeVolume1: bigint }[]
-    | undefined;
+  const rows = tapeRows(data, POOL_TAPE.size);
   const [now, then] = [rows?.[0], rows?.[rows.length - 1]];
-  if (!now || !then || Number(now.blockTimestamp) === 0 || Number(then.blockTimestamp) === 0) return undefined;
-  const seconds = Number(now.blockTimestamp) - Number(then.blockTimestamp);
+  if (!now || !then || now(POOL_TAPE.time, 40) === 0n || then(POOL_TAPE.time, 40) === 0n) return undefined;
+  const seconds = Number(now(POOL_TAPE.time, 40) - then(POOL_TAPE.time, 40));
   if (seconds < 600) return undefined;
-  const perDay = (a: bigint, b: bigint) => (Number(a > b ? a - b : 0n) / seconds) * DAY_SECONDS;
-  return {
-    fees0PerDay: perDay(now.cumulativeFee0, then.cumulativeFee0),
-    fees1PerDay: perDay(now.cumulativeFee1, then.cumulativeFee1),
-    volume0PerDay: perDay(now.cumulativeVolume0, then.cumulativeVolume0),
-    volume1PerDay: perDay(now.cumulativeVolume1, then.cumulativeVolume1),
+  const perDay = (column: number) => {
+    const [a, b] = [now(column, 120), then(column, 120)];
+    return (Number(a > b ? a - b : 0n) / seconds) * DAY_SECONDS;
   };
+  return { fees0PerDay: perDay(POOL_TAPE.fee0), fees1PerDay: perDay(POOL_TAPE.fee1), volume0PerDay: perDay(POOL_TAPE.volume0), volume1PerDay: perDay(POOL_TAPE.volume1) };
 }
-
-type TapeLiquidity = { blockTimestamp: bigint; secondsPerStakedLiquidityCumulativeX128: bigint; secondsPerLiquidityCumulativeX128: bigint };
 
 /**
  * The liquidity at the price as a new position will meet it, from the pool tape: the mean over the last hour, 6 hours
@@ -899,21 +930,21 @@ type TapeLiquidity = { blockTimestamp: bigint; secondsPerStakedLiquidityCumulati
  */
 function tapeLiquidity(hours: string | undefined, day: string | undefined, moment: Pick<GaugePoolRead, 'liquidity' | 'stakedLiquidity'>): Pick<GaugePoolRead, 'usualLiquidity' | 'usualStaked'> {
   const windows = [hours, day].flatMap((data) => {
-    const rows = decode(POOL_TAPE_ABI, 'observe', data)?.[0] as TapeLiquidity[] | undefined;
+    const rows = tapeRows(data, POOL_TAPE.size);
     const now = rows?.[0];
     return now ? rows.slice(1).map((then) => ({ now, then })) : [];
   });
-  const usual = (field: 'secondsPerStakedLiquidityCumulativeX128' | 'secondsPerLiquidityCumulativeX128', at: bigint): number | undefined => {
+  const usual = (column: number, at: bigint): number | undefined => {
     const inverse = windows.flatMap(({ now, then }) => {
-      const seconds = Number(now.blockTimestamp) - Number(then.blockTimestamp);
-      const grown = Number(now[field] - then[field]) / 2 ** 128;
-      return Number(then.blockTimestamp) > 0 && seconds >= 600 && grown > 0 ? [grown / seconds] : [];
+      const seconds = Number(now(POOL_TAPE.time, 40) - then(POOL_TAPE.time, 40));
+      const grown = Number(now(column, 160) - then(column, 160)) / 2 ** 128;
+      return then(POOL_TAPE.time, 40) > 0n && seconds >= 600 && grown > 0 ? [grown / seconds] : [];
     });
     if (!inverse.length || at === 0n) return undefined;
     return Math.max(inverse.length / inverse.reduce((sum, each) => sum + each, 0), Number(at) * MOMENT_PART);
   };
-  const usualLiquidity = usual('secondsPerLiquidityCumulativeX128', moment.liquidity);
-  const usualStaked = usual('secondsPerStakedLiquidityCumulativeX128', moment.stakedLiquidity);
+  const usualLiquidity = usual(POOL_TAPE.perLiquidity, moment.liquidity);
+  const usualStaked = usual(POOL_TAPE.perStaked, moment.stakedLiquidity);
   return { ...(usualLiquidity !== undefined ? { usualLiquidity } : {}), ...(usualStaked !== undefined ? { usualStaked } : {}) };
 }
 

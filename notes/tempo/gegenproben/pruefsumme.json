@@ -1,0 +1,7 @@
+[
+ [
+  "Gemerktes ist falsch",
+  "known.set(key, made.slice());",
+  "known.set(key, made.slice().reverse());"
+ ]
+]

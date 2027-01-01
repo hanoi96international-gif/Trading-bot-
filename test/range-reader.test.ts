@@ -42,7 +42,7 @@ test('which pools it reads: bot pools on an EVM chain without a gauge, not Aero 
   assert.deepEqual(plainRewards(pool('i', { merkl: { apr: 5 } })), { symbol: 'Merkl', farm: false });
 });
 
-test('reads each shown pool once, a few at a time, tells the page, and again after a while', async () => {
+test('reads each shown pool once, a screen of them at a time, tells the page, and again after a while', async () => {
   let now = 1_000_000;
   const asked: string[] = [];
   let running = 0;
@@ -68,7 +68,7 @@ test('reads each shown pool once, a few at a time, tells the page, and again aft
   reader.want(pools);
   await reader.settled();
   assert.equal(asked.length, 7, 'each once');
-  assert.ok(most <= 4, `höchstens 4 zugleich: ${most}`);
+  assert.equal(most, 7, 'alle sieben zugleich: einer nach dem anderen brauchte am Handy eine halbe Minute');
   assert.equal(reader.pending(pools[0]!), false);
   const gauge = reader.gauge(pools[0]!)!;
   assert.equal(gauge.plain, 'position');
@@ -84,6 +84,35 @@ test('reads each shown pool once, a few at a time, tells the page, and again aft
   reader.want(pools);
   await reader.settled();
   assert.equal(asked.length, 14);
+});
+
+test('a longer list waits for its turn, and loses it when another one is shown; a dialog waits on', async () => {
+  const asked: string[] = [];
+  let running = 0;
+  let most = 0;
+  const reader = new RangeReader(
+    async (p) => {
+      asked.push(p.id);
+      most = Math.max(most, ++running);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      running--;
+      return depth;
+    },
+    () => undefined,
+  );
+  const many = Array.from({ length: 100 }, (_, i) => pool(`alt${i}`));
+  reader.want(many);
+  const dialog = reader.readNow(many[99]!);
+  const next = [pool('neu1'), pool('neu2'), many[0]!];
+  reader.want(next);
+  assert.equal(reader.pending(next[0]!), true);
+  assert.equal(reader.pending(many[60]!), false, 'nicht mehr zu sehen, nicht mehr gefragt');
+  await dialog;
+  await reader.settled();
+  assert.equal(most, 30);
+  assert.equal(asked.length, 33, `30 waren unterwegs, dazu der Dialog und die zwei neuen: ${asked.length}`);
+  assert.deepEqual(asked.slice(30).sort(), ['alt99', 'neu1', 'neu2']);
+  assert.equal(reader.pending(next[0]!), false);
 });
 
 test('fees put right without a word: the corrected pool is not corrected again and is read with its source\'s numbers', async () => {
@@ -249,7 +278,7 @@ test('the results of a long list come in larger lots the longer the page takes t
       draws.push(from);
     },
   );
-  reader.want(Array.from({ length: 80 }, (_, i) => pool(`p${i}`)));
+  reader.want(Array.from({ length: 600 }, (_, i) => pool(`p${i}`)));
   await reader.settled();
   await new Promise((resolve) => setTimeout(resolve, 1_100));
   assert.ok(draws.length >= 2 && draws.length <= 4, `${draws.length}-mal gezeichnet`);
@@ -269,7 +298,7 @@ test('laying out and painting counts as drawing too: the next results wait for i
     // (made at once, on the screen after 200 ms)
     new DrawPace((done) => void setTimeout(done, 200)),
   );
-  reader.want(Array.from({ length: 80 }, (_, i) => pool(`p${i}`)));
+  reader.want(Array.from({ length: 600 }, (_, i) => pool(`p${i}`)));
   await reader.settled();
   await new Promise((resolve) => setTimeout(resolve, 1_100));
   assert.ok(draws.length >= 2 && draws.length <= 4, `${draws.length}-mal gezeichnet`);

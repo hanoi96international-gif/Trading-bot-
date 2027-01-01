@@ -14,6 +14,8 @@ public final class AeroApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        // kept connections (Android keeps five): the page asks more hosts than that at once, and a new one costs a handshake
+        System.setProperty("http.maxConnections", String.valueOf(Lanes.IN_ALL));
         // (before the first WebView of this process opens them)
         Traces.sweep(getDir("webview", MODE_PRIVATE), getCacheDir(), Prefs.browserUsed(this));
     }

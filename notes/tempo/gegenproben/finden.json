@@ -1,0 +1,37 @@
+[
+ [
+  "Karten leer bis zum Ende",
+  "if (before.size) merged.forEach(",
+  "if (!before) merged.forEach("
+ ],
+ [
+  "jeder Pool mehrmals gefragt",
+  "&& !this.askedFirst.has(pool.id)",
+  ""
+ ],
+ [
+  "alte Antwort nach dem Durchgang",
+  "if (got.chain || this.lastGot !== got) return;",
+  ""
+ ],
+ [
+  "einzelne Chains kommen nicht in die Liste",
+  "[got.chain ?? [...(got.chainSoFar ?? [])],",
+  "[got.chain ?? [],"
+ ],
+ [
+  "für jede Quelle neu zusammengestellt",
+  "this.restUntil = took > NO_TIME_MS ? performance.now() + RESTS * took : 0;",
+  "this.restUntil = 0;"
+ ],
+ [
+  "Gesuchtes wartet",
+  "this.takeLatePools(true);",
+  "this.takeLatePools();"
+ ],
+ [
+  "das Letzte fehlt am Ende",
+  "        if (this.soon) this.take(got, previous);\n",
+  ""
+ ]
+]

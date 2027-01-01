@@ -14,6 +14,7 @@ import { type DexId, dexContracts } from '../dexes.ts';
 import type { MarketPrice } from '../market-price.ts';
 import { isPosition } from '../nfts.ts';
 import { PriceOracle, type PriceSource, factoryContract, knownStables, knownTokens } from '../prices.ts';
+import { balanceOf } from '../light-read.ts';
 import { sleep } from '../timers.ts';
 import { listedTokens } from '../token-list.ts';
 import { trustedToken } from '../fund-tokens.ts';
@@ -321,7 +322,7 @@ export class WalletHome {
     const amounts = new Map<string, bigint>();
     const readAmount = async (address: string): Promise<void> => {
       try {
-        amounts.set(address, (await new Contract(address, ERC20_ABI, provider).balanceOf(account)) as bigint);
+        amounts.set(address, await balanceOf(provider, address, account));
       } catch (error) {
         if (!isDefinite(error)) {
           silent.add(address);

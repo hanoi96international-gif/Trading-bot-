@@ -1,0 +1,22 @@
+[
+ [
+  "zu große Zahl",
+  "if ((whole[1] ? BigInt.asUintN(bits, number) : BigInt.asIntN(bits, number)) !== number) return undefined;",
+  ""
+ ],
+ [
+  "falsche Prüfsumme",
+  "|| !isAddress(value)) return undefined;",
+  ") return undefined;"
+ ],
+ [
+  "Zahl der Werte",
+  "if (values?.length !== fragment.inputs.length) return undefined;",
+  "if (!values) return undefined;"
+ ],
+ [
+  "Vorzeichen fällt weg",
+  "words += BigInt.asUintN(256, number)",
+  "words += (number < 0n ? -number : number)"
+ ]
+]

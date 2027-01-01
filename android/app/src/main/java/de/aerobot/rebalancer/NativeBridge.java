@@ -22,7 +22,7 @@ import android.webkit.JavascriptInterface;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.util.concurrent.ExecutorService;
+import java.net.URI;
 import java.util.concurrent.Executors;
 
 /**
@@ -30,7 +30,8 @@ import java.util.concurrent.Executors;
  * own and the WebView loads nothing else (see Assets).
  */
 final class NativeBridge {
-    private static final ExecutorService HTTP = Executors.newFixedThreadPool(4);
+    /** Threads come when they are needed and go after a minute without work. */
+    private static final Lanes HTTP = new Lanes(Executors.newCachedThreadPool());
     private static final int NOTIFICATION_REQUEST = 1;
     private static final long SECRET_CLIP_MS = 60_000L;
     private static final String SECRET_CLIP = "Conan Money (geheim)";
@@ -82,20 +83,29 @@ final class NativeBridge {
     @JavascriptInterface
     public void httpPost(int id, String url, String body, int timeoutMs) {
         CycleWatch.beat(app);
-        HTTP.execute(() -> Http.post(host, id, url, body, timeoutMs));
+        HTTP.run(hostOf(url), () -> Http.post(host, id, url, body, timeoutMs));
+    }
+
+    /** (Whatever is no address fails in Http, with its reason.) */
+    private static String hostOf(String url) {
+        try {
+            return new URI(url).getHost();
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** GET or POST to an API (bridge, swap routes), answered through window.__aeroHttp like httpPost. */
     @JavascriptInterface
     public void httpRequest(int id, String method, String url, String body, String headersJson, int timeoutMs) {
         CycleWatch.beat(app);
-        HTTP.execute(() -> Http.request(host, id, method, url, body, headersJson, timeoutMs));
+        HTTP.run(hostOf(url), () -> Http.request(host, id, method, url, body, headersJson, timeoutMs));
     }
 
     /** Pool finder: the filtered yields list of DefiLlama; answers through window.__aeroHttp like httpPost. */
     @JavascriptInterface
     public void yieldPools(int id, int timeoutMs) {
-        HTTP.execute(() -> Yields.load(host, id, timeoutMs));
+        HTTP.run(hostOf(Yields.URL_POOLS), () -> Yields.load(host, id, timeoutMs));
     }
 
     /** Saves a text file where the user says (Android's file dialog); answers through window.__aeroHttp, see Documents. */

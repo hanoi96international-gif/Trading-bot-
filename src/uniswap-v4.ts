@@ -11,6 +11,7 @@
 // is never touched, and leftovers stay in WETH.
 import { AbiCoder, Contract, Interface, type Provider, ZeroAddress, getAddress, keccak256, toBeHex, zeroPadValue } from 'ethers';
 import { lazyInterface } from './lazy-interface.ts';
+import { addressWord, numberWord } from './light-read.ts';
 import {
   PERMIT2_ABI,
   UNISWAP_V4_KEYS,
@@ -42,7 +43,8 @@ function keyTuple(key: PoolKey): [string, string, number, number, string] {
 
 /** PoolId: keccak256 of the ABI-encoded key (PoolIdLibrary). */
 export function poolIdOf(key: PoolKey): string {
-  return keccak256(coder.encode(['address', 'address', 'uint24', 'int24', 'address'], keyTuple(key)));
+  const { currency0, currency1, fee, tickSpacing, hooks } = key;
+  return keccak256(`0x${addressWord(currency0)}${addressWord(currency1)}${numberWord(fee)}${numberWord(tickSpacing)}${addressWord(hooks)}`);
 }
 
 /** The key of the pair (in any order) with the given fee and tick spacing; native coin as address 0. */

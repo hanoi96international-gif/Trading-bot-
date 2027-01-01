@@ -1,0 +1,32 @@
+[
+ [
+  "niemand erfährt etwas vor dem Ende",
+  "        came?.(found);\n",
+  ""
+ ],
+ [
+  "stumme Chain verliert ihre Pools",
+  "if (before && Date.now() - before.at < SILENT_KEEPS_MS) pools.push(...before.pools);",
+  ""
+ ],
+ [
+  "stumme Base hält alle auf",
+  "if (target === base) tellAero(undefined);",
+  ""
+ ],
+ [
+  "ohne den Kurs von AERO",
+  "if (usd) scan.prices.set(reward, usd);",
+  ""
+ ],
+ [
+  "Kurse nur für laufende Farmen",
+  "this.addPrices(target, scan, only !== undefined)",
+  "this.addPrices(target, scan)"
+ ],
+ [
+  "Adresse ungeprüft",
+  "&& address && isAddress(address) ? [address]",
+  "&& address ? [address]"
+ ]
+]

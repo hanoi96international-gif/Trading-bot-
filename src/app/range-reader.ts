@@ -18,8 +18,11 @@ export const DEPTH_FRESH_MS = 10 * 60_000;
 export const CHECK_FRESH_MS = 30 * 60_000;
 /** A reading that failed is tried again after this, then after twice as long each time, up to DEPTH_FRESH_MS. */
 export const RETRY_MS = 45_000;
-/** Pools read at the same time (their calls go out together through Multicall3). */
-const PARALLEL = 4;
+/**
+ * Pools read at the same time: all of a screen. Those of a chain that start together ask together (Multicall3), one after
+ * the other each asks for itself.
+ */
+const PARALLEL = 30;
 /** Results of a few reads go to the screen together. */
 const NOTIFY_MS = 400;
 
@@ -163,9 +166,14 @@ export class RangeReader {
     if (failed.length) this.ask(failed);
   }
 
-  /** Reads the pools shown that are not read yet (or not for a while); the first ones first. */
+  /**
+   * Reads the pools shown that are not read yet (or not for a while), the first ones first. Those of a list nobody looks at
+   * any more lose their turn (until 2.3.3 they kept it: whoever chose another group or order waited for two lists).
+   */
   want(pools: readonly FinderPool[]): void {
     this.shown = pools;
+    const shown = new Set(pools.map((pool) => pool.id));
+    for (const id of [...this.waiting.keys()]) if (!shown.has(id) && !this.told.has(id)) this.waiting.delete(id);
     this.ask(pools);
   }
 

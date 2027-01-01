@@ -6,6 +6,8 @@ import {
   type JsonRpcPayload,
   type JsonRpcResult,
   Network,
+  type TransactionRequest,
+  hexlify,
   makeError,
 } from 'ethers';
 import { NODE_OWN_TROUBLE, isNoAnswer } from '../chain.ts';
@@ -215,6 +217,17 @@ function troubleOf(response: HttpResponse, body: string): string | undefined {
   return undefined;
 }
 
+/** The parameters of eth_call for a request of nothing but addresses, data and a block; undefined: ethers must look at it. */
+function plainCall(tx: TransactionRequest): [Record<string, string>, string] | undefined {
+  const { to, data, from, blockTag, ...rest } = tx;
+  if (Object.values(rest).some((value) => value !== undefined && value !== null && value !== false)) return undefined;
+  if (typeof to !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(to) || typeof data !== 'string' || data.length % 2 !== 0 || !/^0x[0-9a-fA-F]*$/.test(data)) return undefined;
+  if (from !== undefined && from !== null && (typeof from !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(from))) return undefined;
+  const block = blockTag === undefined || blockTag === null ? 'latest' : typeof blockTag === 'number' && Number.isSafeInteger(blockTag) && blockTag >= 0 ? `0x${blockTag.toString(16)}` : blockTag;
+  if (block !== 'latest' && !(typeof block === 'string' && /^0x(?:0|[1-9a-f][0-9a-f]*)$/.test(block))) return undefined;
+  return [{ to, data, ...(from ? { from } : {}) }, block];
+}
+
 /**
  * JSON-RPC over a PostFn. Each request is sent at once: the standard provider collects requests with a timer
  * first, and timers of a page in the background can be slowed down to once a second or less.
@@ -268,6 +281,18 @@ export class PostRpcProvider extends JsonRpcApiProvider {
   /** The RPC the next request goes to (host only in messages: a URL can hold an API key). */
   get currentUrl(): string {
     return this.pick(Date.now())?.url ?? this.endpoints[0]!.url;
+  }
+
+  /**
+   * A call as the app makes nearly all of them, an address and its data: to the node as it is. ethers takes the data apart
+   * into bytes and puts it together again four times on the way and three times on the way back, which kept a phone busy for
+   * seconds when the pool finder read its lists (1 January 2027: a fifth of all it did).
+   */
+  override async call(tx: TransactionRequest): Promise<string> {
+    const plain = plainCall(tx);
+    if (!plain) return super.call(tx);
+    const result: unknown = await this.send('eth_call', plain);
+    return typeof result === 'string' && result.length % 2 === 0 && /^0x[0-9a-fA-F]*$/.test(result) ? result : hexlify(result as string);
   }
 
   override async send(method: string, params: unknown[] | Record<string, unknown>): Promise<any> {

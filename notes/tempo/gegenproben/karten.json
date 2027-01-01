@@ -1,0 +1,17 @@
+[
+ [
+  "vier zugleich",
+  "const PARALLEL = 30;",
+  "const PARALLEL = 4;"
+ ],
+ [
+  "Altes bleibt in der Schlange",
+  "if (!shown.has(id) && !this.told.has(id)) this.waiting.delete(id);",
+  ""
+ ],
+ [
+  "ein Dialog verliert seinen Platz",
+  "if (!shown.has(id) && !this.told.has(id))",
+  "if (!shown.has(id))"
+ ]
+]
