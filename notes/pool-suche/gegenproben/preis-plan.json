@@ -1,22 +1,22 @@
 [
- [
-  "Leer gekaufte Pools nehmen eine Position",
-  "    if (atScaleEnd(found.sqrtPriceX96)) throw new TradeError(SOLD_OUT);\n",
-  ""
- ],
- [
-  "Was ein Hook nimmt, zählt nicht",
-  "priceDoubt(marketGap(price, usd0, usd1), hook?.totalPips ?? fee,",
-  "priceDoubt(marketGap(price, usd0, usd1), fee,"
- ],
- [
-  "Der Plan warnt den Nutzer nicht",
-  "    if (doubt) warnings.push(doubt.warning);\n",
-  ""
- ],
- [
-  "Der Plan sagt es dem Bot nicht",
-  "      ...(doubt ? { priceDoubt: doubt.text } : {}),\n",
-  ""
- ]
+  [
+    "Leer gekaufte Pools nehmen eine Position",
+    "    if (atScaleEnd(found.sqrtPriceX96)) throw new TradeError(SOLD_OUT);\n",
+    ""
+  ],
+  [
+    "Was ein Hook nimmt, zählt nicht",
+    "    hook?.totalPips ?? fee,\n    // (no answer is not",
+    "    fee,\n    // (no answer is not"
+  ],
+  [
+    "Der Plan warnt den Nutzer nicht",
+    "    else if (doubt) warnings.push(doubt.warning);\n",
+    ""
+  ],
+  [
+    "Der Plan sagt es dem Bot nicht",
+    "      ...(doubt ? { priceDoubt: doubt.text } : {}),\n",
+    ""
+  ]
 ]

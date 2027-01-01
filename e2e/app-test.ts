@@ -2089,6 +2089,8 @@ await page.locator('.dialog').getByRole('button', { name: 'Schließen' }).click(
 await gotoTab('Positionen');
 const old = await positionOf(firstId);
 await moveTo(old.tickUpper + 300);
+// (as arbitrage would: the pair's other pool goes there too, else the bot waits for the two to agree)
+await moveTo(await tick(), 50);
 // the first position's saved state (after the pool switcher's move further down: the new position's)
 let stateKey = `position/pos-8453-${firstId}`;
 await until(

@@ -1,12 +1,12 @@
 [
- [
-  "Gestriges kommt wieder",
-  "!ids.has(pool.id) && !got.listing?.gone(pool) && ",
-  "!ids.has(pool.id) && "
- ],
- [
-  "Verschwundene bleiben",
-  "(got.listing?.gone(pool) ? [] : [got.listing?.renewed(pool) ?? pool])",
-  "[got.listing?.renewed(pool) ?? pool]"
- ]
+  [
+    "Gestriges kommt wieder",
+    "!ids.has(pool.id) && !hidden(pool) && ",
+    "!ids.has(pool.id) && "
+  ],
+  [
+    "Verschwundene bleiben",
+    "(hidden(pool) ? [] : (listing?.renewed(pool) ?? pool))",
+    "(listing?.renewed(pool) ?? pool)"
+  ]
 ]

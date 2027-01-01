@@ -1,0 +1,82 @@
+[
+  [
+    "Von Hand zählt der Preis des Pools nicht",
+    "plan, byHand || waited || job.ownPrice);",
+    "plan, waited || job.ownPrice);"
+  ],
+  [
+    "Nach einer Stunde zählt er nicht",
+    "plan, byHand || waited || job.ownPrice);",
+    "plan, byHand || job.ownPrice);"
+  ],
+  [
+    "Was der Nutzer gewählt hat, zählt nicht",
+    "plan, byHand || waited || job.ownPrice);",
+    "plan, byHand || waited);"
+  ],
+  [
+    "Er zählt immer",
+    "plan, byHand || waited || job.ownPrice);",
+    "plan, true);"
+  ],
+  [
+    "„Jetzt weiter“ wählt ihn nicht",
+    "      slot.job.ownPrice = true;\n",
+    ""
+  ],
+  [
+    "„Neu aufstellen“ wählt ihn nicht",
+    "      ...(byHand ? { ownPrice: true as const } : {}),\n",
+    ""
+  ],
+  [
+    "Gegen den Preis des Pools geprüft wird nicht",
+    "lost(fair.pool) <= most",
+    "true"
+  ],
+  [
+    "Das Warten wird nie gemeldet",
+    "if (error instanceof SolanaPoorOffer) this.tellPoorOffer(slot, text);",
+    ""
+  ],
+  [
+    "Das Warten wird jedes Mal gemeldet",
+    "job.refusedTold = true;",
+    ""
+  ],
+  [
+    "Jedes Angebot ist gut genug",
+    "      if (loss <= most ||",
+    "      if (true ||"
+  ],
+  [
+    "Die Grenze liegt bei 8 %",
+    "export const SWAP_MAX_LOSS = 0.05",
+    "export const SWAP_MAX_LOSS = 0.08"
+  ],
+  [
+    "Ein Reward gilt nach einem stummen Dienst als unverkäuflich",
+    "if (isSilentService(error) && job.rewardTries < REWARD_TRIES) throw error;",
+    ""
+  ],
+  [
+    "Ein Reward geht zu jedem Preis hinaus",
+    "if (refused) return stays(refused.replace(/\\.$/, ''));",
+    ""
+  ],
+  [
+    "Ein Rebalance geht ohne Tausch weiter",
+    "if (job.kind !== 'compound' && job.kind !== 'increase') {",
+    "if (false) {"
+  ],
+  [
+    "Ein Compound wartet auf ein besseres Angebot",
+    "if (job.kind !== 'compound' && job.kind !== 'increase') {",
+    "if (true) {"
+  ],
+  [
+    "SOL gilt als gekauft",
+    "    if (refused === undefined) return true;\n    job.step = step;\n    return false;",
+    "    return true;"
+  ]
+]

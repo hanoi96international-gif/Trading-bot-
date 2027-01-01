@@ -193,6 +193,9 @@ function sqrtAtTick(t: number): bigint {
   return BigInt(Math.floor(Math.sqrt(1.0001 ** t) * 2 ** 48)) * 2n ** 48n;
 }
 
+/** The pair's other pools with money in them: arbitrage keeps them at the main one's price, else the bots wait for that. */
+const besides: Array<[fee: number, pool: Contract]> = [];
+
 /** Moves the pool price to `target` with one big trade through the router (the price limit stops it there). */
 async function moveTo(target: number, fee = FEE, of: Contract = pool): Promise<void> {
   const current = await tick(of);
@@ -211,6 +214,8 @@ async function moveTo(target: number, fee = FEE, of: Contract = pool): Promise<v
   // PancakeSwap's V3 SwapRouter takes the deadline in the parameters, SwapRouter02 does not
   await (await (router.connect(trader) as Contract).exactInputSingle(OLD_ROUTER ? { ...params, deadline: 2n ** 40n } : params)).wait();
   console.log(`Preis bewegt: Tick ${current} -> ${await tick(of)}`);
+  if (of !== pool) return;
+  for (const [otherFee, other] of besides) if (Math.abs((await tick(other)) - target) > 1) await moveTo(target, otherFee, other);
 }
 
 async function balances(address: string): Promise<[bigint, bigint]> {
@@ -612,6 +617,7 @@ if (wanted('U6')) {
     liquidity,
   });
   ok(`U6: ${DEX_NAME}: ${report}`);
+  besides.push([fee, wild]);
 }
 
 // ================================================================== U7: profit and loss against what the wallet really has

@@ -1,0 +1,22 @@
+[
+  [
+    "Ein stummer Dienst zählt als Versuch",
+    "if (isNoAnswer(error) || isSilentService(error)) {",
+    "if (false) {"
+  ],
+  [
+    "Nicht messbar, weil niemand antwortet: egal",
+    "if (plan.unmeasured === 'silent') throw",
+    "if (false) throw"
+  ],
+  [
+    "Nicht messbar, weil zu klein: egal",
+    "  if (plan.unmeasured) return 'für",
+    "  if (false) return 'für"
+  ],
+  [
+    "Verworfen wird ohne Meldung",
+    "this.host.notify('Conan Money: Tausch nicht möglich', text);",
+    ""
+  ]
+]

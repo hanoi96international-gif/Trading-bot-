@@ -1,0 +1,22 @@
+[
+  [
+    "Nicht messbar, weil niemand antwortet: egal",
+    "    if (unmeasured === 'silent') throw new BotNoAnswer(",
+    "    if (false) throw new BotNoAnswer("
+  ],
+  [
+    "Nicht messbar, weil zu klein: egal",
+    "    if (unmeasured) throw new BotError(",
+    "    if (false) throw new BotError("
+  ],
+  [
+    "Ein Tausch ohne Antwort zählt als Fehler des Bots",
+    "throw error instanceof TradeError ? new BotError(error.message, silence(error)) : error;",
+    "throw error instanceof TradeError ? new BotError(error.message) : error;"
+  ],
+  [
+    "Die Bridge darf alles kosten",
+    "if (valueOut >= valueIn * (1 - maxLoss / 100) - (inDollars ? BRIDGE_FEE_ROOM_USD : 0)) return;",
+    "return;"
+  ]
+]

@@ -1,0 +1,12 @@
+[
+  [
+    "Gemessen wird nur mit einem Hundertstel",
+    "const IMPACT_PARTS = [100n, 10n];",
+    "const IMPACT_PARTS = [100n];"
+  ],
+  [
+    "Schweigen heißt „zu klein“",
+    "silent ||= isSilentService(error) || isNoAnswer(error);",
+    ""
+  ]
+]

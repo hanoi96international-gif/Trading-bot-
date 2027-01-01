@@ -673,6 +673,8 @@ console.log('\n=== V6: Pools mit Hook: ohne Rechte an den Beträgen verwaltet, m
   await revokeTestAllowances(botH, [usdcAddress, otherAddress]);
   const foreign = [await balanceOf(keyH.currency0, botH.address), await balanceOf(keyH.currency1, botH.address)];
   await moveTo(keyH, base + 300 + 120);
+  // (as arbitrage would: the pair's pool without a hook goes there too, else the bot waits for the two to agree)
+  await moveTo(keyB, base + 300 + 120);
 
   const file = join(WORK, 'v6.json');
   const lines: string[] = [];

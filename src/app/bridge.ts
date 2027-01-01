@@ -4,7 +4,6 @@
 import { Contract, formatUnits, getAddress, isAddress, parseUnits } from 'ethers';
 import { ERC20_ABI } from '../abis.ts';
 import { chainInfo, chainLabel } from '../chains.ts';
-import { silentCause } from '../no-connection.ts';
 import { isSolanaAddress } from '../solana/base.ts';
 import { NATIVE_SOL } from '../solana/programs.ts';
 import { sleep } from '../timers.ts';
@@ -176,7 +175,7 @@ export class Bridge {
   private async prepareFromSolana(input: BridgeInput, side: SolanaSide, amount: bigint, recipient: string, ownRecipient: boolean): Promise<BridgePlan> {
     const { from, to } = input;
     const held = await this.solanaBalance(from);
-    if (!held) throw new BridgeError('Die Solana-Wallet ist nicht lesbar.', silentCause());
+    if (!held) throw new BridgeError('Die Solana-Wallet ist nicht lesbar.');
     if (from.address === NATIVE_SOL) {
       if (amount + SOL_RESERVE > held.lamports) throw new BridgeError(`So viel SOL hat die Wallet nicht, mit Gebühren (${formatAmount(held.lamports, 9)} SOL).`);
     } else {
