@@ -125,6 +125,10 @@ Meldung des Nutzers: „Wenn ich von empfohlen auf apr 24hr Wechsel oder so mach
 - **Playwright wählt in einem Auswahlfeld ohne Fokus, ein Finger mit.** Deshalb sah kein Test, dass die Seite nach der Wahl stehen blieb. Der App-Test nimmt jetzt überall den Fokus. Bei „macht er nicht“ zuerst nachstellen, wie ein Finger es tut.
 - **Erst das Profil zeigte den Engpass.** „Mehr Anfragen zugleich“ lag nahe und brachte nichts: Der Prozessor war mit dem Umwandeln beschäftigt (1,3 von 39,5 s frei). Bei allem, was „ewig lädt“, zuerst `PROFILE=` von `scripts/rehearsal/finden.ts` ansehen, dann die Zahl der Anfragen.
 - **Zahlen der Messung selbst prüfen:** Zuerst zählte sie Karten mit „liest …“ als fertig.
+- **Der App-Test schreibt jede Prüfung zweimal** (unterwegs und in der Liste am Ende): 293 „✔“ im Protokoll sind 146 Prüfungen und die schmalen Ansichten. Wer den Fortschritt verfolgt, rechnet mit 146.
+- **Geprüft am 01.01.2027:** `npm test` 1569, App-Test zweimal ganz (146 Prüfungen, einmal davon auf dem veröffentlichten Bau) samt 235 schmalen Ansichten, `test:web` 16, `test:guard` 19, `e2e`, `uniswap`, `pancake`, `sushi`, `uniswap-v4`, `algebra`, `e2e:solana` bestanden, 24 Java-Tests, Lint 0, Warnungen 0, 40 Gegenproben.
+  Update-Probe 2.3.3 → 2.3.4 auf dem virtuellen Android 14: Wallet, Einstellungen, Bots und Verlauf wie vorher, jede Seite offen, keine Fehler; die Reihenfolge wechselt dort ohne weiteres Tippen.
+- **Im Emulator wartet jede Frage von außen bis zu 90 Sekunden,** auch bei 2.3.3: Er rechnet etwa vierzigmal langsamer, und die Fragen stehen hinter der Arbeit der Seite an. Sieht aus wie ein Hänger, ist keiner; erst ein Profil sagt es.
 
 ### 2.3.3 (released 01.01.2027, Branch `claude/nifty-lovelace-vqaopp`, versionCode 112): Alle Pools aus den Verträgen, alle Wege beim Tauschen, kein Tausch der Bots ohne Prüfung
 

@@ -1,16 +1,13 @@
 {
-  "versionCode": 112,
-  "versionName": "2.3.3",
-  "apk": "aero-bot-2.3.3.apk",
-  "size": 3451932,
-  "sha256": "ff3c07dc66872edfab3013e5c6ffd336bb1d0b9f2cdd27c0c90f48118820dce3",
+  "versionCode": 113,
+  "versionName": "2.3.4",
+  "apk": "aero-bot-2.3.4.apk",
+  "size": 3455428,
+  "sha256": "0374f292b3e644191ab4eb74ea7a48efb239c04843e6b8b72c4edcfd04c21c08",
   "minSdk": 26,
   "notes": [
-    "Doppelt so viele Pools: die App liest jeden Pool direkt bei den DEXen, auch gegen Euro, Franken, Pfund und Yen. Neu dabei: CommunityV3, Agni, Aerodrome (alt), Velodrome (alt), Uniswap auf HyperEVM und Arc, SushiSwap auf Robinhood Chain",
-    "Tauschen: alle Wege zum Antippen, jeder vorher an der Chain geprobt. Scheitert einer, sagt die App, warum",
-    "Zwei Geräte, eine Wallet: Positionen, die du woanders anlegst oder auflöst, erscheinen und verschwinden von selbst",
-    "Bots tauschen nichts mehr ungeprüft: höchstens 5 % unter dem Marktkurs, auch auf Solana und bei Rewards. Steht der Pool neben dem Markt, warten sie",
-    "Was nur wie ein Dollar heißt, zählt nicht mehr als Dollar. Pools, in denen so ein Coin liegt, tragen eine Warnung",
-    "ETFs und Aktien: Kurse in wenigen Sekunden statt einer Viertelminute, mehr Token und das Geld aus allen Pools"
+    "Finden: Eine andere Reihenfolge (APR 24 h, TVL …) erscheint sofort. Bisher blieb die Seite stehen, bis du woanders hingetippt hast",
+    "APR je Range: Die Karten auf dem Bildschirm sind in 3 bis 10 Sekunden gelesen statt in 20 bis 35",
+    "Die App fragt mehrere Chains und Dienste gleichzeitig und rechnet dabei viel weniger. Auf älteren Handys fällt das am meisten auf"
   ]
 }

@@ -90,7 +90,7 @@ Er kann sie auf der Seite „Branches“ des Repos selbst löschen. Dort fehlt d
 
 **B. Tauschen: Alternativen wählen, V4 und Hooks** („Bei den swap wird zwar der beste Weg vorverlegt aber es müssen auch die Alternativen ausgewählt werden können / Ich hatte oft Probleme beim swap mit hooks oder v4 Pools“). `notes/tausch/README.md`.
 - [x] Alle Wege wählbar, jeder vorher an der Chain geprobt, nächster Weg nach einem Fehlschlag, Warnung vor Token, die man nicht mehr verkaufen kann. Ganz gegengelesen. Ein Angebot auf Base dauert 1,5 statt 5 s.
-- [ ] An echten Chains messen (`scripts/rehearsal/v4-tausch.ts` mit dem Weg der App): die sechs gemessenen, dazu Arbitrum, Robinhood Chain, Polygon, X Layer, Avalanche, Mantle, Arc und HyperEVM, und wie lange die Proben dauern.
+- [x] An echten Chains gemessen (alle 14, Zahlen: `notes/tausch/README.md`, oben) (`scripts/rehearsal/v4-tausch.ts` mit dem Weg der App).
 - [ ] Vielleicht noch schneller: das erste Angebot nach dem Start (3 bis 7 s) und HyperEVM (2,2 bis 3,6 s).
 
 **A. Zwei Geräte, ein Stand** („Wenn ich die selbe wallet auf der iOS Web App und auf einem android Gerät verwenden müssen beide den selben Stand anzeigen / Wenn ich die Web os App auf dem iPhone öffne werden alte Positionen angezeigt und es wird nicht korrekt synchronisiert“)
