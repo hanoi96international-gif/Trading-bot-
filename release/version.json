@@ -1,16 +1,16 @@
 {
-  "versionCode": 111,
-  "versionName": "2.3.2",
-  "apk": "aero-bot-2.3.2.apk",
-  "size": 3334432,
-  "sha256": "ea7bd85e300941a25cdca700785434069484a8afec75b57790a6adb3dbd4112a",
+  "versionCode": 112,
+  "versionName": "2.3.3",
+  "apk": "aero-bot-2.3.3.apk",
+  "size": 3451932,
+  "sha256": "ff3c07dc66872edfab3013e5c6ffd336bb1d0b9f2cdd27c0c90f48118820dce3",
   "minSdk": 26,
   "notes": [
-    "Knoten, die nur so tun, als antworteten sie, oder die stehen geblieben sind, erkennt die App und fragt den nächsten",
-    "Tauschen auf Robinhood Chain, HyperEVM, Ink und Arc jetzt auch über KyberSwap oder Velora: oft ein besserer Kurs. Auch stille Uniswap-V4-Pools werden gefunden",
-    "Fehlt ein Dollarkurs, prüft die App trotzdem, ob ein Tausch zu viel verliert, auch die Bots und auf Solana",
-    "Bots schalten sich nicht mehr aus, wenn nur ein Dienst (zum Beispiel Hyperliquid) eine Weile nicht antwortet. Die Karte sagt, woran es liegt",
-    "Jede Bot-Seite zeigt, wenn der Bot im Hintergrund aus oder der Not-Aus an ist, mit Knopf zum Einschalten",
-    "Fehlermeldungen verständlich auf Deutsch, KyberSwaps Limit wird eingehalten"
+    "Doppelt so viele Pools: die App liest jeden Pool direkt bei den DEXen, auch gegen Euro, Franken, Pfund und Yen. Neu dabei: CommunityV3, Agni, Aerodrome (alt), Velodrome (alt), Uniswap auf HyperEVM und Arc, SushiSwap auf Robinhood Chain",
+    "Tauschen: alle Wege zum Antippen, jeder vorher an der Chain geprobt. Scheitert einer, sagt die App, warum",
+    "Zwei Geräte, eine Wallet: Positionen, die du woanders anlegst oder auflöst, erscheinen und verschwinden von selbst",
+    "Bots tauschen nichts mehr ungeprüft: höchstens 5 % unter dem Marktkurs, auch auf Solana und bei Rewards. Steht der Pool neben dem Markt, warten sie",
+    "Was nur wie ein Dollar heißt, zählt nicht mehr als Dollar. Pools, in denen so ein Coin liegt, tragen eine Warnung",
+    "ETFs und Aktien: Kurse in wenigen Sekunden statt einer Viertelminute, mehr Token und das Geld aus allen Pools"
   ]
 }

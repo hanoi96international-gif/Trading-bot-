@@ -29,15 +29,17 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (01.01.2027, released ist 2.3.2)
+## Stand und offene Punkte (01.01.2027, released ist 2.3.3)
 
-### Übergabe (01.01.2027, neunundfünfzigster Stand): hier anfangen
+### Übergabe (01.01.2027, sechzigster Stand): hier anfangen
 
 **Zuerst nach neueren Branches sehen** (`git fetch origin; git for-each-ref --sort=-committerdate refs/remotes | head`): Eine neue Session beginnt bei `main`, die neueste Übergabe liegt oft auf einem Branch. Am 31.12.2026 übersah ich das und merkte es erst vor dem Release; der Nutzer fand es zu Recht „ärgerlich“.
-**Stand:** Auf `main` ist 2.3.2 (versionCode 111). **Alles andere liegt auf `claude/optimistic-pasteur-8b8kwk`** („Alles zusammenführen“, Nutzer, 01.01.2027): `claude/confident-albattani-56h6z0` mit den vier Aufträgen vom 30.12.2026 und allen Branches davor, dazu die Prüfung jedes Tauschs der Bots (Abschnitt „2.3.3“). Nächste Version 2.3.3 (versionCode 112), ein gemeinsames Release, sobald alles geprüft ist; kein Teil-Release vorab.
-**Zuerst `notes/offene-punkte.md`, Teil 0, „Hier weitermachen“:** Der Code ist zusammengeführt; Unit-Tests, alle sechs Ketten-Tests, `e2e:solana`, `test:web` und `test:guard` bestehen darauf. Es fehlen App-Test (im ersten Drittel ohne Meldung), Java-Tests, Lint, Zufallsklicker, Update-Probe und die Reste der großen Arbeit. Den Keystore braucht die nächste Session wieder vom Nutzer (die alte Sandbox ist dann weg).
-**Was fehlt und in welcher Reihenfolge, steht in `notes/offene-punkte.md`, Teil 0 (zehn Punkte, 1, 2, 3 und 8 erledigt).** Nach jedem fertigen Stück committen und pushen.
-Auftrag des Nutzers: „Weiter mit Übergabe / Claude.md und to do Liste / Alles abarbeiten“, „Du hast alles Berechtigungen die du brauchst“ (Umgebung, Push, Release auf `main`; nicht: Pull Requests), „Alles was nicht übernommen wird löschen“ (fünf alte Branches, siehe „Releases und Branches“: aus der Cloud abgelehnt).
+**Stand:** Auf `main` ist 2.3.3 (versionCode 112), darin steckt alles: die vier Aufträge vom 30.12.2026 und die Prüfung jedes Tauschs der Bots. Kein Branch ist weiter. Was offen ist, steht in `notes/offene-punkte.md`.
+Auftrag des Nutzers (01.01.2027): „Weiter mit Übergabe vom 01.01.27 / Alles offenen abschließend fixen und dann released“, erledigt. „Alles was nicht übernommen wird löschen“ (fünf alte Branches, siehe „Releases und Branches“): aus der Cloud abgelehnt.
+- **Aus der letzten Runde (01.01.2027):** Ein Häkchen einer Probe an einer Kopie hieß bei einigen neuen DEXen nur „nichts angelegt, also nichts gescheitert“. Jede Probe muss sagen, was sie getan hat; `fork:anlegen` scheitert jetzt, wenn ein genannter DEX keine Position bekam.
+  Proben müssen nah am Markt bleiben: Über 2 % daneben wartet der Bot zu Recht, das sieht dann aus wie ein Hänger. In dünnen Pools den Kurs in kleinen Schritten schieben und hin und zurück gleich viel tauschen.
+- **An echten Daten messen findet, was Tests nicht zeigen:** Die Fonds-Seite brauchte 14,7 Sekunden bis zum ersten vollen Bildschirm (jetzt 4,2), und SIPHON auf Ink ließ sich kaufen, aber nicht verkaufen. Beides stand in keinem Test.
+- **Der App-Test belegt zwei Ports:** `E2E_PORT` und `E2E_PORT+40`. Mehrere Instanzen mindestens 100 auseinander.
 - **Was ein Dollar ist, braucht einen Beleg an der Adresse** (`scripts/dollar-nachweis.ts`): eine offene Liste, die den Vertrag nennt, oder die Chain (Umtausch 1:1, derselbe Eigner wie beim Original, hinterlegtes Geld). Eine Kategorie bei CoinGecko ist keiner, ein Kurs auch nicht: Hinter einem echten Dollar (thUSD) lagen 20.600 $, hinter einem ohne jeden Bürgen 16.300 $; der Markt kann nur widerlegen.
   Den **Text** eines Programms nie nur durchsuchen: BtcUSD stand bei DefiLlama im Kommentar, der sagt, dass er ungedeckt ist. Ein Coin ohne Beleg ist in einem Pool kein Geld (`isMoney`, `fund-tokens.ts`): USAD/USDT stand mit 51 Mio. $ da, darin lagen 320 USDT.
 - **Ein V4-Pool sagt einen Kurs auch ohne einen Cent darin:** Er muss 100 $ auszahlen können, sonst zählt er im Kursleser nicht (`prices.ts`; USDX stand mit 1 statt 0,74 $ da).
@@ -101,7 +103,7 @@ Zeilen der Steuertabelle, Zahl der Bots). Vor jeder Vermutung messen: Drei Fehls
 **Nicht fragen:** nach dem Relay-Schlüssel für die Cloud-Umgebung (der Nutzer hat das Formular abgelehnt).
 **Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).
 
-**Release-Weg, der sich bewährt hat (1.57.0 bis 2.3.2):** Code committen, `git worktree add --detach <ordner> <commit>`,
+**Release-Weg, der sich bewährt hat (1.57.0 bis 2.3.3):** Code committen, `git worktree add --detach <ordner> <commit>`,
 dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `metadex-slipstream-public`,
 `pancake-artefakte`, `pancake-v3-contracts`, `uniswap-v4-artefakte`, `solana-artefakte`, `algebra-artefakte`), `android/local.properties` und
 `android/keystore.properties` als Kopie. Dann `npm run build:web`, `test:app` (eigener `E2E_PORT`, knapp 12 min),
@@ -117,9 +119,9 @@ Das Setup-Skript legt die Werkzeuge nach `/opt/conan-tools`, dazu `npm ci`, `and
 **Gesperrt:** `api.routescan.io`, `ipfs.filebase.io`, `arweave.net` (Bilder der NFTs), `xstocks.com`, `drpc.org` außer Base und Ethereum, `polygon-rpc.com`. Freigeben mit `update_environment` (der Nutzer bestätigt). `defillama.com` weist Skripte ab (403): nicht umgehen.
 Node-`fetch` braucht `NODE_USE_ENV_PROXY=1`, gegen anvil und in `e2e:solana` dazu `NO_PROXY=127.0.0.1,localhost`. Der **Keystore** liegt nirgends in der Cloud: Für ein Release braucht jede Session ihn wieder vom Nutzer.
 
-### 2.3.3 (in Arbeit, Branch `claude/optimistic-pasteur-8b8kwk`): Kein Tausch der Bots ohne Prüfung
+### 2.3.3 (released 01.01.2027, Branch `claude/nifty-lovelace-vqaopp`, versionCode 112): Alle Pools aus den Verträgen, alle Wege beim Tauschen, kein Tausch der Bots ohne Prüfung
 
-Auftrag: „Weiter mit Übergabe und to do Liste“. Aufbau in `notes/entwickler.md` („Neu in 2.3.3“), Liste in `notes/offene-punkte.md` (Punkte 31 bis 39). Was nicht im Code steht:
+Auftrag: „Weiter mit Übergabe und to do Liste“. Aufbau in `notes/entwickler.md` („Neu in 2.3.3“), Liste in `notes/offene-punkte.md` (Punkte 31 bis 52). Was nicht im Code steht:
 - **Code vom Vortag noch einmal lesen lohnt sich:** Alles hier fand sich beim Lesen von 2.3.2, kein Test hatte es gezeigt. Gesucht wurde nach derselben Lücke an den Nachbarstellen: „Die Prüfung gilt beim Auflösen“ hieß, dass sie beim Rebalance fehlte.
 - **Wer einen Fehler neu verpackt, verliert die Ursache.** `new XError(text)` ohne `cause` macht aus einem stummen Dienst einen Fehlschlag. Immer `silence(error)` (`chain-error.ts`) mitgeben, oder `silentCause(...)`, wo es keinen Fehler gibt.
 - **Eine Grenze braucht einen Ausweg:** Die erste Fassung ließ einen Rebalance ohne Ende warten, wenn der Marktkurs eines seltenen Token nicht stimmt. Wer etwas anhält, das Geld aus dem Pool genommen hat, sagt es dem Nutzer und legt fest, wann es weitergeht.
@@ -127,10 +129,13 @@ Auftrag: „Weiter mit Übergabe und to do Liste“. Aufbau in `notes/entwickler
 - **App-Test über den Jahreswechsel:** Er brach zweimal ab, weil das neue Jahr begann und weil der Test in UTC rechnete, der Browser in Berliner Zeit. Jetzt haben beide dieselbe Uhr (`ZONE`). Beim Nachsehen fiel ein Fehler der App daneben auf (gewähltes Jahr der Tabelle ging beim Neuzeichnen verloren).
 - **Zwei Schutzregeln auf Solana, die zusammen gelten:** `farDoubt` fragt, ob der Preis des Pools stimmt (sonst bleibt die Position, wie sie ist), `refusal`, ob das Angebot zum Kurs passt. Wer von Hand neu aufstellt oder „Jetzt weiter“ tippt, hat den Preis des Pools gewählt (`job.ownPrice`): Dann gilt er auch für das Angebot.
 - **Zwei Stände zusammenführen:** Git meldete 47 Konflikte; die gefährlicheren Stellen meldete es nicht (zwei Fassungen derselben Idee nebeneinander, zwei Schutzregeln, die sich gegenseitig aufhalten). Nach dem Auflösen den Unterschied zu **beiden** Ständen lesen.
-- **Geprüft am 31.12.2026, vor dem Zusammenführen:** `npm test` 1251, App-Test ganz bestanden samt 221 schmalen Ansichten auf fünf Breiten, `test:web` 17, `test:guard` 19, `e2e`, `uniswap`, `pancake`, `sushi`, `uniswap-v4`, `algebra` und `e2e:solana` (98) bestanden, 20 Java-Tests, Lint 0, Warnungen 0. Zufallsklicker: fünf Läufe normal, vier schmal, vier mit
-  gestörten Antworten (866 gestört), ohne Fund. Update-Probe 2.3.2 → 2.3.3 im Browser bestanden; am Java-Teil hat sich nichts geändert, das virtuelle Handy lief deshalb nicht. Forks nicht wiederholt.
+- **Geprüft am 01.01.2027, auf dem veröffentlichten Stand:** `npm test` 1557, App-Test streng ganz (293 ✔) samt 235 schmalen Ansichten auf fünf Breiten, `test:web` 16, `test:guard` 19, `e2e` 80, `uniswap`, `pancake`, `sushi` je 22, `uniswap-v4` 38, `algebra` 4, `e2e:solana` 112, 20 Java-Tests, Lint 0, Warnungen 0, 669 Gegenproben, alle Forks, `check:privat`, `check:hyperliquid`, `check:wege`.
+  Zufallsklicker normal, schmal und gestört, 639 beschädigte Speicher-Einträge, `kreis`: einziger Fund „1e99“, behoben. Update-Probe 2.3.2 → 2.3.3 im Browser und auf dem virtuellen Android 14 bestanden.
 - **Ein Test, der nur einen Pool bewegt, hält den Bot an:** Seit 2.3.3 vergleicht er vor jedem automatischen Rebalance mit den anderen Pools des Paars und dem Marktkurs. In Tests den „Markt“ mitziehen (`besides`, `solMarket`, `moveTo(…, 50)`), nicht den Schutz abschalten.
 - **Scheitert nach dem Zusammenführen ein Test, zuerst denselben Test auf dem unveränderten Stand** laufen lassen (Worktree, 20 Sekunden): So war klar, dass es nicht am Zusammenführen lag.
+- **Listen-Skripte, Reihenfolge:** `token-liste.mjs` (40 min), dann `offene-listen.ts <listen> <ordner> --schreiben`, dann `token-logos.ts`, zuletzt `npm test`. Ein `stable` in der Token-Liste ohne eigene Währung gilt in der App als 1 $, bis `offene-listen.ts` ihn geprüft hat: nie dazwischen veröffentlichen.
+  Eine weite Kategorie bei CoinGecko bringt Müll mit (Basis Cash 0,0008 $, „USDA“ mit 500 Mio. $ gegen 4 USDC). Immer vom veröffentlichten Stand aus laufen lassen, nicht vom Ergebnis eines verworfenen Laufs, und die neuen Einträge ansehen.
+- **Kein Rubel, auch nicht verpackt:** wA7A5 stand seit Monaten als Krypto in der Liste, weil nur die Währungen danach gefragt wurden.
 - **Gegenprobe als Skript:** Jede Änderung einzeln in einer Kopie zurücknehmen, mindestens ein Test muss scheitern (29 von 29). Dauert mit den betroffenen Testdateien eine Minute.
 
 ### 2.3.2 (released 30.12.2026, Branch `claude/magical-fermi-924d9i`, versionCode 111): Knoten, die nur so tun, Vermittler auf jungen Chains, Tausch ohne Kurs
@@ -194,101 +199,9 @@ Auftrag: „Weiter mit den offenen Punkten“. Aufbau in `notes/entwickler.md` (
   nicht wiederholt: Am Java-Teil hat sich nichts geändert.
 - **Schmal heißt auch 360:** Auf Fonds- und Aktienkarten stand dort seit 2.1.0 „502,1 Mi…“, und `narrow.mjs` meldete „jeder Text ist lesbar“, weil es nur nach Rand und Farbe sah. Es sucht jetzt auch abgeschnittene Zahlen und zerrissene Wörter, auf fünf Breiten.
 
-### 2.3.0 (released 27.12.2026, Branch `claude/exciting-clarke-eofqga`, versionCode 109): alle Pools suchen, Geld arbeitet bis zum Kauf, Steuer-Hinweis
-
-Auftrag: „Ich habe immer noch das Gefühl das nicht alle Pools gefunden werden und die apr immer noch nicht passen … Mehr Pools wie wspyx/usdg Pool auf ink / Man muss auch selektieren können ob man farming token verdient oder mir Gebühren /
-Bitte gib alles“. Aufbau in `notes/entwickler.md` („Neu in 2.3.0“), die Suche samt ihren blinden Stellen in `notes/pool-suche/README.md`. Was nicht im Code steht:
-- **Er hatte recht:** 342 Pools fehlten, danach noch einmal 90, in denen gerade niemand handelte. **Lehre: Eine Suche, die vom eigenen Katalog ausgeht, findet nie, was dem Katalog fehlt.** Weiter gilt: nicht „vollständig“ melden.
-- **Schweigen ist keine Antwort,** wieder: `poolsOfPair` machte aus einem stummen Knoten „kein Pool“, der erste ganze Lauf hatte deshalb still Lücken. Und die Liste der Gegenstücke kam aus den Pools, die schon bekannt waren: USDT auf BNB Chain fehlte.
-- **Das Verzeichnis** baut die GitHub Action `pool-verzeichnis.yml` auf `main` mehrmals am Tag (rund 35 min; GitHub startet weit seltener, als der Plan sagt) auf den Zweig `pool-daten`. Fehlt es, fragt die App bei einer Suche nach einem Fonds die Factorys selbst.
-- **Eine lange Pool-Liste kam nicht zur Ruhe:** Jedes gelesene Paket zeichnete die ganze Seite neu; bei 211 Pools brauchte ein Tipp auf „Aktualisieren“ bis zu 10 Sekunden. Jetzt wartet `RangeReader.notify` fünfmal so lang, wie das letzte Zeichnen dauerte. **Lehre: nachmessen, ob eine Behebung wirkt.** Die erste Fassung
-  maß nur das Bauen der Seite, nicht das Anordnen und Malen (drei Viertel der Zeit), und der App-Test blieb am selben Tag noch einmal an derselben Stelle hängen.
-- **DexScreener verzählt sich beim Geld in manchen Pools** (GMEc auf Base: 323 $ statt 210 Tsd. $). Über den Inhalt entscheidet im Verzeichnis die Chain (`withHeld`). Zuerst hieß es „der Knoten war überlastet“: plausibel und falsch. Fehlt etwas, bis zur einzelnen Zahl nachsehen.
-- **Geprüft am 27.12.2026:** `npm test` 1171, App-Test ganz bestanden samt 217 schmalen Ansichten (344, 360, 412) ohne Bildfund, `test:web` 17, `test:guard` 19, `e2e`, `uniswap`, `pancake`, `sushi`, `uniswap-v4`, `algebra` und `e2e:solana` (98) bestanden, Java-Tests, Lint 0, Warnungen 0.
-  Zufallsklicker: fünf Läufe normal, acht schmal, vier mit gestörten Antworten; `kreis` über 28 Seiten; 648 beschädigte Speicher-Einträge: ohne Fund. Update-Probe 2.2.0 → 2.3.0 auf dem virtuellen Android 14 bestanden (Tresor, Einstellungen, Bots, Verlauf gleich, jede Seite offen).
-- **Der App-Test räumt hinter sich auf:** Er schrieb nach dem Steuer-Teil leere Monate zurück, die es vorher nicht gab, und „Wallet entfernen“ meldete sie als nicht gelöscht. Vor der Suche in der App nachsehen, ob der Test selbst die Spur gelegt hat.
-- **Bilder ansehen lohnt sich weiter:** Die Rückfrage „1.000 kann zweierlei heißen“ stand noch da, als der Betrag längst berichtigt war (`openDialog` nimmt sie jetzt beim Tippen weg). Kein Test hatte danach gesehen.
-
-### 2.2.0 (released 26.12.2026, Branch `claude/exciting-clarke-eofqga`, versionCode 108): Browser mit Tabs, Gewinnmitnahme, Sparplan verkaufen, Euro, NFTs
-
-Aufbau in `notes/entwickler.md` („Neu in 2.2.0“). Was nicht im Code steht:
-- **Den Auszahlplan (Punkt 6) wollte der Nutzer nicht** („Verstehe den usecase vom auszahlbot nicht wirklich“): nicht wieder vorschlagen. Weitere Bot-Ideen sind gemessen (`notes/bot-ideen/README.md`, 20 bis 26); empfohlen nur
-  „Geld arbeitet bis zum Kauf“ und ein Steuer-Hinweis; beides hat er am 27.12.2026 beauftragt, released mit 2.3.0.
-- **NFTs:** ipfs.io liefert seit dem 21.09.2026 nichts mehr an Programme (deshalb Filebase); Blockscout steht hinter einer Abfrage gegen Programme: nicht umgehen. Server einzelner Sammlungen fragt die App bewusst nie
-  (IP und Wallet), dann steht „Bild auf fremder Seite“ da. Ein Explorer sagt nur, was einmal kam; ob es noch da ist, sagt die Chain.
-- **Fund der Probe auf dem virtuellen Handy, den kein Test zeigte:** Arweave leitet ohne „https:“ weiter (`//name.arweave.net/…`), die App folgte dem nicht, also kein Bild von Arweave. Die Tests hatten die Antwort so nachgespielt,
-  wie man sie erwartet. Lehre: Antworten fremder Dienste für Tests abschreiben, nicht ausdenken. Und mit genau den Kopfzeilen fragen, die die App schickt: Auf `Accept: application/json` packt Arweave die Weiterleitung
-  in eine eigene JSON-Antwort (`nft-book.ts` fragt deshalb mit `*/*`).
-- **Der Zufallsklicker fand wieder etwas,** das kein geschriebener Test sah: Im Verlauf einer Solana-Position stand „Fehler“ über „Fehler: …“ (`afterTitle`). Dazu beim Ansehen der Handy-Probe: Bei offenem Browser las ein
-  Vorleseprogramm die App dahinter vor (`Layers.java` ordnet jetzt Seite, Browser und Sperre).
-- **Die App konnte stehen bleiben** (mindestens seit 2.0.0, bis 2.1.1): Hielt ein Portfolio-Trader echtes Geld im Wallet, fragte die Übersicht nach einer Minute im Kreis nach dessen freiem Geld. Die Antwort war schon da, änderte nichts,
-  zeichnete aber neu, und das ohne Pause: kein Tippen mehr, der Speicher lief voll. Gefunden nur, weil die Update-Probe eine Seite lang offen ließ. Der Verdacht fiel zuerst auf die Browser-Engine, weil der Debugger nicht anhielt
-  (das Ausklappen des Speichers dauerte zu lange); mit mehr Geduld zeigte er die Schleife. Behoben in `refreshReserveShown`, dazu `Breather` als Sicherung für jede solche Schleife und `kreis` als Suche danach.
-- **Geprüft am 26.12.2026:** `npm test` 1093, App-Test samt 206 schmalen Ansichten (344, 360, 412) ohne Bildfund, `test:web` 16, `test:guard` 19, `e2e`, `uniswap`, `pancake`, `sushi`, `uniswap-v4`, `algebra` und `e2e:solana` (98) bestanden, Java-Tests, Lint 0,
-  Warnungen 0. Zufallsklicker: zehn Läufe normal, vier schmal, acht mit gestörten Antworten. Update-Probe 2.1.1 → 2.2.0 auf denselben Daten bestanden (Tresor, Token, Positionen, 15 Bots, Einstellungen gleich). `kreis` über 28 Seiten: keine zeichnet sich im Kreis. Am Senden der Positionen hat sich nichts geändert, die Forks liefen deshalb nicht neu. Auf dem virtuellen Android 14 Browser, Tabs, Vorleser und Bilder bestanden
-  (`notes/virtuelles-handy/`): Ein ✘ dort war zweimal ein echter Fehler und zweimal eine falsche Messung (das „langsame“ Bild lag schon im Speicher). Vor einem Umbau die Messung prüfen.
-- **Virtuelles Handy:** nimmt nur APKs mit dem Wegwerf-Schlüssel (`notes/virtuelles-handy/README.md`) und ist etwa 300-mal langsamer: Ein ✘ kann bloß Zeitablauf sein, dann den Schritt einzeln wiederholen.
-
-### 2.1.1 (released 26.12.2026, Branch `claude/exciting-clarke-eofqga`, versionCode 107): Durchsicht der ganzen App, APR je Range, Plan der Trader
-
-Aufbau in `notes/entwickler.md` („Neu in 2.1.1“). Gefunden und behoben, was kein Test gezeigt hatte:
-- **Falsche Angaben im Fonds-Katalog:** CMC20 stand mit 94 % BCH da (richtig: 70 % BTC, 0,3 % BCH), fünf weitere Körbe zeigten nur die Teile, die zufällig einen Kurs hatten. 25 Fonds in der falschen Gruppe (ein Optionsfonds auf
-  Strategy unter „Anleihen“), ein Short mit Hebel −2 auf US-Anleihen ohne Hebel-Warnung. „S&P 500“ fand Nasdaq-Fonds. Lehre: Erzeugte Daten brauchen eine Gegenprobe (Summe des Korbs gegen den Preis des Token), nicht nur einen Lauf ohne Fehler.
-- **Nach einem Ausfall blieb eine Zahl weg,** solange sich auf der Seite sonst nichts änderte: Vieles wird nur beim Zeichnen angefordert. Jetzt fragt `keepFresh` alle 15 s nach. Neue Quellen, die beim Zeichnen lesen, dort eintragen.
-- **Solana:** Nach einem automatischen Rebalance stand bis zu 10 Minuten „Umsatz des Pools gerade nicht lesbar“, obwohl alles gelesen war.
-- **Ohne Netz nach einem Neustart** fehlten Paar, Verlauf und die richtige Nummer einer Position; die Summe zählte geschlossene und weggeschickte Positionen mit ihrem alten Wert weiter mit. Karten von Positionen, die es nicht mehr gibt, boten weiter
-  Compound und Umzug an und nannten einen Tagesverdienst (EVM und Solana, jetzt `isGone` an beiden Stellen).
-- Dazu Kleineres: abgeschnittene Zahlen am Diagramm, Zeilenumbruch zwischen Zahl und Einheit, Meldungen, die nach dem Erledigen stehen blieben, Fachwörter, Farben gegen die Regel.
-- **Kein Fund** beim Lesen von Senden, Signieren und Tresor und bei `npm audit`.
-- **Danach („alles was noch offen ist fixen“):** `Turns` in `jupiter.ts` hält Jupiters Limit ein, `turnedAway` in `aggregator.ts` trennt „Störung“ von „kein Weg“, `token-logo-data.ts` (erzeugt mit `scripts/token-logos.ts`) füllt fehlende Logos.
-  Lehre: Ein Skript, das eine Datei erzeugt und sie zugleich über die App liest, hält beim zweiten Lauf alles für vorhanden und schreibt sie leer. Das alte Ergebnis immer übernehmen und bei deutlich weniger Einträgen abbrechen.
-- **Vaults behielten unbemerkt Geld ein** (7 von 194, alle IPOR, bis 2,5 % rein und raus): Die Fork-Probe hatte es seit Monaten in ihrer Ausgabe stehen („eingezahlt 0,05, zurück 0,04925“) und meldete ✔. Lehre: Beträge in den Ergebnissen lesen,
-  nicht nur die Häkchen. Jetzt `VaultInfo.cost`: große Anzeige im Formular, die Bots lassen solche Vaults aus.
-- **„Lern bot und Portfolio bot haben … kaum oder gar keine trades gemacht“ (Nutzer, 26.12.2026):** kein Fehler. Mit echten Tageskerzen und dem ganzen Ablauf (`BotRunner`, auch mit tagelang schlafendem Handy) nachgespielt: Bitcoin unter allen
-  drei Schnitten seit 13.11., der Lern-Trader durfte nicht kaufen, der Portfolio-Trader kaufte zweimal klein. Die Karte sagte es nur nicht. Darauf der Nutzer: „Es muss gerade bei den bots eine Strategie bzw. Ein Plan vorliegen“, daher der
-  Kasten „Plan“ (`bot-plan.ts`). Jeder neue Bot, der wartet, sagt, worauf (Kurs, Datum), nicht nur, dass er wartet.
-- Dabei gefunden: Der Portfolio-Trader übersprang einen Vault für immer statt einen Tag (`state.skip` wurde nur beim Zins-Optimierer aufgeräumt), und auf dem Papier zählten Zinsen von Vaults, die er mit echtem Geld auslässt.
-- **KyberSwap auf Kopien einer Chain** nur über echte Pools (`e2e/fork-aggregator.ts`): Preise von Market-Makern gelten einen Block lang, auf der Kopie scheitern sie, an der echten Chain gingen 13 von 13 durch.
-- **Geprüft am 26.12.2026, letzter Stand:** `npm test` 1047, `test:app` 132 ✔ und 193 schmale Ansichten, `test:web` 15, `test:guard` 19, `e2e` 40, `uniswap`/`pancake`/`sushi` je 11, `uniswap-v4` 15, `algebra` 2, `e2e:solana` 98, 13 Java-Tests,
-  Lint 0, Warnungen 0; die Forks siehe `notes/offene-punkte.md`, Teil 0. Update-Probe 2.1.0 → 2.1.1 auf dem virtuellen Android 14 bestanden. Zufallsklicker:
-  fünf Läufe normal, vier schmal, vier mit gestörten Antworten, 621 beschädigte Speicher-Einträge, ohne Fehler der App (ein „geht nicht auf“, während `apksigner` lief; einzeln 27-mal wiederholt: kein Fund).
-- **Eine Grenze im Test, die reißt, ist oft ein Fund:** „21 Abfragen bei DexScreener“ (erlaubt 20) kam daher, dass die neuen Pool-Zeilen jeden Pool einzeln fragten. Jetzt fragt `RangeReader` (`ahead`) alle gezeigten Pools einer Chain auf einmal.
-- **„Ich will die echten apr je Range sehen / So muss ich es erst über mehr öffnen“ (Nutzer, 26.12.2026):** Mit 2.1.0 war die APR je Range hinter das Aufklappen gerutscht, vorn stand groß der Pool-Schnitt. Lehre für jede Vereinfachung:
-  Was der Nutzer zum Entscheiden braucht, bleibt auf der zugeklappten Zeile. Dazu eigene Auswahl für DEX neben der für die Chain; Näheres in `notes/design-2.1/README.md`.
-- **Der Zufallsklicker neben einem Gradle-Bau** meldet Reiter als „geht nicht auf“ (3 Sekunden Frist): dann allein wiederholen und in der Seite messen, nicht mit der Uhr von Playwright.
-- **Der App-Test fand beim zweiten Umbau, was die Vorschau nicht zeigte:** (1) `loadBalances` zeichnete mit `update(true)` jede Seite neu, auch die Pool-Liste. `update(true)` nur nach einem Tippen; was im Hintergrund fertig wird, `update()`.
-  (2) Ein Pool, dessen Lesen einmal scheiterte, blieb 10 Minuten ohne APR je Range (`RangeReader.retry`), und schwieg nur DexScreener, fehlte die Pool-Prüfung genauso lang (`liveMissing`). (3) Der Kasten „Pools mit Ertrag“ lief aus
-  dem Bild: Wer ein Bauteil in eine andere Karte setzt, sieht sich alle Stellen aufgeklappt an, nicht nur die Liste.
-- **„Gerade nicht lesbar“, das nie vergeht, hat einen Grund:** Orca warnt selbst vor manchen Pools (`hasWarning`, 21 der 250 größten). Die App ließ sie still weg und meldete „gibt es nicht (mehr)“. (Am 31.12.2026 gemessen: Die Warnung
-  gilt nie dem Pool, sondern heißt, dass Orca einen Token nicht eingestuft hat, auch den echten TAO, LINK oder AAVE. Seit 2.3.3 wird dort angelegt, `unrated`; gesperrt bleiben nur Splash-Pools, `shut`.)
-- **Robinhood-Kopie (4663):** Der öffentliche Knoten hält alte Stände nur wenige Minuten. In einem Stück bricht `fork:anlegen` ab, je DEX (`FORK_DEXES=…`) und je Tausch (`FORK_SWAPS=…`) einzeln mit `FORK_DEAL=1` geht alles durch. Aero geht auf
-  einer Kopie dort nie (`fee()` fragt Arbitrum-Systemverträge), an der echten Chain schon.
-- **Fallstrick beim Prüfen:** Endet ein Befehl auf `; echo …`, ist sein Rückgabewert der von `echo`. Einmal deshalb zu früh „durch“ gemeldet; seitdem zählt das Ende des Protokolls.
-
-### 2.1.0 (released 25.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 106): neues Design
-
-Aufbau in `anleitung/positionen.md` („Aufbau der App“) und `notes/entwickler.md` („Neu in 2.1.0“), Entwurf in `notes/design-2.1/`. Was nicht im Code steht:
-- **Der Umbau fand vier alte Fehler,** die kein Test gezeigt hatte: Das Tausch-Formular setzte sich bei jedem Lesen der Guthaben (etwa jede Minute) auf den ersten Token zurück, ein danach getippter Betrag galt dann
-  einem anderen Coin (jetzt `swapDraft`; ein Betrag bleibt nie bei einem anderen Token stehen, auch auf Solana, HyperCore und Bridge). Schwieg Jupiter, nahm ein Token, den niemand
-  kennt (das NFT einer Position), oder der Fehler einer fremden Anfrage allen anderen Namen und Kurse („Kurse gerade nicht lesbar“; jetzt `info`/`ask` in `solana-wallet.ts`). „Pro Tag“ zählte Positionen außerhalb ihres Bereichs mit. Ein ausgeschalteter Bot sagte nicht, dass er noch Geld hält
-  (`stillHolds`).
-- **Gefunden wurde der erste über einen Wackler im App-Test** („30 USDC getauscht“): Statt neu zu starten, die Meldung ernst genommen („execution reverted“ ohne Grund = `deposit` am Test-WETH, also 30 ETH). Seitdem
-  druckt der App-Test bei einem Abbruch, was die Chain abgelehnt hat.
-- **Weicher Probelauf:** Beim großen Umbau hilft eine Kopie des App-Tests, in der `assert` und `until` nur melden statt abzubrechen; ein Lauf zeigt dann viele Stellen auf einmal. Daneben läuft der strenge.
-
-### 2.0.1 (released 25.12.2026, Branch `claude/affectionate-euler-nk5alm`, versionCode 105): Fehlersuche von A bis Z
-
-Aufbau in `notes/entwickler.md` („Neu in 2.0.1“), Regeln daraus unten bei „Stolpersteine“. Was nicht im Code steht:
-- **Wichtigster Fund:** Brach das Netz beim Absenden ab oder beendete Android die App zwischen Absenden und Bestätigung, galt der Vorgang als gescheitert oder unklar. Eine Kurs-Order kaufte nach 30 Minuten noch
-  einmal, von Hand sendete man leicht doppelt. Gefunden beim Lesen, kein Test hatte es bemerkt; jetzt prüft es der App-Test (`lostAnswers`).
-- **Beträge mit genau drei Nachkommastellen** in Sparplan, Kurs-Order und „Bleibt im Wallet“ las der Bot seit 1.64.0 tausendfach (nur das Limit je Aktion bremste). Dem Nutzer gesagt; er sollte seine Bots ansehen.
-- **Steuer:** Die Jahresfrist zählt nach ganzen Tagen (§§ 187, 188 BGB), nicht nach Stunden.
-- **Suchmittel, die sich gelohnt haben:** ein Zufallsklicker durch die App des App-Tests (normal, auf 344 Punkten, mit einem Drittel gestörter Antworten), jeder Speicher-Eintrag auf neun Arten beschädigt, ein Profil der
-  ersten Sekunden, und vor allem jede Stelle lesen, an der nach einer bestätigten Transaktion noch etwas scheitern kann.
-
 ### Ältere Versionen und Übergaben
 
-Alles bis 1.70.2 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
+Alles bis 2.3.0 (Inhalt, Messungen, Befunde an der Chain, Prüfungen, alte Übergaben und To-do-Listen) steht unverändert in
 **`notes/verlauf.md`**. Die Datei ist groß: nicht ganz lesen, sondern darin suchen (`grep -n "1.36.0" notes/verlauf.md`, ein
 DEX- oder Bot-Name, ein Fehlertext), bevor du etwas an einem Teil änderst, der dort beschrieben ist, oder etwas neu
 misst. Verweise unten wie „siehe 1.9.0“ meinen Abschnitte dort.

@@ -1,11 +1,11 @@
-# Offene Punkte (Stand 01.01.2027, released ist 2.3.2)
+# Offene Punkte (Stand 01.01.2027, released ist 2.3.3)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 ## 0. Aufträge des Nutzers, die gerade laufen
 
-**Aufträge vom 30.12.2026, fertig auf dem Branch `claude/nifty-lovelace-vqaopp`** (enthält `claude/optimistic-pasteur-8b8kwk` und alle Branches davor ganz; nächste Version: 2.3.3, versionCode 112, ein gemeinsames Release).
+**Aufträge vom 30.12.2026, released mit 2.3.3** (01.01.2027, versionCode 112, Branch `claude/nifty-lovelace-vqaopp`).
 Messungen, Zahlen und Gründe: `notes/pool-suche/README.md`, `notes/tausch/README.md`, `notes/aktien-etf/README.md`, `notes/herausgeber/README.md`; Aufbau: `notes/entwickler.md`, „Neu in 2.3.3“.
 
 **„Weiter mit Übergabe vom 01.01.27 / Alles offenen abschließend fixen und dann released“** (Nutzer, 01.01.2027):
@@ -13,9 +13,13 @@ Messungen, Zahlen und Gründe: `notes/pool-suche/README.md`, `notes/tausch/READM
 - [x] **App-Test** streng ganz durch: 293 ✔ und 235 schmale Ansichten; Bilder angesehen.
 - [x] **Java-Tests, Lint, Warnungen:** 20 Tests, 0, 0; Zertifikat stimmt.
 - [x] **Gegenproben** `alle.sh` ganz: 669 ✔, jede Änderung bemerkt ein Test; danach 8 dazu (`tausch-zweischritt`, `fonds-reihe`).
+- [x] **Release 2.3.3.** Danach nachsehen: zwei Läufe von `pool-verzeichnis.yml` auf `main` (das größere Verzeichnis erscheint erst mit dem ersten).
 - [x] **Ketten-Tests, `e2e:solana`, `test:web`, `test:guard`, `check:privat`, `check:hyperliquid`, `check:wege`** bestanden.
 - [x] **Verzeichnis ausgewertet** (`ohne-verzeichnis.ts`, `fremde-dexe.ts`, Stichprobe aus `blanks`), siebter Lauf: 8.376 Pools auf den EVM-Chains, 2.538 auf Solana, gesichert in `notes/pool-suche/lauf7/`.
 - [x] **Fonds-Seite und Tausch an echten Daten gemessen** (`notes/aktien-etf/README.md`, `notes/tausch/README.md`).
+- [x] **Listen erneuert:** Token-Liste (1.994 statt 1.858), Fonds-Katalog, Währungen, Logos; verloren ging nur wA7A5 (Rubel, gewollt).
+- [x] **Zufallsklicker:** fünf Läufe normal, vier schmal, vier mit gestörten Antworten, 639 beschädigte Speicher-Einträge, `kreis` über alle Seiten: einziger Fund „1e99“ (Punkt 50); auf dem letzten Stand noch einmal neun Läufe ohne Fund.
+- [x] **Update-Probe 2.3.2 → 2.3.3** im Browser und auf dem virtuellen Android 14: Tresor gleich, nichts verloren, jede Seite offen, keine Fehler.
 - [x] **Kopien der Chains:** Anlegen auf jeder Chain, von der eine Kopie geht, auch die neuen DEXe, dazu Farmen, Vaults, Bridge, Merkl und Hook.
 
 Dabei gefunden und behoben:
@@ -60,12 +64,12 @@ Er kann sie auf der Seite „Branches“ des Repos selbst löschen. Dort fehlt d
 - [ ] **Byreal und PancakeSwap auf Solana** kann die App nicht: 6,7 und 5,1 Mio. $ (bei Orca, Raydium und Meteora liegen 1.009 Mio. $), Handel 12 und 6 Mio. $ am Tag (31.12.2026). Beide Programme stammen von Raydiums CLMM ab. Nach dem Release 2.3.3.
 
 *C3. Fremdwährungen*
-- [x] 283 Verträge in 25 Währungen an der Adresse erkannt, mit Wechselkurs; Gruppe „Stables“ mit Auswahl der Währung.
+- [x] 289 Verträge in 26 Währungen an der Adresse erkannt, mit Wechselkurs; Gruppe „Stables“ mit Auswahl der Währung.
 - [x] **Was ein Dollar ist, sagt überall nur noch die Adresse** (Kurse, Bots, Wächter, Steuer, Vaults, Finder, Solana). Vorher galt FRAX auf Ethereum, wirklich 0,24 $, als 1 $: Guthaben zu hoch, Bots hielten es für einen Stablecoin, die Steuer-Übersicht ließ den Verkauf aus.
-- [ ] Bilder der Währungen auf 344, 360 und 412 ansehen (Hilfetext berichtigt, Reihe der Währungen steht im App-Test). Kandidaten ohne Nachweis: `notes/herausgeber/README.md`, „Währungen ohne Nachweis“.
+- [x] Bilder der Währungen auf 344, 360 und 412 angesehen, auch mit 15 Währungen in der Reihe (01.01.2027). Kandidaten ohne Nachweis: `notes/herausgeber/README.md`, „Währungen ohne Nachweis“.
 
 *C4. Aktien, ETFs, Metalle, Rohstoffe, Körbe* (`notes/herausgeber/README.md`)
-- [x] Neue Token an den Büchern, Fabriken und Wallets der Herausgeber erkannt (`scripts/herausgeber.ts`, `neue-token.ts`): 108 gelernte Token im Verzeichnis. FQI und FMUSK mit Hinweis auf den jungen Anbieter. Die Listen-Skripte übernehmen gelernte Token (`scripts/gelernte-token.ts`), **gelaufen sind sie noch nicht** (oben Punkt 5).
+- [x] Neue Token an den Büchern, Fabriken und Wallets der Herausgeber erkannt (`scripts/herausgeber.ts`, `neue-token.ts`): 108 gelernte Token im Verzeichnis. FQI und FMUSK mit Hinweis auf den jungen Anbieter. Die Listen-Skripte übernehmen gelernte Token (`scripts/gelernte-token.ts`) und sind am 01.01.2027 gelaufen: 137 Token mehr in der Liste, Fonds-Katalog mit 378 statt 315 Pools.
 - [x] Metalle, Rohstoffe und Krypto-Körbe ohne Beweis: weggelassen, Gründe je Token in `notes/herausgeber/README.md`, „Braucht noch einen Beweis“ (14 von 17 haben gar keinen Pool, der ins Verzeichnis käme). Tests für OpenStocks, Dinaris verpackte `.dw` und die Art „vor dem Börsengang“ stehen (`test/neue-token.test.ts`).
 
 *C5. Nachweis statt „vollständig“*

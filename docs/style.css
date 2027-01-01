@@ -1043,6 +1043,11 @@ details[open] > summary::after {
   font-size: 18px;
 }
 
+/* the sign of a currency with more than one letter (Fr, R$, Rp) */
+.token-avatar.token-sign::before {
+  font-size: 12px;
+}
+
 .token-avatar::before {
   content: attr(data-initial);
   color: #fff;
@@ -3837,57 +3842,99 @@ table.range-apr-table tr.range-apr-bins th {
   color: var(--text);
 }
 
-/* the ways compared: name, what each brings, its gas */
-table.swap-quotes {
-  width: 100%;
-  margin-top: 2px;
-  border-collapse: collapse;
-  font-size: 12px;
+/* the ways of a swap: the name with what it brings, under it how it compares; a tap takes one */
+.swap-ways {
+  margin: 8px 0 2px;
   font-variant-numeric: tabular-nums;
 }
 
-table.swap-quotes th {
-  padding: 0 0 4px 10px;
+.swap-ways-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 10px 4px;
   color: var(--muted);
-  font-weight: 500;
-  text-align: right;
+  font-size: 12px;
 }
 
-table.swap-quotes td {
-  padding: 6px 0 6px 10px;
-  border-top: 1px solid var(--line);
+.swap-way {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  column-gap: 10px;
+  row-gap: 2px;
+  align-items: baseline;
+  margin: 0 0 4px;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--card2);
+  font-size: 14px;
+}
+
+.swap-way.only,
+.swap-way.failed {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.swap-way.chosen {
+  background: var(--accent-soft);
+}
+
+.swap-way > input {
+  align-self: start;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
+}
+
+.swap-way-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.swap-way-name .badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  font-size: 11px;
+  vertical-align: 1px;
+}
+
+.swap-way-out {
   text-align: right;
   white-space: nowrap;
 }
 
-table.swap-quotes th:first-child,
-table.swap-quotes td:first-child {
-  padding-left: 0;
-  text-align: left;
-  white-space: normal;
-}
-
-/* the check mark has its place before the name of its way (in a narrow column it stood on a line of its own above it) */
-table.swap-quotes .swap-quote.best td:first-child {
-  position: relative;
-  padding-left: 18px;
-}
-
-.swap-quote td:first-child .icon-svg {
-  position: absolute;
-  top: 7px;
-  left: 0;
-  width: 14px;
-  height: 14px;
-}
-
-.swap-quote.best td {
-  color: var(--accent-ink);
-  font-weight: 600;
-}
-
-.swap-quote.failed td {
+.swap-way-facts,
+.swap-way-warning {
+  grid-column: 2 / -1;
   color: var(--muted);
+  font-size: 12px;
+}
+
+.swap-way.only > .swap-way-facts,
+.swap-way.only > .swap-way-warning,
+.swap-way.failed > .swap-way-facts {
+  grid-column: 1 / -1;
+}
+
+.swap-way-warning {
+  color: var(--warn);
+}
+
+.swap-way.failed {
+  color: var(--muted);
+}
+
+.swap-ways details {
+  margin: 0;
+}
+
+.swap-ways summary {
+  padding: 8px 10px;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .swap-way-note {
@@ -4446,6 +4493,11 @@ button.bots-template .icon-svg {
   display: flex;
   flex-wrap: wrap;
   gap: 0 10px;
+}
+
+/* (a long number breaks, it never widens the form) */
+.bots-amount-usd {
+  overflow-wrap: anywhere;
 }
 
 .bots-form-body .field,
@@ -8001,11 +8053,6 @@ p.alert:has(> .icon-svg),
   }
 }
 
-/* why a source has no way is a sentence, not a number */
-table.swap-quotes .swap-quote.failed td {
-  white-space: normal;
-}
-
 /* ================================================================== the pages since 2.1.0 */
 
 /* ------------------------------------------------------------------ heads of pages */
@@ -8461,6 +8508,11 @@ button.link.card-more {
 }
 
 /* ------------------------------------------------------------------ tab Positionen */
+
+/* in line with the title and the total below it */
+.compare-line {
+  padding: 0 4px;
+}
 
 .pnl-card {
   margin: 0 0 12px;
@@ -9802,6 +9854,62 @@ main:has(input:not([type='checkbox']):not([type='radio']):focus, textarea:focus)
   margin: 12px 0;
 }
 
+/* ------------------------------------------------------------------ the currencies of the stablecoins (2.3.3) */
+/* one line that scrolls sideways and fades out at the card's edge, like the quick selections of the filter */
+.currency-chips {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  margin: 10px -14px 0 -2px;
+  padding: 2px 0 2px 2px;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
+}
+
+.currency-chips::after {
+  content: '';
+  flex: none;
+  width: 30px;
+}
+
+.currency-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.currency-chip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 11px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--card2);
+  color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.currency-chip strong {
+  font-weight: 600;
+}
+
+.currency-chip span {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.currency-chip.active {
+  background: var(--accent-fill);
+  color: #fff;
+}
+
+.currency-chip.active span {
+  color: inherit;
+}
+
 /* ------------------------------------------------------------------ what the pools earn, and what the bot cannot manage (2.3.0) */
 .segmented.earns {
   margin: 6px 0;
@@ -9863,6 +9971,72 @@ button.unmanaged-pool {
 .unmanaged-head strong {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------------------ what was found on each chain (2.3.3) */
+.found-chains,
+.found-why {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+
+.found-chains > li + li {
+  border-top: 1px solid var(--line);
+}
+
+.found-chains details {
+  margin: 0;
+}
+
+/* logo, chain, how many are listed, how many are not: the numbers one below the other */
+:not(details).found-chain,
+.found-chain > summary {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 5.6em 3.6em 11px;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 0;
+  color: var(--text);
+  font-size: 14px;
+}
+
+li.found-chain {
+  min-height: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* the arrow to the right of the numbers */
+.found-chain > summary::after {
+  margin: 0;
+}
+
+.found-listed,
+.found-out,
+.found-count {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.found-why > li {
+  display: grid;
+  grid-template-columns: 4.5em minmax(0, 1fr);
+  gap: 10px;
+  padding: 3px 0;
+}
+
+.found-reasons dl {
+  margin: 8px 0;
+}
+
+.found-reasons dt {
+  font-weight: 600;
+}
+
+.found-reasons dd {
+  margin: 0 0 10px;
 }
 
 /* ------------------------------------------------------------------ what a sale means for the tax (2.3.0) */
