@@ -4,7 +4,7 @@ import type { ClmmPool } from '../src/solana/clmm.ts';
 import { sqrtPriceAtTick, tickArrayStart, tickAtSqrtPrice } from '../src/solana/clmm-math.ts';
 import { Writer, anchorDiscriminator } from '../src/solana/layout.ts';
 import { MEMO_PROGRAM, TOKEN_2022_PROGRAM, TOKEN_PROGRAM, associatedTokenAddress } from '../src/solana/programs.ts';
-import { RAYDIUM_CLMM_PROGRAM, RAYDIUM_TICKS_PER_ARRAY, raydiumBitmapExtension, raydiumTickArrayAddress } from '../src/solana/raydium-clmm.ts';
+import { RAYDIUM_TICKS_PER_ARRAY, raydiumBitmapExtension, raydiumProgram, raydiumTickArrayAddress } from '../src/solana/raydium-clmm.ts';
 import type { AccountMeta, Instruction } from '../src/solana/tx.ts';
 import { ORCA_TICKS_PER_ARRAY, WHIRLPOOL_PROGRAM, orcaTickArrayAddress } from '../src/solana/whirlpool.ts';
 import { findProgramAddress, publicKeyBytes } from '../src/solana/base.ts';
@@ -65,16 +65,18 @@ export function orcaSwap(input: SwapInput): Instruction {
   return { programId: WHIRLPOOL_PROGRAM, keys, data };
 }
 
-/** Raydium swap_v2, exact input, over the existing tick arrays in the direction of the swap. */
+/** swap_v2 of Raydium and its kind, exact input, over the existing tick arrays in the direction of the swap. */
 export function raydiumSwap(input: SwapInput): Instruction {
   const { pool, aToB, owner } = input;
+  if (pool.dex === 'orca') throw new Error('Orca hat einen eigenen Tausch.');
+  const dex = pool.dex;
   const step = RAYDIUM_TICKS_PER_ARRAY * pool.tickSpacing;
   const first = tickArrayStart(pool.tickCurrent, pool.tickSpacing, RAYDIUM_TICKS_PER_ARRAY);
   // all existing arrays of the snapshot in the direction (it has 8 each side; a thin stretch of the pool can need them all)
-  const arrays = Array.from({ length: 20 }, (_, i) => raydiumTickArrayAddress(pool.address, first + (aToB ? -i : i) * step)).filter(input.exists).slice(0, 10);
+  const arrays = Array.from({ length: 20 }, (_, i) => raydiumTickArrayAddress(dex, pool.address, first + (aToB ? -i : i) * step)).filter(input.exists).slice(0, 10);
   const accountA = associatedTokenAddress(owner, pool.mintA, input.programA);
   const accountB = associatedTokenAddress(owner, pool.mintB, input.programB);
-  const extension = raydiumBitmapExtension(pool.address);
+  const extension = raydiumBitmapExtension(dex, pool.address);
   const keys = [
     meta(owner, false, true),
     meta(pool.config),
@@ -99,7 +101,7 @@ export function raydiumSwap(input: SwapInput): Instruction {
     .u128(input.sqrtPriceLimit ?? (aToB ? MIN_SQRT_PRICE + 1n : MAX_SQRT_PRICE - 1n))
     .bool(true)
     .done();
-  return { programId: RAYDIUM_CLMM_PROGRAM, keys, data };
+  return { programId: raydiumProgram(dex), keys, data };
 }
 
 export function poolSwap(input: SwapInput): Instruction {

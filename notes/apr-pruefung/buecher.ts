@@ -117,7 +117,7 @@ async function readBook(pool: FinderPool, address: string): Promise<Book> {
   }
   if (pool.solana) {
     const [raw] = await rpc.accounts([address]);
-    const state = pool.solana === 'orca' ? parseOrcaPool(address, raw!.data) : parseRaydiumPool(address, raw!.data);
+    const state = pool.solana === 'orca' ? parseOrcaPool(address, raw!.data) : parseRaydiumPool('raydium', address, raw!.data);
     return { at: Date.now(), fee: [String(state.feeGrowthGlobalA), String(state.feeGrowthGlobalB)], liquidity: String(state.liquidity), tick: state.tickCurrent };
   }
   const chainId = pool.chainId!;

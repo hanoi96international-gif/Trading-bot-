@@ -359,15 +359,17 @@ test("the price of a Solana pool against Jupiter's: the pool switcher stays out 
 
 test('the pools of a token: a DEX that does not answer is named, its pools are not said to be none', async () => {
   const orca = { data: [{ address: SPYX, feeRate: 10_000, tvlUsdc: '90000', tokenA: { address: WSOL_MINT, symbol: 'SOL' }, tokenB: { address: USDC_MINT, symbol: 'USDC' }, stats: { '24h': { yieldOverTvl: '0.001' } } }] };
-  const of = (orcaSays: unknown, raydiumSays: unknown, meteoraSays: unknown, status = 503) =>
-    positionsWith({ status, api: (url) => (url.startsWith('https://api.orca.so/') ? orcaSays : url.startsWith('https://api-v3.raydium.io/') ? raydiumSays : meteoraSays) }).positions.poolsFor(WSOL_MINT);
   const [none, empty] = [{ data: { data: [] } }, { data: [] }];
+  // (Byreal names all its pools at once: one of other tokens)
+  const byrealSays = { result: { data: { records: [{ poolAddress: SPYX_SOL, mintA: { mintInfo: { address: USDC_MINT } }, mintB: { mintInfo: { address: SPYX } }, feeRate: { fixFeeRate: 100 }, tvl: 5_000 }] } } };
+  const of = (orcaSays: unknown, raydiumSays: unknown, meteoraSays: unknown, status = 503) =>
+    positionsWith({ status, api: (url) => (url.startsWith('https://api.orca.so/') ? orcaSays : url.startsWith('https://api-v3.raydium.io/') ? raydiumSays : url.includes('byreal.io') ? byrealSays : url.includes('pancakeswap.com') ? none : meteoraSays) }).positions.poolsFor(WSOL_MINT);
   assert.deepEqual((await of(orca, undefined, empty)).silent, ['raydium']);
   assert.deepEqual((await of(orca, undefined, empty)).pools.map((pool) => pool.address), [SPYX]);
   assert.deepEqual(await of(empty, undefined, empty), { pools: [], silent: ['raydium'] });
   assert.deepEqual(await of(undefined, none, undefined), { pools: [], silent: ['orca', 'meteora'] });
   assert.deepEqual(await of(empty, none, empty), { pools: [], silent: [] });
-  await assert.rejects(of(undefined, undefined, undefined), (error: Error) => /Orca, Raydium und Meteora antworten gerade nicht/.test(error.message) && isSilentService(error));
+  await assert.rejects(positionsWith({ status: 503, api: () => undefined }).positions.poolsFor(WSOL_MINT), (error: Error) => /Orca, Raydium, Meteora, Byreal und PancakeSwap antworten gerade nicht/.test(error.message) && isSilentService(error));
 });
 
 test('a pool whose tokens Orca has not rated is one like the others: its warning is no word about the pool', async () => {

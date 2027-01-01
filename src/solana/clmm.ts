@@ -1,9 +1,9 @@
-// What Orca Whirlpool and Raydium CLMM have in common: a pool with a square root price in Q64.64, positions owned
+// What Orca Whirlpool and Raydium CLMM (with Byreal and PancakeSwap, made from its source) have in common: a pool with a square root price in Q64.64, positions owned
 // through an NFT (the mint), ticks in arrays of fixed width, fees and up to three rewards per unit of liquidity.
 // The app reads both into these shapes; whirlpool.ts and raydium-clmm.ts know the programs' own layouts.
-import { type TickMath, earnedSince, growthInside } from './clmm-math.ts';
+import { earnedSince, growthInside } from './clmm-math.ts';
 
-export type ClmmDex = 'orca' | 'raydium';
+export type ClmmDex = 'orca' | 'raydium' | 'byreal' | 'pancake';
 
 export interface ClmmReward {
   /** Slot of the reward in the pool (0…2). */
@@ -28,8 +28,10 @@ export interface ClmmPool {
   vaultA: string;
   vaultB: string;
   tickSpacing: number;
-  /** Swap fee in millionths (3000 = 0.3 %); Raydium's comes from the pool's config, see `ammConfig`. */
+  /** Swap fee in millionths (3000 = 0.3 %); that of Raydium's kind comes from the pool's config, unless Byreal's pool has one of its own. */
   feeRate?: number;
+  /** Byreal: the fee moves with the market and the size of a trade, `feeRate` is only the part that stays (SOL/USDC: 0.0001 %). */
+  movingFee?: true;
   liquidity: bigint;
   sqrtPrice: bigint;
   tickCurrent: number;
@@ -71,15 +73,6 @@ export interface TickGrowth {
   feeOutsideA: bigint;
   feeOutsideB: bigint;
   rewardsOutside: bigint[];
-}
-
-/** One of the programs, described for the app. */
-export interface ClmmProgramInfo {
-  dex: ClmmDex;
-  name: string;
-  programId: string;
-  math: TickMath;
-  ticksPerArray: number;
 }
 
 const U128 = 1n << 128n;

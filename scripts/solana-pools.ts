@@ -7,12 +7,13 @@
 import { mintInfoOf } from '../src/app/solana-positions.ts';
 import { decodeBase64 } from '../src/solana/base.ts';
 import { METEORA_DLMM_PROGRAM, baseFeeRate, parseDlmmPair } from '../src/solana/meteora-dlmm.ts';
-import { RAYDIUM_CLMM_PROGRAM, parseRaydiumFeeRate, parseRaydiumPool } from '../src/solana/raydium-clmm.ts';
+import { parseRaydiumFeeRate, parseRaydiumPool, raydiumDexOf } from '../src/solana/raydium-clmm.ts';
+import type { SolanaClmmDex } from '../src/pools.ts';
 import { WHIRLPOOL_PROGRAM, parseOrcaPool } from '../src/solana/whirlpool.ts';
 
 export interface SolanaCatalogPool {
   address: string;
-  dex: 'orca' | 'raydium' | 'meteora';
+  dex: SolanaClmmDex;
   /** The whole fee of a swap in millionths (Meteora: the base fee). */
   fee: number;
   binStep?: number;
@@ -118,16 +119,18 @@ export async function solanaPools(
     } else if (account.owner === WHIRLPOOL_PROGRAM) {
       const pool = parseOrcaPool(address, data);
       out.push({ address, dex: 'orca', fee: pool.feeRate!, tokens: [pool.mintA, pool.mintB] });
-    } else if (account.owner === RAYDIUM_CLMM_PROGRAM) {
-      const pool = parseRaydiumPool(address, data);
-      configs.set(address, pool.config);
-      out.push({ address, dex: 'raydium', fee: 0, tokens: [pool.mintA, pool.mintB] });
+    } else {
+      const dex = raydiumDexOf(account.owner);
+      if (!dex) continue;
+      const pool = parseRaydiumPool(dex, address, data);
+      if (pool.feeRate === undefined) configs.set(address, pool.config);
+      out.push({ address, dex, fee: pool.feeRate ?? 0, tokens: [pool.mintA, pool.mintB] });
     }
   }
   // Raydium keeps the fee in the pool's config
   const names = [...new Set(configs.values())];
   const fees = new Map((await accounts(names)).map((account, i) => [names[i]!, account ? parseRaydiumFeeRate(decodeBase64(account.data[0])) : 0]));
-  for (const pool of out) if (pool.dex === 'raydium') pool.fee = fees.get(configs.get(pool.address)!) ?? 0;
+  for (const pool of out) if (configs.has(pool.address)) pool.fee = fees.get(configs.get(pool.address)!) ?? 0;
   // tokens that keep a part of every transfer (DiversiFi's baskets: 0.5 %): the app says so, and Meteora's pools of them
   // are left out (its deposits by bins do not know such a fee)
   const kept = [...new Set(out.flatMap((pool) => pool.tokens))];

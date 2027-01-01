@@ -13,4 +13,6 @@ run src/app/chain-pools.ts gauge-pools.test.ts chains.json
 run src/app/pool-finder.ts pool-finder.test.ts finden.json
 run src/app/range-reader.ts range-reader.test.ts karten.json
 run src/pools.ts pools.test.ts speichern.json
+run src/app/pool-listing.ts pool-directory.test.ts verzeichnis.json
+run src/app/trader.ts trader-market.test.ts voraus.json
 echo "Ende"

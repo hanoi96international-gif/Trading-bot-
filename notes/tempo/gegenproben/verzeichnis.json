@@ -1,0 +1,17 @@
+[
+ [
+  "in einem Stück gelesen",
+  "await inPieces(readingDirectory(raw))",
+  "readDirectory(raw)"
+ ],
+ [
+  "Einträge in einem Stück",
+  "(await mapInPieces(directory.pools, directoryEntry))",
+  "directory.pools.map(directoryEntry).filter((entry): entry is FinderPool => entry !== undefined)"
+ ],
+ [
+  "halb übernommen",
+  "    const finderEntries = [...(await",
+  "    this.directory = directory;\n    const finderEntries = [...(await"
+ ]
+]

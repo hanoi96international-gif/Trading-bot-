@@ -1,0 +1,22 @@
+[
+ [
+  "PancakeSwap ohne Range genannt",
+  "if (SCREENED[pair.dex] === 'pancake') continue;",
+  ""
+ ],
+ [
+  "Byreal ohne Blick auf die Chain",
+  "  return withHeld(pools, async",
+  "  if (read) return pools;\n  return withHeld(pools, async"
+ ],
+ [
+  "Byreal: leere Liste gilt als Antwort",
+  "if (!out.size) throw new Error('Byreal nennt keine Pools');",
+  ""
+ ],
+ [
+  "PancakeSwap fehlt in der Liste",
+  "pancake: (get) => raydiumPools(get, 'pancake')",
+  "pancake: async () => [{}] as never"
+ ]
+]

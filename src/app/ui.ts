@@ -68,6 +68,9 @@ import { type Holding,
   steadyApy,
   windowApy,
   staysOut,
+  SOLANA_DEX_IDS,
+  isSolanaDex,
+  solanaDexNames,
 } from '../pools.ts';
 import { SOLANA } from '../screener.ts';
 import { SOLANA_DOLLARS } from '../solana/programs.ts';
@@ -256,6 +259,8 @@ const holdingOf = (token: RwaToken): Holding => ({
   name: token.symbol,
   at: new Set([...token.chains.map((chain) => `${chain.chainId}:${chain.address.toLowerCase()}`), ...(token.solana ? [`${RWA_SOLANA}:${token.solana.address.toLowerCase()}`] : [])]),
 });
+/** So long the choice of both tokens in the swap form rests before their pools are read ahead (ms). */
+const AHEAD_REST_MS = 400;
 const STATUS_MS = 2000;
 /** The euro's price is asked for again after this (what was read counts for hours, see EuroRate). */
 const EURO_ASK_MS = 60_000;
@@ -1939,7 +1944,7 @@ export class AppUi {
       case 'dexe': {
         const shown = this.otherDex;
         const head = [pageHeader('Finden'), this.finderModes()];
-        if (shown === 'orca' || shown === 'raydium' || shown === 'meteora') {
+        if (isSolanaDex(shown)) {
           content = [...head, this.dexPicker(status.slots), this.solanaDexCard(shown), this.isWeb() ? this.walletConnect?.card() : null, h('div', { id: 'position-hinzufuegen' }, this.solanaView.addSection())];
           break;
         }
@@ -2768,7 +2773,7 @@ export class AppUi {
           'p',
           { class: 'small muted' },
           'Quellen: DefiLlama, KyberSwap Earn, Merkl (Reward-Kampagnen), GeckoTerminal und das Pool-Verzeichnis der App: Ein ' +
-            'Programm liest dafür mehrmals am Tag die Verträge der DEXe und auf Solana die Listen von Orca, Raydium und Meteora, ' +
+            'Programm liest dafür mehrmals am Tag die Verträge der DEXe und auf Solana die Listen von ' + solanaDexNames('und') + ', ' +
             'dazu den Umsatz der letzten 24 Stunden bei DexScreener und GeckoTerminal. ' +
             (this.hooks.poolListing.counts().length ? 'Was es gefunden und was es ausgelassen hat, steht oben unter „Was auf jeder Chain gefunden wurde“. ' : '') +
             'Fehlt dir ein Pool, füge oben seine Adresse ' +
@@ -2921,7 +2926,7 @@ export class AppUi {
       this.lookupTimer = setTimeout(() => void this.hooks.poolLookup.search(query), 700);
     }
     const { running, added, note } = this.hooks.poolLookup.of(query);
-    const [asks, found] = isSolanaAddress((query ?? '').trim()) ? ['Sucht auf Solana, was unter dieser Adresse liegt …', 'bei Orca, Raydium und Meteora gefunden'] : ['Sucht bei DexScreener nach weiteren Pools …', 'bei DexScreener gefunden und auf der Chain geprüft'];
+    const [asks, found] = isSolanaAddress((query ?? '').trim()) ? ['Sucht auf Solana, was unter dieser Adresse liegt …', `bei ${solanaDexNames('und')} gefunden`] : ['Sucht bei DexScreener nach weiteren Pools …', 'bei DexScreener gefunden und auf der Chain geprüft'];
     const text = running ? asks : (note ?? (added && listed ? `${num(added, 0)} ${added === 1 ? 'weiterer Pool' : 'weitere Pools'} ${found}.` : ''));
     return text ? h('p', { class: `small pool-lookup${note ? ' warning' : ' muted'}` }, text) : null;
   }
@@ -4541,6 +4546,18 @@ export class AppUi {
       getSymbol.textContent = targetSymbol();
       balanceText.textContent = `Guthaben ${formatAmount(token.amount, token.decimals)} ${token.symbol}`;
       payChain.replaceChildren(inlineLogo(chainLogoUrl(token.chainId)) ?? '', chainLabel(token.chainId));
+      readAhead();
+    };
+    // both tokens stand there: what every offer of the pair needs is read while the amount is typed (once the choice rests)
+    let aheadTimer: ReturnType<typeof setTimeout> | undefined;
+    const readAhead = () => {
+      clearTimeout(aheadTimer);
+      aheadTimer = setTimeout(() => {
+        const target = targetAddress();
+        if (this.tab !== 'swap' || (target !== undefined && !/^0x[0-9a-fA-F]{40}$/.test(target))) return;
+        const token = chosen();
+        void purse.trader.readAhead(token.chainId, token.address, target);
+      }, AHEAD_REST_MS);
     };
     // the value of the amount typed, from the wallet's price of the token
     const showUsd = () => {
@@ -5840,7 +5857,7 @@ export class AppUi {
       );
     }
     // the Solana DEXes (their own bot, src/app/solana-positions.ts)
-    for (const dex of ['orca', 'raydium', 'meteora'] as SolanaDex[]) {
+    for (const dex of SOLANA_DEX_IDS) {
       const count = this.solanaView.positions.list.filter((slot) => slot.dex === dex).length;
       const logo = dexLogoUrl(dex);
       grid.appendChild(

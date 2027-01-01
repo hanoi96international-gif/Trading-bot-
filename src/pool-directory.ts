@@ -10,7 +10,7 @@
 import { DEX_IDS, type DexId, dexContracts, keyedByTickSpacing, onePoolPerPair } from './dexes.ts';
 import { chainInfo } from './chains.ts';
 import { type LearnedToken, provenToken } from './learned-tokens.ts';
-import { type FinderPool, MAX_FEE, classify, classifySolana, pairName, solanaPairName } from './pools.ts';
+import { type FinderPool, MAX_FEE, classify, classifySolana, isSolanaDex, pairName, solanaPairName } from './pools.ts';
 import { checkedPool } from './pool-check.ts';
 import { DEXSCREENER_CHAINS, DEX_PROJECTS, geckoPoolUrl, lpShare, solanaEntry, sourceEntry } from './pool-sources.ts';
 import type { Reading } from './pool-books.ts';
@@ -241,6 +241,15 @@ const count = (value: unknown): value is number => number(value) && value >= 0;
 
 /** The directory of a downloaded file; entries that make no sense are left out. Throws if it is none at all. */
 export function readDirectory(raw: unknown): PoolDirectory {
+  const reading = readingDirectory(raw);
+  for (;;) {
+    const step = reading.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** The same row by row, for who has something else to do in between (inPieces): ten thousand rows keep a phone busy. */
+export function* readingDirectory(raw: unknown): Generator<void, PoolDirectory> {
   const packed = raw as Partial<Packed> | undefined;
   if (packed?.v !== VERSION || !number(packed.at) || typeof packed.chains !== 'object' || !packed.chains) throw new Error('unlesbares Pool-Verzeichnis');
   const pools: DirectoryPool[] = [];
@@ -252,16 +261,19 @@ export function readDirectory(raw: unknown): PoolDirectory {
       for (const row of chain.p) {
         const pool = Array.isArray(row) ? readSolanaRow(chain.t, row) : undefined;
         if (pool) onSolana.push(pool);
+        yield;
       }
     } else {
       for (const row of chain.p) {
         const pool = Array.isArray(row) ? readRow(chainId, chain.t, row) : undefined;
         if (pool) pools.push(pool);
+        yield;
       }
     }
     for (const row of Array.isArray(chain.o) ? chain.o : []) {
       const pool = Array.isArray(row) ? readOther(chainId, chain.t, row) : undefined;
       if (pool) others.push(pool);
+      yield;
     }
   }
   return {
@@ -306,7 +318,7 @@ const MINT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const isMint = (value: unknown): boolean => typeof value === 'string' && MINT.test(value);
 const isSolanaPool = (pool: RwaSolanaPool | undefined): boolean =>
   isMint(pool?.address) &&
-  ['orca', 'raydium', 'meteora'].includes(pool!.dex) &&
+  isSolanaDex(pool!.dex) &&
   count(pool!.fee) &&
   Array.isArray(pool!.tokens) &&
   pool!.tokens.length === 2 &&

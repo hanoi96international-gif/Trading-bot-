@@ -71,7 +71,13 @@ Browser ablehnt); Namen, Preise und Logos kommen von Jupiter. Die Web-App für d
   **Optionen → Jupiter (Solana)** trägst du einen kostenlosen Schlüssel von developers.jup.ag/portal ein; die App prüft ihn vor dem Speichern. Ohne Schlüssel läuft alles weiter: Ist der alte Zugang
   zu, nimmt die App von selbst den neuen. Sagt Jupiter „zu viele Anfragen“, wartet die App und fragt noch einmal, statt einen Fehler zu zeigen; mit Schlüssel geht es schneller. Der Schlüssel darf nur Jupiter fragen, nie über Geld verfügen.
 
-## Solana-Positionen: Orca, Raydium und Meteora (ab 1.22.0, Meteora ab 1.48.0)
+## Solana-Positionen: Orca, Raydium, Meteora, Byreal und PancakeSwap (ab 1.22.0, Meteora ab 1.48.0, Byreal und PancakeSwap ab 2.4.0)
+
+**Neu in 2.4.0: Byreal und PancakeSwap auf Solana.** Beide haben Pools wie Raydium CLMM, und der Bot kann dort dasselbe: Anlegen, Rebalance, Compound, Abholen, Auflösen, Schutz. Ihre Pools stehen im Pool-Finder, ihre Kacheln auf der Seite „DEXe“.
+- **Byreal** ist der DEX von Bybit, dort handeln auch xStocks (SPYx, CRCLx) und wXRP. Der Pool behält ein Fünftel der Gebühren, die angezeigte APR ist schon ohne diesen Teil.
+  Bei manchen Pools (SOL/USDC) bewegt sich die Gebühr mit dem Markt. Was sie gerade einbringt, sagt nur Byreal selbst; antwortet es nicht, zeigt die App keine APR, statt eine zu erfinden.
+  **Extra-Rewards vergibt Byreal nur über die eigene Seite:** Die App kann sie nicht abholen und zählt sie deshalb nicht mit. Hast du eine Position mit solchen Rewards, hole sie dort ab, bevor der Bot sie neu aufstellt.
+- **PancakeSwap** führt für jede Range ein eigenes Konto. Wer eine Range als Erster benutzt, bezahlt dessen Miete (rund 0,0025 SOL), dazu fehlende Tick-Arrays. Das kommt nicht zurück und steht wie immer vor dem Anlegen groß da. Ein Rebalance in eine neue Range kostet das wieder.
 
 Positionen mit konzentrierter Liquidität auf Solana, in den Pools von **Orca** (Whirlpools) und **Raydium** (CLMM).
 Dort liegt ein großer Teil der Liquidität der xStocks: QQQx/USDC bei Raydium mit rund 2,3 Mio. $, GLDx und SPYx bei

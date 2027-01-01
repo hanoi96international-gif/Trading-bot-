@@ -1,8 +1,10 @@
-// Raydium CLMM (CAMMCzo5…): reading pools, positions and tick arrays, and the instructions the app sends. Layouts and
-// account orders follow the program's source (raydium-io/raydium-clmm, programs/amm); there is no IDL on the chain.
-// Raydium calls the tokens 0 and 1; the app's shapes call them A and B.
+// Raydium CLMM (CAMMCzo5…) and the two programs made from its source, Byreal (REALQqNE…) and PancakeSwap (HpNfyc2S…):
+// reading pools, positions and tick arrays, and the instructions the app sends. Layouts and account orders follow
+// Raydium's source (raydium-io/raydium-clmm, programs/amm); those of the other two are the same by their IDLs on the chain
+// and Byreal's source (byreal-git/byreal-clmm), looked up on 1 January 2027. What differs is in `KINDS` and
+// `raydiumTickGrowth`. Raydium calls the tokens 0 and 1; the app's shapes call them A and B.
 import { findProgramAddress, publicKeyBytes } from './base.ts';
-import type { ClmmPool, ClmmPosition, ClmmProgramInfo, TickGrowth } from './clmm.ts';
+import type { ClmmDex, ClmmPool, ClmmPosition, TickGrowth } from './clmm.ts';
 import { MAX_TICK, MIN_TICK, tickArrayStart } from './clmm-math.ts';
 import { Layout, Writer, anchorDiscriminator, i32BigEndian } from './layout.ts';
 import { ASSOCIATED_TOKEN_PROGRAM, MEMO_PROGRAM, SYSTEM_PROGRAM, TOKEN_2022_PROGRAM, TOKEN_PROGRAM } from './programs.ts';
@@ -14,32 +16,55 @@ export const RAYDIUM_TICKS_PER_ARRAY = 60;
 /** Tick arrays the pool's own bitmap covers on each side; beyond that the bitmap extension account is needed. */
 const BITMAP_ARRAYS = 512;
 
-export const RAYDIUM: ClmmProgramInfo = { dex: 'raydium', name: 'Raydium', programId: RAYDIUM_CLMM_PROGRAM, math: 'raydium', ticksPerArray: RAYDIUM_TICKS_PER_ARRAY };
+/** The DEXes that run Raydium's program or one made from it. */
+export type RaydiumDex = Exclude<ClmmDex, 'orca'>;
+export const RAYDIUM_DEXES: readonly RaydiumDex[] = ['raydium', 'byreal', 'pancake'];
+export const isRaydiumKind = (dex: string): dex is RaydiumDex => (RAYDIUM_DEXES as readonly string[]).includes(dex);
+
+interface Kind {
+  programId: string;
+  /**
+   * Made before Raydium gave up the account that sums up all positions of a range (`protocol_position`): the program writes
+   * to it, and creates it for the first position of a range. Its rent stays with the pool.
+   */
+  sumsRanges?: true;
+  /** Creates tick arrays that grow with the ticks in use (Byreal's `DynTickArrayState`), not those of full size. */
+  growingArrays?: true;
+}
+const KINDS: Record<RaydiumDex, Kind> = {
+  raydium: { programId: RAYDIUM_CLMM_PROGRAM },
+  byreal: { programId: 'REALQqNEomY6cQGZJUGwywTBD2UmDT32rZcNnfxQ5N2', growingArrays: true },
+  pancake: { programId: 'HpNfyc2Saw7RKkQd8nEL4khUcuPhQ7WwY1B2qjx8jxFq', sumsRanges: true },
+};
+export const raydiumProgram = (dex: RaydiumDex): string => KINDS[dex].programId;
+/** The DEX whose program owns an account. */
+export const raydiumDexOf = (program: string): RaydiumDex | undefined => RAYDIUM_DEXES.find((dex) => KINDS[dex].programId === program);
 
 const ACCOUNT = {
   pool: anchorDiscriminator('account', 'PoolState'),
   position: anchorDiscriminator('account', 'PersonalPositionState'),
   tickArray: anchorDiscriminator('account', 'TickArrayState'),
+  growingArray: anchorDiscriminator('account', 'DynTickArrayState'),
   config: anchorDiscriminator('account', 'AmmConfig'),
 };
 
 const encoder = new TextEncoder();
 
-export function raydiumPositionAddress(mint: string): string {
-  return findProgramAddress([encoder.encode('position'), publicKeyBytes(mint)], RAYDIUM_CLMM_PROGRAM)[0];
+export function raydiumPositionAddress(dex: RaydiumDex, mint: string): string {
+  return findProgramAddress([encoder.encode('position'), publicKeyBytes(mint)], KINDS[dex].programId)[0];
 }
 
-/** The pool's position for a range (no longer used by the program, still passed for compatibility). */
-export function raydiumProtocolPosition(pool: string, tickLower: number, tickUpper: number): string {
-  return findProgramAddress([encoder.encode('position'), publicKeyBytes(pool), i32BigEndian(tickLower), i32BigEndian(tickUpper)], RAYDIUM_CLMM_PROGRAM)[0];
+/** The pool's position for a range (only PancakeSwap's program still uses it, the others take it for compatibility). */
+export function raydiumProtocolPosition(dex: RaydiumDex, pool: string, tickLower: number, tickUpper: number): string {
+  return findProgramAddress([encoder.encode('position'), publicKeyBytes(pool), i32BigEndian(tickLower), i32BigEndian(tickUpper)], KINDS[dex].programId)[0];
 }
 
-export function raydiumTickArrayAddress(pool: string, start: number): string {
-  return findProgramAddress([encoder.encode('tick_array'), publicKeyBytes(pool), i32BigEndian(start)], RAYDIUM_CLMM_PROGRAM)[0];
+export function raydiumTickArrayAddress(dex: RaydiumDex, pool: string, start: number): string {
+  return findProgramAddress([encoder.encode('tick_array'), publicKeyBytes(pool), i32BigEndian(start)], KINDS[dex].programId)[0];
 }
 
-export function raydiumBitmapExtension(pool: string): string {
-  return findProgramAddress([encoder.encode('pool_tick_array_bitmap_extension'), publicKeyBytes(pool)], RAYDIUM_CLMM_PROGRAM)[0];
+export function raydiumBitmapExtension(dex: RaydiumDex, pool: string): string {
+  return findProgramAddress([encoder.encode('pool_tick_array_bitmap_extension'), publicKeyBytes(pool)], KINDS[dex].programId)[0];
 }
 
 /** True if a tick array of these ticks lies outside the pool's own bitmap (then the extension account goes along). */
@@ -55,9 +80,12 @@ export function needsBitmapExtension(tickSpacing: number, ticks: number[]): bool
   });
 }
 
-export function parseRaydiumPool(address: string, data: Uint8Array): ClmmPool {
+export function parseRaydiumPool(dex: RaydiumDex, address: string, data: Uint8Array): ClmmPool {
   const l = new Layout(data);
-  if (!l.is(ACCOUNT.pool)) throw new Error('Kein Raydium-Pool (CLMM).');
+  if (!l.is(ACCOUNT.pool)) throw new Error('Kein Pool mit Range (CLMM).');
+  // (Byreal: a fee of the pool's own counts instead of its config's, SPYx/USDC on 1 January 2027: 0.008 instead of 0.2 %)
+  const ownFee = dex === 'byreal' ? l.u32(393) : 0;
+  const movingFee = dex === 'byreal' && (l.u8(1096) & (1 << 4)) !== 0;
   const rewards = [0, 1, 2]
     .map((index) => {
       const at = 397 + index * 169;
@@ -75,9 +103,11 @@ export function parseRaydiumPool(address: string, data: Uint8Array): ClmmPool {
     .filter((reward) => reward.state !== 0 && reward.mint !== SYSTEM_PROGRAM)
     .map(({ state: _state, ...reward }) => reward);
   return {
-    dex: 'raydium',
+    dex,
     address,
     config: l.key(9),
+    ...(ownFee > 0 ? { feeRate: ownFee } : {}),
+    ...(movingFee ? { movingFee } : {}),
     mintA: l.key(73),
     mintB: l.key(105),
     vaultA: l.key(137),
@@ -96,27 +126,27 @@ export function parseRaydiumPool(address: string, data: Uint8Array): ClmmPool {
   };
 }
 
-/** Actions Raydium can switch off for a pool: the bit of each in the pool's `status` (set = off). */
+/** Actions the operator can switch off for a pool: the bit of each in the pool's `status` (set = off). */
 const POOL_STATUS_BITS = { open: 0, decrease: 1, collectFee: 2, collectReward: 3, swap: 4 } as const;
 export type RaydiumPoolAction = keyof typeof POOL_STATUS_BITS;
 
 /** True if the pool allows the action (Orca pools have no such switches). */
 export function raydiumAllows(pool: ClmmPool, action: RaydiumPoolAction): boolean {
-  return pool.dex !== 'raydium' || ((pool.status ?? 0) & (1 << POOL_STATUS_BITS[action])) === 0;
+  return pool.dex === 'orca' || ((pool.status ?? 0) & (1 << POOL_STATUS_BITS[action])) === 0;
 }
 
 /** Swap fee of a pool's config in millionths. */
 export function parseRaydiumFeeRate(data: Uint8Array): number {
   const l = new Layout(data);
-  if (!l.is(ACCOUNT.config)) throw new Error('Keine Raydium-Konfiguration.');
-  return new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(47, true);
+  if (!l.is(ACCOUNT.config)) throw new Error('Keine Konfiguration eines Pools mit Range (CLMM).');
+  return l.u32(47);
 }
 
-export function parseRaydiumPosition(address: string, data: Uint8Array): ClmmPosition {
+export function parseRaydiumPosition(dex: RaydiumDex, address: string, data: Uint8Array): ClmmPosition {
   const l = new Layout(data);
-  if (!l.is(ACCOUNT.position)) throw new Error('Keine Raydium-Position.');
+  if (!l.is(ACCOUNT.position)) throw new Error('Keine Position in einem Pool mit Range (CLMM).');
   return {
-    dex: 'raydium',
+    dex,
     address,
     mint: l.key(9),
     pool: l.key(41),
@@ -132,15 +162,26 @@ export function parseRaydiumPosition(address: string, data: Uint8Array): ClmmPos
 }
 
 const TICK_BYTES = 168;
+/** What stands before the ticks of an array that grows: pool, first tick, the place of each of its 60 ticks, counters, room. */
+const GROWING_HEAD_BYTES = 216;
+const FULL_ARRAY_BYTES = 10_240;
+/** The account of a range (`protocol_position`) where the program still keeps one: its data by PancakeSwap's IDL. */
+const RANGE_BYTES = 225;
 
+/** What a tick keeps; undefined if the array is another one. A tick nobody uses has kept nothing. */
 export function raydiumTickGrowth(data: Uint8Array, tick: number, tickSpacing: number): TickGrowth | undefined {
   const l = new Layout(data);
-  if (!l.is(ACCOUNT.tickArray)) return undefined;
-  const start = l.i32(40);
-  const offset = (tick - start) / tickSpacing;
+  const growing = l.is(ACCOUNT.growingArray);
+  if (!growing && !l.is(ACCOUNT.tickArray)) return undefined;
+  const offset = (tick - l.i32(40)) / tickSpacing;
   if (!Number.isInteger(offset) || offset < 0 || offset >= RAYDIUM_TICKS_PER_ARRAY) return undefined;
-  const at = 44 + offset * TICK_BYTES;
-  if (l.u128(at + 20) === 0n) return { feeOutsideA: 0n, feeOutsideB: 0n, rewardsOutside: [0n, 0n, 0n] };
+  const nothing = { feeOutsideA: 0n, feeOutsideB: 0n, rewardsOutside: [0n, 0n, 0n] };
+  // (an array that grows says at which place a tick stands, counted from 1; 0: it has none yet)
+  const place = growing ? l.u8(48 + offset) - 1 : offset;
+  if (place < 0) return nothing;
+  const at = (growing ? GROWING_HEAD_BYTES : 44) + place * TICK_BYTES;
+  if (at + TICK_BYTES > data.length) return undefined;
+  if (l.u128(at + 20) === 0n) return nothing;
   return { feeOutsideA: l.u128(at + 36), feeOutsideB: l.u128(at + 52), rewardsOutside: [l.u128(at + 68), l.u128(at + 84), l.u128(at + 100)] };
 }
 
@@ -148,10 +189,10 @@ function meta(pubkey: string, isWritable = false, isSigner = false): AccountMeta
   return { pubkey, isSigner, isWritable };
 }
 
-function instruction(name: string, keys: AccountMeta[], args: (writer: Writer) => void = () => undefined): Instruction {
+function instruction(dex: RaydiumDex, name: string, keys: AccountMeta[], args: (writer: Writer) => void = () => undefined): Instruction {
   const writer = new Writer().bytes(anchorDiscriminator('global', name));
   args(writer);
-  return { programId: RAYDIUM_CLMM_PROGRAM, keys, data: writer.done() };
+  return { programId: KINDS[dex].programId, keys, data: writer.done() };
 }
 
 export interface RaydiumPositionAccounts {
@@ -166,13 +207,22 @@ export interface RaydiumPositionAccounts {
   ownerAccountB: string;
 }
 
-function rangeKeys(accounts: RaydiumPositionAccounts): { lower: string; upper: string; extension: AccountMeta[] } {
+/** The DEX of a pool whose instructions these are (one of Orca's would be a mistake of the app). */
+function dexOf(pool: ClmmPool): RaydiumDex {
+  if (pool.dex === 'orca') throw new Error('Dieser Pool gehört zu Orca.');
+  return pool.dex;
+}
+
+function rangeKeys(accounts: RaydiumPositionAccounts): { dex: RaydiumDex; lower: string; upper: string; range: AccountMeta; extension: AccountMeta[] } {
   const { pool, tickLower, tickUpper } = accounts;
+  const dex = dexOf(pool);
   const start = (tick: number) => tickArrayStart(tick, pool.tickSpacing, RAYDIUM_TICKS_PER_ARRAY);
   return {
-    lower: raydiumTickArrayAddress(pool.address, start(tickLower)),
-    upper: raydiumTickArrayAddress(pool.address, start(tickUpper)),
-    extension: needsBitmapExtension(pool.tickSpacing, [tickLower, tickUpper]) ? [meta(raydiumBitmapExtension(pool.address), true)] : [],
+    dex,
+    lower: raydiumTickArrayAddress(dex, pool.address, start(tickLower)),
+    upper: raydiumTickArrayAddress(dex, pool.address, start(tickUpper)),
+    range: meta(raydiumProtocolPosition(dex, pool.address, tickLower, tickUpper), KINDS[dex].sumsRanges === true),
+    extension: needsBitmapExtension(pool.tickSpacing, [tickLower, tickUpper]) ? [meta(raydiumBitmapExtension(dex, pool.address), true)] : [],
   };
 }
 
@@ -185,6 +235,7 @@ export function raydiumOpenPosition(accounts: RaydiumPositionAccounts, liquidity
   const range = rangeKeys(accounts);
   const start = (tick: number) => tickArrayStart(tick, pool.tickSpacing, RAYDIUM_TICKS_PER_ARRAY);
   return instruction(
+    range.dex,
     'open_position_with_token22_nft',
     [
       meta(accounts.owner, true, true),
@@ -192,7 +243,7 @@ export function raydiumOpenPosition(accounts: RaydiumPositionAccounts, liquidity
       meta(accounts.positionMint, true, true),
       meta(accounts.positionTokenAccount, true),
       meta(pool.address, true),
-      meta(raydiumProtocolPosition(pool.address, tickLower, tickUpper)),
+      range.range,
       meta(range.lower, true),
       meta(range.upper, true),
       meta(accounts.position, true),
@@ -227,12 +278,13 @@ export function raydiumIncreaseLiquidity(accounts: RaydiumPositionAccounts, liqu
   const { pool } = accounts;
   const range = rangeKeys(accounts);
   return instruction(
+    range.dex,
     'increase_liquidity_v2',
     [
       meta(accounts.owner, false, true),
       meta(accounts.positionTokenAccount),
       meta(pool.address, true),
-      meta(raydiumProtocolPosition(pool.address, accounts.tickLower, accounts.tickUpper)),
+      range.range,
       meta(accounts.position, true),
       meta(range.lower, true),
       meta(range.upper, true),
@@ -265,13 +317,14 @@ export function raydiumDecreaseLiquidity(
   const range = rangeKeys(accounts);
   if (rewardAccounts.length !== pool.rewards.length) throw new Error('Für jeden Reward des Pools braucht es ein Token-Konto.');
   return instruction(
+    range.dex,
     'decrease_liquidity_v2',
     [
       meta(accounts.owner, false, true),
       meta(accounts.positionTokenAccount),
       meta(accounts.position, true),
       meta(pool.address, true),
-      meta(raydiumProtocolPosition(pool.address, accounts.tickLower, accounts.tickUpper)),
+      range.range,
       meta(pool.vaultA, true),
       meta(pool.vaultB, true),
       meta(range.lower, true),
@@ -292,14 +345,52 @@ export function raydiumDecreaseLiquidity(
 
 /** Closes an empty position (no liquidity, nothing owed) and burns its NFT. */
 export function raydiumClosePosition(accounts: RaydiumPositionAccounts, nftProgram: string): Instruction {
-  return instruction('close_position', [
+  return instruction(dexOf(accounts.pool), 'close_position', [
     meta(accounts.owner, true, true),
     meta(accounts.positionMint, true),
     meta(accounts.positionTokenAccount, true),
     meta(accounts.position, true),
     meta(SYSTEM_PROGRAM),
     meta(nftProgram === TOKEN_2022_PROGRAM ? TOKEN_2022_PROGRAM : TOKEN_PROGRAM),
-    // read only when the NFT is frozen (pools of restricted assets): the pool is its freeze authority and thaws it
+    // read only by Raydium, when the NFT is frozen (pools of restricted assets): the pool is its freeze authority and thaws it
     meta(accounts.pool.address),
   ]);
+}
+
+// ------------------------------------------------------------------ rent
+
+/** An account a new range may need, and how many bytes it has (its rent stays with the pool). */
+export interface NeededAccount {
+  address: string;
+  bytes: number;
+  /** The ticks an account that exists already may have to grow for (`growthOfArray`). */
+  ticks?: number[];
+}
+
+/**
+ * The accounts a range needs beside the position's own: its tick arrays, and with PancakeSwap the account of the range.
+ * One of Byreal's arrays has room for the ticks in use only: 168 bytes come for each new one.
+ */
+export function raydiumRangeAccounts(pool: ClmmPool, tickLower: number, tickUpper: number): NeededAccount[] {
+  const dex = dexOf(pool);
+  const ticks = new Map<number, number[]>();
+  for (const tick of [tickLower, tickUpper]) {
+    const start = tickArrayStart(tick, pool.tickSpacing, RAYDIUM_TICKS_PER_ARRAY);
+    ticks.set(start, [...(ticks.get(start) ?? []), tick]);
+  }
+  return [
+    ...[...ticks].map(([start, used]) => ({
+      address: raydiumTickArrayAddress(dex, pool.address, start),
+      ...(KINDS[dex].growingArrays ? { bytes: GROWING_HEAD_BYTES + used.length * TICK_BYTES, ticks: used } : { bytes: FULL_ARRAY_BYTES }),
+    })),
+    ...(KINDS[dex].sumsRanges ? [{ address: raydiumProtocolPosition(dex, pool.address, tickLower, tickUpper), bytes: RANGE_BYTES }] : []),
+  ];
+}
+
+/** By how many bytes an array on the chain grows when these ticks come into use (none, unless it is one that grows). */
+export function growthOfArray(data: Uint8Array, ticks: readonly number[], tickSpacing: number): number {
+  const l = new Layout(data);
+  if (!l.is(ACCOUNT.growingArray)) return 0;
+  const places = ticks.map((tick) => (tick - l.i32(40)) / tickSpacing);
+  return places.filter((place) => Number.isInteger(place) && place >= 0 && place < RAYDIUM_TICKS_PER_ARRAY && l.u8(48 + place) === 0).length * TICK_BYTES;
 }

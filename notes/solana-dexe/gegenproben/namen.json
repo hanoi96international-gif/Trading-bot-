@@ -1,0 +1,17 @@
+[
+ [
+  "Byreal heißt nicht so",
+  "if (slug === 'byreal') return 'byreal';",
+  ""
+ ],
+ [
+  "PancakeSwap auf Solana",
+  "if (slug === 'pancakeswap-solana') return 'pancake';",
+  ""
+ ],
+ [
+  "Aufzählung",
+  "names.length < 2 ? names.join('') :",
+  ""
+ ]
+]

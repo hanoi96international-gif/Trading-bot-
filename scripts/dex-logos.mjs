@@ -30,6 +30,7 @@ const DEXES = {
   orca: 'orca',
   raydium: 'raydium',
   meteora: 'meteora-dlmm',
+  byreal: 'byreal',
 };
 
 // chains without a logo in @web3icons/core, by the name chainLogoUrl gives DefiLlama (src/app/logos.ts)

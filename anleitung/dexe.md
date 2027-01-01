@@ -526,4 +526,4 @@ Quoter (siehe Ramses V3 auf der Robinhood Chain).
 
 Solana (ab 1.21.0) ist keine Chain für den Bot: Die App hat dort eine Wallet zum Halten, Senden und Tauschen (siehe
 „Solana“ unter „Wallet“). Positionen auf Orca und Raydium verwaltet ab 1.22.0 ein eigener Bot (siehe
-„Solana-Positionen“), ab 1.48.0 auch auf Meteora (DLMM).
+„Solana-Positionen“), ab 1.48.0 auch auf Meteora (DLMM), ab 2.4.0 auf Byreal und PancakeSwap.

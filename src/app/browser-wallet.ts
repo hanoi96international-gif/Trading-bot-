@@ -215,6 +215,8 @@ export function isWalletOrigin(origin: string): boolean {
     // Solana DEXes (their Solana wallet: solana-dapp-wallet.ts)
     host === 'www.orca.so' ||
     host === 'orca.so' ||
+    host === 'www.byreal.io' ||
+    host === 'byreal.io' ||
     host === 'raydium.io' ||
     host === 'jup.ag' ||
     host === 'www.jup.ag' ||

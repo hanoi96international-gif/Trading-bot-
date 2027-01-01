@@ -33,7 +33,7 @@ async function read(pools: Pool[]): Promise<Reading[]> {
   const accounts = await rpc.accounts(pools.map(({ address }) => address));
   return pools.map((pool, i) => {
     const { data } = accounts[i]!;
-    const parsed = (pool.dex === 'orca' ? parseOrcaPool : parseRaydiumPool)(pool.address, data);
+    const parsed = pool.dex === 'orca' ? parseOrcaPool(pool.address, data) : parseRaydiumPool('raydium', pool.address, data);
     const at = pool.dex === 'orca' ? 85 : 309;
     return {
       ...pool,

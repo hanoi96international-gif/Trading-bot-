@@ -31,6 +31,7 @@ final class Http {
             "api.relay.link", "aggregator-api.kyberswap.com", "yields.llama.fi", "earn-service.kyberswap.com",
             "api.merkl.xyz", "api.geckoterminal.com", "api.dexscreener.com", "api.paraswap.io", "api.gopluslabs.io",
             "lite-api.jup.ag", "api.jup.ag", "transaction-v1.raydium.io", "api-v3.raydium.io", "api.orca.so", "dlmm.datapi.meteora.ag",
+            "api.byreal.io", "sol-explorer.pancakeswap.com",
             "api.hyperliquid.xyz", "fables-proofs.s3.amazonaws.com", "www.fables.fi", "raw.githubusercontent.com", "app.usenest.xyz",
             "app.alandale.xyz", "api.routescan.io", Gateways.IPFS, Gateways.ARWEAVE));
 

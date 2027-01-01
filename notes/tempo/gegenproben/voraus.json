@@ -1,0 +1,37 @@
+[
+ [
+  "nach einem Fehlschlag nicht noch einmal",
+  "      this.aheadAt.delete(id);",
+  ""
+ ],
+ [
+  "jedes Mal neu gelesen",
+  "    if (Date.now() - (this.aheadAt.get(id) ?? 0) < AHEAD_MS) return;",
+  ""
+ ],
+ [
+  "Groß und klein geschrieben sind zwei Paare",
+  "[chainId, tokenIn ?? '', tokenOut ?? ''].join('|').toLowerCase()",
+  "[chainId, tokenIn ?? '', tokenOut ?? ''].join('|')"
+ ],
+ [
+  "ohne die Token dazwischen",
+  "this.ownStepsFirst(chainId) ? this.tokensBetween(chainId, own.address, other.address, weth?.address) : Promise.resolve([])",
+  "Promise.resolve([] as string[])"
+ ],
+ [
+  "Token dazwischen auch, wo ein Vermittler genügt",
+  "OWN_DEXES_CHAINS.has(chainId) || !this.aggregators.some((aggregator) => aggregator.supports(chainId))",
+  "true"
+ ],
+ [
+  "zweimal derselbe Token",
+  "|| own.address === other.address) return;",
+  ") return;"
+ ],
+ [
+  "Gas erst mit dem Angebot",
+  "        this.wallet.fees(provider),\n        ...[own",
+  "        ...[own"
+ ]
+]

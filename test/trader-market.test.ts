@@ -210,3 +210,62 @@ test('the plan of a new position says it to a person and to a bot: the price is 
   assert.equal(alone.priceDoubt, 'Außer diesem Pool nennt niemand einen brauchbaren Kurs von BBB: Ob sein Preis stimmt, kann die App nicht prüfen');
   assert.deepEqual([alone.warnings, alone.lines.at(-1)], [[], `${alone.priceDoubt}.`]);
 });
+
+test('read ahead: the pools of a pair and of the tokens between are asked for once, without an amount, and a failure is forgotten', async () => {
+  const world = makeTrader({ [NBIS]: [poolOf(`0x${'45'.repeat(20)}`, SPY, NBIS, 60_000)] });
+  const pairs: string[] = [];
+  const priced: string[] = [];
+  const name = (token: string) => ({ [USDG]: 'USDG', [WETH]: 'WETH', [NBIS]: 'NBIS', [SPY]: 'SPY' })[getAddress(token)] ?? token;
+  let down = false;
+  let fees = 0;
+  const trader = world.trader as unknown as {
+    wallet: unknown;
+    wrappedGas: unknown;
+    tokenRef: unknown;
+    usd: unknown;
+    poolMap: unknown;
+    readAhead(chainId: string, a: string | undefined, b: string | undefined): Promise<void>;
+  };
+  trader.wallet = { provider: () => ({}), fees: async () => void fees++, oracle: async () => ({ stableAddresses: () => [USDG] }) };
+  trader.wrappedGas = async () => {
+    if (down) throw makeError('RPC antwortet mit HTTP 429', 'SERVER_ERROR', { request: undefined as never });
+    return { address: WETH, symbol: 'WETH', decimals: 18 };
+  };
+  trader.tokenRef = async (_chain: string, address: string) => ({ address: getAddress(address), symbol: name(address), decimals: 18 });
+  trader.usd = async (_chain: string, address: string) => void priced.push(name(address));
+  trader.poolMap = () => ({ poolsOf: async (a: string, b: string) => (pairs.push(`${name(a)}/${name(b)}`), { pools: [], missed: [] }) });
+
+  // a silent node: nothing comes of it, and nothing is thrown either
+  down = true;
+  await trader.readAhead(CHAIN, undefined, NBIS);
+  assert.deepEqual([pairs, fees], [[], 0]);
+  // and the next time it is asked again: the coin of the chain stands for its wrapped one
+  down = false;
+  await trader.readAhead(CHAIN, undefined, NBIS);
+  assert.deepEqual([...pairs].sort(), ['SPY/NBIS', 'USDG/NBIS', 'WETH/NBIS', 'WETH/SPY', 'WETH/USDG']);
+  assert.deepEqual([[...new Set(priced)].sort(), fees], [['NBIS', 'WETH'], 1]);
+  // read a moment ago: not again, whatever case the address is written in
+  await trader.readAhead(CHAIN, undefined, NBIS.toLowerCase());
+  assert.equal(pairs.length, 5);
+  // twice the same token is no pair
+  await trader.readAhead(CHAIN, WETH, undefined);
+  assert.equal(pairs.length, 5);
+});
+
+test('read ahead: where others offer swaps, only the pools of the pair itself', async () => {
+  const pairs: string[] = [];
+  const supports = { id: 'kyber', name: 'KyberSwap', supports: () => true };
+  const trader = new Trader({} as WalletHome, {} as never, [supports as never], { marketPools: async () => [] }) as unknown as Record<string, unknown> & {
+    readAhead(chainId: string, a: string | undefined, b: string | undefined): Promise<void>;
+  };
+  Object.assign(trader, {
+    v4: async () => undefined,
+    wallet: { provider: () => ({}), fees: async () => undefined },
+    wrappedGas: async () => ({ address: WETH, symbol: 'WETH', decimals: 18 }),
+    tokenRef: async (_chain: string, address: string) => ({ address: getAddress(address), symbol: '?', decimals: 18 }),
+    usd: async () => undefined,
+    poolMap: () => ({ poolsOf: async (a: string, b: string) => (pairs.push([a, b].join()), { pools: [], missed: [] }) }),
+  });
+  await trader.readAhead('8453', USDG, NBIS);
+  assert.deepEqual(pairs, [[USDG, NBIS].join()]);
+});

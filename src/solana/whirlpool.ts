@@ -2,7 +2,7 @@
 // Layouts and account orders follow the program's source (orca-so/whirlpools, programs/whirlpool) and its IDL on
 // the chain; the v2 instructions take Token and Token-2022 alike (xStocks are Token-2022).
 import { findProgramAddress, publicKeyBytes } from './base.ts';
-import type { ClmmPool, ClmmPosition, ClmmProgramInfo, TickGrowth } from './clmm.ts';
+import type { ClmmPool, ClmmPosition, TickGrowth } from './clmm.ts';
 import { Layout, Writer, anchorDiscriminator } from './layout.ts';
 import { ASSOCIATED_TOKEN_PROGRAM, MEMO_PROGRAM, SYSTEM_PROGRAM, TOKEN_2022_PROGRAM, TOKEN_PROGRAM } from './programs.ts';
 import type { AccountMeta, Instruction } from './tx.ts';
@@ -11,8 +11,6 @@ export const WHIRLPOOL_PROGRAM = 'whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc';
 /** Fixed account the program names as update authority of the NFT metadata. */
 const METADATA_UPDATE_AUTH = '3axbTs2z5GBy6usVbNVoqEgZMng3vZvMnAoX29BFfwhr';
 export const ORCA_TICKS_PER_ARRAY = 88;
-
-export const ORCA: ClmmProgramInfo = { dex: 'orca', name: 'Orca', programId: WHIRLPOOL_PROGRAM, math: 'orca', ticksPerArray: ORCA_TICKS_PER_ARRAY };
 
 const ACCOUNT = {
   whirlpool: Uint8Array.of(63, 149, 209, 12, 225, 128, 99, 9),

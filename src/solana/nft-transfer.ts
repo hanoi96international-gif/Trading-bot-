@@ -3,10 +3,9 @@
 import { decodeBase64 } from './base.ts';
 import { type SolanaNft, canopyDepth, metadataAddress, parseProof, ruleSetOf, transferCompressed, transferCore, transferProgrammable, transferToken } from './nft.ts';
 import { TOKEN_ACCOUNT_RENT, associatedTokenAddress, parseTokenAccount, setComputeUnitLimit, setComputeUnitPrice } from './programs.ts';
-import { raydiumPositionAddress } from './raydium-clmm.ts';
+import { CLMM_DEXES, clmmPositionAddress } from './clmm-programs.ts';
 import type { SolanaRpc } from './rpc.ts';
 import type { Instruction } from './tx.ts';
-import { orcaPositionAddress } from './whirlpool.ts';
 
 /** Computing a transfer may take at most; priced like the app's other transfers. */
 const UNITS = 400_000;
@@ -43,9 +42,9 @@ export async function nftTransfer(rpc: SolanaRpc, owner: string, to: string, nft
   const program = nft.program!;
   const mint = nft.contract;
   const [usual, there] = [associatedTokenAddress(owner, mint, program), associatedTokenAddress(to, mint, program)];
-  const [own, theirs, metadata, orca, raydium] = await rpc.accounts([usual, there, metadataAddress(mint), orcaPositionAddress(mint), raydiumPositionAddress(mint)]);
+  const [own, theirs, metadata, ...positions] = await rpc.accounts([usual, there, metadataAddress(mint), ...CLMM_DEXES.map((dex) => clmmPositionAddress(dex, mint))]);
   // (whatever its name says)
-  if (orca || raydium) throw new NftTransferError(POSITION_STAYS);
+  if (positions.some(Boolean)) throw new NftTransferError(POSITION_STAYS);
   let source = usual;
   if (!own || (parseTokenAccount(own.data)?.amount ?? 0n) < amount) {
     // (in an account of its own: some old wallets made them so)

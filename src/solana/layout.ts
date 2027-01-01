@@ -24,6 +24,11 @@ export class Layout {
     return this.view.getUint16(offset, true);
   }
 
+  u32(offset: number): number {
+    this.need(offset, 4);
+    return this.view.getUint32(offset, true);
+  }
+
   i32(offset: number): number {
     this.need(offset, 4);
     return this.view.getInt32(offset, true);

@@ -309,7 +309,7 @@ test('lookup: a token of Solana brings its pools, and what is missing is said', 
   assert.deepEqual([all.added, all.note, [...all.list.keys()]], [2, undefined, [`solana:${METEORA_POOL}`, `solana:${other}`]]);
   assert.deepEqual([(await ask([solanaPool()], ['orca', 'raydium'])).added, (await ask([solanaPool()], ['orca', 'raydium'])).note], [1, 'Orca und Raydium antworten gerade nicht: Pools von dort können hier fehlen.']);
   assert.equal((await ask([], ['meteora'])).note, 'Meteora antwortet gerade nicht: Suche in ein paar Minuten noch einmal.');
-  assert.equal((await ask([solanaPool({ tvlUsd: 900 })])).note, 'Dieser Token hat bei Orca, Raydium und Meteora keinen Pool mit nennenswertem Geld.');
+  assert.equal((await ask([solanaPool({ tvlUsd: 900 })])).note, 'Dieser Token hat bei Orca, Raydium, Meteora, Byreal und PancakeSwap keinen Pool mit nennenswertem Geld.');
   assert.equal((await ask([solanaPool({}, 'Gebühr zu hoch')])).note, 'Keinen Pool dieses Tokens kann der Bot verwalten. Seine Gebühr liegt über 3 %. Solche Pools lässt die App aus, manche nehmen die Hälfte eines Tauschs.');
   assert.equal((await ask([solanaPool({}, 'Gebühr zu hoch'), solanaPool({ address: other }, 'keine Range')])).note, 'Keinen Pool dieses Tokens kann der Bot verwalten.');
 });

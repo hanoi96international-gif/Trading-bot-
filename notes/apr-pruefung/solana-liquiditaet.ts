@@ -26,7 +26,7 @@ const read = async () => {
   return value.map((account, i) => {
     if (!account) return undefined;
     const data = Buffer.from(account.data[0], 'base64');
-    const state = (pools[i].pool.solana === 'orca' ? parseOrcaPool(pools[i].address, data) : parseRaydiumPool(pools[i].address, data)) as any;
+    const state = (pools[i].pool.solana === 'orca' ? parseOrcaPool(pools[i].address, data) : parseRaydiumPool('raydium', pools[i].address, data)) as any;
     return { liquidity: Number(state.liquidity), tick: state.tick ?? state.tickCurrent ?? state.tickCurrentIndex, sqrt: Number(state.sqrtPriceX64 ?? state.sqrtPrice) };
   });
 };

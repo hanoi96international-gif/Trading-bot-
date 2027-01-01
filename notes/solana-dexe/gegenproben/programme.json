@@ -1,0 +1,27 @@
+[
+ [
+  "Byreals NFT bekommt die Adresse von Raydium",
+  "raydiumPositionAddress(dex, mint)",
+  "raydiumPositionAddress('raydium', mint)"
+ ],
+ [
+  "fremdes Programm zählt als Position",
+  "if (account?.owner === clmmProgram(dex)) return",
+  "if (account) return"
+ ],
+ [
+  "nur der erste NFT",
+  "const index = at * CLMM_DEXES.length + i;",
+  "const index = i;"
+ ],
+ [
+  "Breite der Arrays",
+  "(dex === 'orca' ? ORCA_TICKS_PER_ARRAY : RAYDIUM_TICKS_PER_ARRAY)",
+  "RAYDIUM_TICKS_PER_ARRAY"
+ ],
+ [
+  "Größe bei Orca",
+  "const ORCA_TICK_ARRAY_BYTES = 9_988;",
+  "const ORCA_TICK_ARRAY_BYTES = 10_240;"
+ ]
+]

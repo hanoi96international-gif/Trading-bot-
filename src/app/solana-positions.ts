@@ -4,7 +4,7 @@
 // before its transaction goes out, and after a restart the bot looks at the chain to see how far it got.
 import { formatUnits } from 'ethers';
 import { isSolanaAddress } from '../solana/base.ts';
-import { MAX_FEE, MAX_TRANSFER_FEE_BPS, SOLANA_LP_SHARE, type SolanaPoolRef } from '../pools.ts';
+import { MAX_FEE, MAX_TRANSFER_FEE_BPS, SOLANA_DEX_NAMES as DEX_NAMES, SOLANA_LP_SHARE, type SolanaPoolRef, isSolanaDex, solanaDexNames as dexNames } from '../pools.ts';
 import type { SolanaDirectoryPool } from '../pool-directory.ts';
 import type { Refusal } from '../pool-verify.ts';
 import { shownSign } from '../currency.ts';
@@ -58,7 +58,7 @@ import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex } from '@noble/hashes/utils';
 import { NO_LOGO, famousName } from '../fund-tokens.ts';
 import { pendingEarnings } from '../solana/clmm.ts';
-import { amountsForLiquidity, priceOfSqrt, sqrtPriceAtTick, tickArrayStart } from '../solana/clmm-math.ts';
+import { amountsForLiquidity, priceOfSqrt, sqrtPriceAtTick } from '../solana/clmm-math.ts';
 import {
   type PositionKeys,
   collectPlan,
@@ -103,27 +103,20 @@ import {
   transactionId,
   unsignedTransaction,
 } from '../solana/tx.ts';
+import { parseRaydiumFeeRate, type RaydiumPoolAction, raydiumAllows, raydiumDexOf } from '../solana/raydium-clmm.ts';
 import {
-  ORCA_TICKS_PER_ARRAY,
-  WHIRLPOOL_PROGRAM,
-  orcaPositionAddress,
-  orcaTickArrayAddress,
-  orcaTickGrowth,
-  parseOrcaPool,
-  parseOrcaPosition,
-} from '../solana/whirlpool.ts';
-import {
-  RAYDIUM_CLMM_PROGRAM,
-  RAYDIUM_TICKS_PER_ARRAY,
-  parseRaydiumFeeRate,
-  parseRaydiumPool,
-  type RaydiumPoolAction,
-  parseRaydiumPosition,
-  raydiumAllows,
-  raydiumPositionAddress,
-  raydiumTickArrayAddress,
-  raydiumTickGrowth,
-} from '../solana/raydium-clmm.ts';
+  CLMM_DEXES,
+  clmmDexOf,
+  clmmPositionAddress,
+  clmmProgram,
+  clmmTickGrowth,
+  growthOfArray,
+  parseClmmPool,
+  parseClmmPosition,
+  positionCandidates,
+  rangeAccounts,
+  tickArrayOf,
+} from '../solana/clmm-programs.ts';
 import { isStableSymbol, movedAway } from '../prices.ts';
 import { isDollarToken } from '../pegs.ts';
 import { sleep } from '../timers.ts';
@@ -190,10 +183,9 @@ interface MeteoraSearchState {
   /** Positions found that are not in the app yet: looked at again each time (until they are in, closed or gone). */
   found?: string[];
 }
-export const DEX_NAMES: Record<SolanaDex, string> = { orca: 'Orca', raydium: 'Raydium', meteora: 'Meteora' };
-const DEX_PROGRAMS: Record<SolanaDex, string> = { orca: WHIRLPOOL_PROGRAM, raydium: RAYDIUM_CLMM_PROGRAM, meteora: METEORA_DLMM_PROGRAM };
+export { SOLANA_DEX_NAMES as DEX_NAMES } from '../pools.ts';
 
-/** Orca and Raydium (concentrated liquidity with an NFT) and Meteora DLMM (bins, the position is an account). */
+/** Orca, Raydium, Byreal and PancakeSwap (concentrated liquidity with an NFT) and Meteora DLMM (bins, the position is an account). */
 export type SolanaDex = ClmmDex | 'meteora';
 
 /** A Meteora pair in the shape the app reads the others' pools in (bins as ticks of spacing 1). */
@@ -296,15 +288,9 @@ const DAY_MS = 86_400_000;
 const YEAR_SECONDS = 31_536_000;
 /** Most SOL a transaction of the bot may cost beyond SOL it puts into a position (fees and rents). */
 const MAX_SOL_COST = 100_000_000n;
-/**
- * Size of a tick array a new range may need (its rent stays with the pool, it does not come back): Raydium's have
- * 10.240 bytes; Orca creates the dynamic kind, which starts much smaller than a fixed one (9.988 bytes, the upper
- * bound). The rent per size comes from the chain (it fell in 2026: 10.240 bytes cost 0,0267 SOL in December).
- */
-const RAYDIUM_TICK_ARRAY_BYTES = 10_240;
-const ORCA_TICK_ARRAY_BYTES = 9_988;
+const RAYDIUM_OWN_BYTES = 281 + 480 + 170 + 2 * 128;
 /** The accounts of a new position together (its data, the NFT and its token account), with the rent's 128 bytes for the second and third. */
-const OWN_ACCOUNT_BYTES: Record<ClmmDex, number> = { orca: 216 + 450 + 170 + 2 * 128, raydium: 281 + 480 + 170 + 2 * 128 };
+const OWN_ACCOUNT_BYTES: Record<ClmmDex, number> = { orca: 216 + 450 + 170 + 2 * 128, raydium: RAYDIUM_OWN_BYTES, byreal: RAYDIUM_OWN_BYTES, pancake: RAYDIUM_OWN_BYTES };
 /** Orca lays the rent of the position's two ticks into its account (measured 12/2026; it comes back too). */
 const ORCA_TICK_RENT = 1_508_440n;
 const SLIPPAGE_BPS = 50;
@@ -401,7 +387,7 @@ export interface SolanaOutgoing {
   at: number;
 }
 
-/** Where the pool switcher moves a position to: a pool of the same pair on Orca, Raydium or Meteora. */
+/** Where the pool switcher moves a position to: a pool of the same pair on a DEX of the app. */
 export interface SolanaMove {
   dex: SolanaDex;
   pool: string;
@@ -910,7 +896,7 @@ export function loadSlots(text: string | undefined): SolanaSlot[] {
     const list = JSON.parse(text) as SolanaSlot[];
     if (!Array.isArray(list)) return [];
     const slots = list.filter(
-      (slot) => slot && typeof slot.id === 'string' && (slot.dex === 'orca' || slot.dex === 'raydium' || slot.dex === 'meteora') && isSolanaAddress(slot.pool),
+      (slot) => slot && typeof slot.id === 'string' && isSolanaDex(slot.dex) && isSolanaAddress(slot.pool),
     );
     for (const slot of slots) {
       if (Number.isFinite(slot.waitSeconds)) continue;
@@ -961,19 +947,20 @@ function min(a: bigint, b: bigint): bigint {
   return a < b ? a : b;
 }
 
-/** Pool offers of Raydium's API (concentrated pools of a mint). */
+/** Pool offers of Raydium's API (concentrated pools of a mint), and of PancakeSwap's, which answers in the same shape. */
 export function parseRaydiumPools(json: unknown): SolanaPoolOffer[] {
   const list = (json as { data?: { data?: unknown[] } })?.data?.data;
   if (!Array.isArray(list)) return [];
   const out: SolanaPoolOffer[] = [];
   for (const entry of list as Record<string, any>[]) {
-    if (entry?.programId !== RAYDIUM_CLMM_PROGRAM || !isSolanaAddress(entry.id)) continue;
+    const dex = raydiumDexOf(String(entry?.programId));
+    if (!dex || !isSolanaAddress(entry.id)) continue;
     const a = entry.mintA ?? {};
     const b = entry.mintB ?? {};
     if (!isSolanaAddress(a.address) || !isSolanaAddress(b.address)) continue;
     // Raydium's numbers count the whole swap fee; the protocol and the fund keep a part of it (in millionths)
     const kept = (Number(entry.config?.protocolFeeRate) + Number(entry.config?.fundFeeRate)) / 1_000_000;
-    const share = kept >= 0 && kept < 1 ? 1 - kept : LP_FEE_SHARE.raydium;
+    const share = kept >= 0 && kept < 1 ? 1 - kept : LP_FEE_SHARE[dex];
     const feeApr = Number(entry.day?.feeApr ?? entry.day?.apr);
     const more = Math.max(0, Number(entry.day?.apr) - feeApr);
     const rewardApr = Number.isFinite(more) ? more : 0;
@@ -981,7 +968,7 @@ export function parseRaydiumPools(json: unknown): SolanaPoolOffer[] {
     const [feeRate, tvlUsd] = [Math.round(Number(entry.feeRate ?? 0) * 1_000_000), Number(entry.tvl ?? 0)];
     if (!Number.isFinite(feeRate) || !Number.isFinite(tvlUsd)) continue;
     out.push({
-      dex: 'raydium',
+      dex,
       address: entry.id,
       mintA: a.address,
       mintB: b.address,
@@ -1000,6 +987,78 @@ export function parseRaydiumPools(json: unknown): SolanaPoolOffer[] {
     });
   }
   return out;
+}
+
+/** A page of the list of Raydium's pools, or of PancakeSwap's, which answers as Raydium does; the most money first. */
+export const raydiumListUrl = (dex: 'raydium' | 'pancake', size: number, page = 1): string =>
+  `${dex === 'pancake' ? PANCAKE_API : 'https://api-v3.raydium.io'}/pools/info/list?poolType=concentrated&poolSortField=${dex === 'pancake' ? 'default&order' : 'liquidity&sortType'}=desc&pageSize=${size}&page=${page}`;
+const PANCAKE_API = 'https://sol-explorer.pancakeswap.com/api/cached/v1';
+
+/** Their pools of a token, or of two. */
+const raydiumMintUrl = (dex: 'raydium' | 'pancake', mints: readonly string[], size: number): string =>
+  dex === 'pancake'
+    ? `${PANCAKE_API}/pools/info/mint?${mints.map((mint, at) => `token${at}=${mint}&`).join('')}poolType=concentrated&poolSortField=default&order=desc&pageSize=${size}&page=1`
+    : `https://api-v3.raydium.io/pools/info/mint?${mints.map((mint, at) => `mint${at + 1}=${mint}&`).join('')}poolType=concentrated&poolSortField=liquidity&sortType=desc&pageSize=${size}&page=1`;
+
+const BYREAL_POOLS = 'https://api.byreal.io/byreal/api/dex/v2/pools';
+/** A page of Byreal's list of its pools, the most money first. */
+export const byrealListUrl = (size: number, page = 1): string => `${BYREAL_POOLS}/info/list?page=${page}&pageSize=${size}&sortField=tvl&sortType=desc`;
+
+/** Pool offers of Byreal's list, or the one of its page of a pool. It does not say what lies in them (`held`). */
+export function parseByrealPools(json: unknown): SolanaPoolOffer[] {
+  const data = (json as { result?: { data?: unknown } } | undefined)?.result?.data as Record<string, any> | undefined;
+  const list: unknown[] = Array.isArray(data?.records) ? data.records : data?.poolAddress ? [data] : [];
+  const out: SolanaPoolOffer[] = [];
+  for (const entry of list as Record<string, any>[]) {
+    const [a, b] = [entry?.mintA?.mintInfo ?? {}, entry?.mintB?.mintInfo ?? {}];
+    if (!isSolanaAddress(entry?.poolAddress) || !isSolanaAddress(a.address) || !isSolanaAddress(b.address)) continue;
+    const [feeRate, tvlUsd] = [Number(entry.feeRate?.fixFeeRate), Number(entry.tvl ?? 0)];
+    if (!Number.isFinite(feeRate) || !Number.isFinite(tvlUsd)) continue;
+    // (the whole swap fee; the protocol keeps a part of it)
+    const fees = finiteOf(entry.feeUsd24h ?? entry.feeUsd1d);
+    const feesUsd1d = fees === undefined ? undefined : fees * LP_FEE_SHARE.byreal;
+    out.push({
+      dex: 'byreal',
+      address: entry.poolAddress,
+      mintA: a.address,
+      mintB: b.address,
+      symbolA: coinName(a),
+      symbolB: coinName(b),
+      feeRate,
+      tvlUsd,
+      apr: feesUsd1d !== undefined && tvlUsd > 0 ? (feesUsd1d / tvlUsd) * 36_500 : undefined,
+      feesUsd1d,
+      volumeUsd1d: finiteOf(entry.volumeUsd24h ?? entry.volumeUsd1d),
+      weekUsd: overWeek(entry.volumeUsd7d),
+      ...holdings([undefined, undefined], [a, b]),
+      ...priceIn(entry.price),
+      logoA: typeof a.logoURI === 'string' ? a.logoURI : undefined,
+      logoB: typeof b.logoURI === 'string' ? b.logoURI : undefined,
+    });
+  }
+  return out;
+}
+
+/**
+ * Byreal's pools with what lies in them and their price, read on the chain: its list does not say. One whose account is
+ * not there, or whose vaults are not readable, is left out: nothing is known of it.
+ */
+export async function withHeld(pools: readonly SolanaPoolOffer[], read: (addresses: string[]) => Promise<({ owner: string; data: Uint8Array } | undefined)[]>): Promise<SolanaPoolOffer[]> {
+  if (!pools.length) return [];
+  const accounts = await read(pools.map(({ address }) => address));
+  const states = pools.map(({ dex, address }, at) => {
+    const account = accounts[at];
+    return account && dex !== 'meteora' && clmmDexOf(account.owner) === dex ? parseClmmPool(dex, address, account.data) : undefined;
+  });
+  const there = states.flatMap((state) => (state ? [state.vaultA, state.vaultB] : []));
+  const vaults = there.length ? await read(there) : [];
+  const held = new Map(there.map((address, at) => [address, vaults[at] && isTokenProgram(vaults[at]!.owner) ? parseTokenAccount(vaults[at]!.data)?.amount : undefined]));
+  return pools.flatMap((pool, at) => {
+    const state = states[at];
+    const [a, b] = state ? [held.get(state.vaultA), held.get(state.vaultB)] : [];
+    if (!state || a === undefined || b === undefined || state.decimalsA === undefined || state.decimalsB === undefined) return [];
+    return [{ ...pool, held: [Number(a) / 10 ** state.decimalsA, Number(b) / 10 ** state.decimalsB] as [number, number], rate: priceOfSqrt(state.sqrtPrice, state.decimalsA, state.decimalsB) }];
+  });
 }
 
 const finiteOf = (value: unknown): number | undefined => (value !== undefined && value !== null && Number.isFinite(Number(value)) ? Number(value) : undefined);
@@ -1071,6 +1130,15 @@ const METEORA_POOLS = 'https://dlmm.datapi.meteora.ag/pools';
  * answers 404.
  */
 export const meteoraListUrl = (filter: string, size: number, page = 1): string => `${METEORA_POOLS}?page=${page}&page_size=${size}&sort_by=${encodeURIComponent('tvl:desc')}&filter_by=${encodeURIComponent(filter)}`;
+
+/** What each DEX says of one pool. */
+const POOL_URL: Record<SolanaDex, (address: string) => string> = {
+  orca: (address) => `https://api.orca.so/v2/solana/pools/${address}`,
+  raydium: (address) => `https://api-v3.raydium.io/pools/info/ids?ids=${address}`,
+  meteora: (address) => `${METEORA_POOLS}/${address}`,
+  byreal: (address) => `${BYREAL_POOLS}/details?poolAddress=${address}`,
+  pancake: (address) => `${PANCAKE_API}/pools/info/ids?ids=${address}`,
+};
 
 /** The filters of its list for a pair: the program puts the tokens in either order. */
 const ofPair = (mintA: string, mintB: string): string[] => [`token_x=${mintA} && token_y=${mintB}`, `token_x=${mintB} && token_y=${mintA}`];
@@ -1466,7 +1534,7 @@ export class SolanaPositions {
   private refuseTokens(pool: SolanaPool, mints: Map<string, MintInfo>): void {
     for (const info of mints.values()) {
       if (info.blocked) throw new SolanaPositionError(`Diesen Pool kann die App nicht: ${info.blocked}.`);
-      if (info.transferFee && pool.dex === 'meteora') throw new SolanaPositionError('Diesen Pool kann die App nicht: Token mit Transfergebühr gehen nur bei Orca und Raydium.');
+      if (info.transferFee && pool.dex === 'meteora') throw new SolanaPositionError('Diesen Pool kann die App nicht: Token mit Transfergebühr gehen bei Meteora nicht.');
     }
   }
 
@@ -1483,9 +1551,8 @@ export class SolanaPositions {
   private async readClmmPool(rpc: SolanaRpc, dex: ClmmDex, address: string): Promise<ClmmPool> {
     const [account] = await rpc.accounts([address]);
     if (!account) throw new SolanaPositionError('Den Pool gibt es nicht.');
-    const program = dex === 'orca' ? WHIRLPOOL_PROGRAM : RAYDIUM_CLMM_PROGRAM;
-    if (account.owner !== program) throw new SolanaPositionError(`Das ist kein Pool von ${DEX_NAMES[dex]}.`);
-    return dex === 'orca' ? parseOrcaPool(address, account.data) : parseRaydiumPool(address, account.data);
+    if (account.owner !== clmmProgram(dex)) throw new SolanaPositionError(`Das ist kein Pool von ${DEX_NAMES[dex]}.`);
+    return parseClmmPool(dex, address, account.data);
   }
 
   private async readMeteoraPair(rpc: SolanaRpc, address: string): Promise<MeteoraPool> {
@@ -1787,27 +1854,18 @@ export class SolanaPositions {
   private async readClmm(slot: SolanaSlot, dex: ClmmDex): Promise<SolanaPositionView> {
     const { wallet, rpc } = this.need();
     const owner = wallet.address;
-    const positionAddress = slot.mint ? (slot.dex === 'orca' ? orcaPositionAddress(slot.mint) : raydiumPositionAddress(slot.mint)) : undefined;
+    const positionAddress = slot.mint ? clmmPositionAddress(dex, slot.mint) : undefined;
     const first = await rpc.accounts([slot.pool, ...(positionAddress ? [positionAddress, slot.mint] : [])]);
     const poolAccount = first[0];
     if (!poolAccount) throw new SolanaPositionError('Den Pool gibt es nicht mehr.');
-    const pool = dex === 'orca' ? parseOrcaPool(slot.pool, poolAccount.data) : parseRaydiumPool(slot.pool, poolAccount.data);
-    const position = first[1]
-      ? slot.dex === 'orca'
-        ? parseOrcaPosition(positionAddress!, first[1].data)
-        : parseRaydiumPosition(positionAddress!, first[1].data)
-      : undefined;
+    const pool = parseClmmPool(dex, slot.pool, poolAccount.data);
+    const position = first[1] ? parseClmmPosition(dex, positionAddress!, first[1].data) : undefined;
     const nftProgram = first[2]?.owner === TOKEN_PROGRAM ? TOKEN_PROGRAM : TOKEN_2022_PROGRAM;
     const nftAccount = slot.nftAccount ?? (slot.mint ? associatedTokenAddress(owner, slot.mint, nftProgram) : undefined);
-    const per = slot.dex === 'orca' ? ORCA_TICKS_PER_ARRAY : RAYDIUM_TICKS_PER_ARRAY;
-    const arrayOf = (tick: number) => {
-      const start = tickArrayStart(tick, pool.tickSpacing, per);
-      return slot.dex === 'orca' ? orcaTickArrayAddress(pool.address, start) : raydiumTickArrayAddress(pool.address, start);
-    };
     const extra = [
-      ...(position ? [arrayOf(position.tickLower), arrayOf(position.tickUpper)] : []),
+      ...(position ? [tickArrayOf(pool, position.tickLower), tickArrayOf(pool, position.tickUpper)] : []),
       ...(nftAccount ? [nftAccount] : []),
-      ...(slot.dex === 'raydium' ? [pool.config] : []),
+      ...(dex !== 'orca' && pool.feeRate === undefined ? [pool.config] : []),
     ];
     const [second, mints, infos] = await Promise.all([
       extra.length ? rpc.accounts(extra) : Promise.resolve([] as (RawAccount | undefined)[]),
@@ -1837,7 +1895,7 @@ export class SolanaPositions {
     pool.decimalsA ??= tokenA.decimals;
     pool.decimalsB ??= tokenB.decimals;
     let feeRate = pool.feeRate;
-    if (slot.dex === 'raydium') {
+    if (dex !== 'orca' && feeRate === undefined) {
       const config = second[second.length - 1];
       if (config) {
         try {
@@ -1865,7 +1923,7 @@ export class SolanaPositions {
     let keys: PositionKeys | undefined;
     if (position) {
       const growth = (data: RawAccount | undefined, tick: number): TickGrowth => {
-        const parsed = data ? (slot.dex === 'orca' ? orcaTickGrowth(data.data, tick, pool.tickSpacing) : raydiumTickGrowth(data.data, tick, pool.tickSpacing)) : undefined;
+        const parsed = data ? clmmTickGrowth(pool, data.data, tick) : undefined;
         return parsed ?? { feeOutsideA: 0n, feeOutsideB: 0n, rewardsOutside: [0n, 0n, 0n] };
       };
       const amounts = amountsForLiquidity(pool.sqrtPrice, sqrtPriceAtTick(position.tickLower, pool.dex), sqrtPriceAtTick(position.tickUpper, pool.dex), position.liquidity, false);
@@ -2233,7 +2291,7 @@ export class SolanaPositions {
     if (nfts.status === 'rejected' || meteora.status === 'rejected') this.searchOpen = 'silent';
     if (nfts.status === 'rejected' && meteora.status === 'rejected') {
       throw new SolanaPositionError(
-        'Weder ein Solana-Knoten noch Jupiter liefern gerade die Token-Konten oder Transaktionen der Wallet. Füge die Position über ihre Adresse hinzu (auf orca.so, raydium.io bzw. app.meteora.ag unter der Position) oder such später noch einmal.',
+        'Weder ein Solana-Knoten noch Jupiter liefern gerade die Token-Konten oder Transaktionen der Wallet. Füge die Position über ihre Adresse hinzu (auf der Seite des DEX unter der Position) oder such später noch einmal.',
       );
     }
     return [...(nfts.status === 'fulfilled' ? nfts.value : []), ...(meteora.status === 'fulfilled' ? meteora.value : [])];
@@ -2245,19 +2303,12 @@ export class SolanaPositions {
     const holdings = await wallet.tokenAccounts();
     const nfts = holdings.filter((holding) => holding.amount === 1n && holding.decimals === 0 && !known.has(holding.mint));
     if (!nfts.length) return [];
-    const addresses = nfts.flatMap((nft) => [orcaPositionAddress(nft.mint), raydiumPositionAddress(nft.mint)]);
+    const { addresses, read } = positionCandidates(nfts.map((nft) => nft.mint));
     const accounts = await rpc.accounts(addresses);
-    const found: FoundSolanaPosition[] = [];
-    nfts.forEach((nft, i) => {
-      const orca = accounts[2 * i];
-      const raydium = accounts[2 * i + 1];
-      if (orca?.owner === WHIRLPOOL_PROGRAM) {
-        found.push({ dex: 'orca', mint: nft.mint, pool: parseOrcaPosition(addresses[2 * i]!, orca.data).pool, nftAccount: nft.account });
-      } else if (raydium?.owner === RAYDIUM_CLMM_PROGRAM) {
-        found.push({ dex: 'raydium', mint: nft.mint, pool: parseRaydiumPosition(addresses[2 * i + 1]!, raydium.data).pool, nftAccount: nft.account });
-      }
+    return nfts.flatMap((nft, i) => {
+      const position = read(accounts, i);
+      return position ? [{ dex: position.dex, mint: nft.mint, pool: position.pool, nftAccount: nft.account }] : [];
     });
-    return found;
   }
 
   /**
@@ -2355,10 +2406,10 @@ export class SolanaPositions {
     if (!isSolanaAddress(address)) throw new SolanaPositionError('Das ist keine Solana-Adresse.');
     const [account] = await rpc.accounts([address]);
     if (!account) throw new SolanaPositionError('Unter dieser Adresse gibt es nichts.');
-    if (account.owner === WHIRLPOOL_PROGRAM || account.owner === RAYDIUM_CLMM_PROGRAM) {
-      const dex: ClmmDex = account.owner === WHIRLPOOL_PROGRAM ? 'orca' : 'raydium';
+    const dex = clmmDexOf(account.owner);
+    if (dex) {
       try {
-        const position = dex === 'orca' ? parseOrcaPosition(address, account.data) : parseRaydiumPosition(address, account.data);
+        const position = parseClmmPosition(dex, address, account.data);
         return { dex, mint: position.mint, pool: position.pool };
       } catch {
         throw new SolanaPositionError(`Das ist ein Konto von ${DEX_NAMES[dex]}, aber keine Position (ein Pool?). Gesucht ist die Adresse der Position oder ihres NFTs.`);
@@ -2373,12 +2424,11 @@ export class SolanaPositions {
       }
     }
     if (isTokenProgram(account.owner)) {
-      const addresses = [orcaPositionAddress(address), raydiumPositionAddress(address)];
-      const [orca, raydium] = await rpc.accounts(addresses);
-      if (orca?.owner === WHIRLPOOL_PROGRAM) return { dex: 'orca', mint: address, pool: parseOrcaPosition(addresses[0]!, orca.data).pool };
-      if (raydium?.owner === RAYDIUM_CLMM_PROGRAM) return { dex: 'raydium', mint: address, pool: parseRaydiumPosition(addresses[1]!, raydium.data).pool };
+      const { addresses, read } = positionCandidates([address]);
+      const position = read(await rpc.accounts(addresses), 0);
+      if (position) return { dex: position.dex, mint: address, pool: position.pool };
     }
-    throw new SolanaPositionError('Keine Position von Orca, Raydium oder Meteora (die App kennt Whirlpools, Raydium CLMM und Meteora DLMM).');
+    throw new SolanaPositionError(`Keine Position von ${dexNames('oder')} (die App kennt dort die Pools mit Range).`);
   }
 
   /** Adds a found position in "Nur beobachten"; checks that the wallet holds its NFT. */
@@ -2484,7 +2534,7 @@ export class SolanaPositions {
     return [...new Set((quote.routePlan ?? []).map((step) => step.swapInfo?.ammKey).filter((key): key is string => typeof key === 'string' && isSolanaAddress(key)))];
   }
 
-  /** GET of a JSON API through the app (Orca, Raydium, Meteora). */
+  /** GET of a JSON API of a DEX through the app. */
   private apiGet(): (url: string) => Promise<unknown> {
     const requester = this.hooks.requester;
     if (!requester) throw new SolanaPositionError('Diese App-Version kann keine Pools abfragen. Bitte die App aktualisieren.');
@@ -2495,10 +2545,10 @@ export class SolanaPositions {
     };
   }
 
-  /** Pools of a token on Orca, Raydium and Meteora (all APIs at once), the largest first; `silent`: the DEXes whose pools are missing. */
+  /** Pools of a token on the DEXes (all APIs at once), the largest first; `silent`: the DEXes whose pools are missing. */
   async poolsFor(mint: string): Promise<{ pools: SolanaPoolOffer[]; silent: SolanaDex[] }> {
     const { pools, silent, error } = await this.namedFor(mint);
-    if (error !== undefined) throw new SolanaPositionError('Orca, Raydium und Meteora antworten gerade nicht.', silence(error));
+    if (error !== undefined) throw new SolanaPositionError(`${dexNames('und')} antworten gerade nicht.`, silence(error));
     return { pools: (await this.counted(pools)).filter((pool) => pool.tvlUsd >= MIN_OFFER_USD && !shutBecause(pool)).sort((a, b) => b.tvlUsd - a.tvlUsd), silent };
   }
 
@@ -2507,12 +2557,21 @@ export class SolanaPositions {
     const get = this.apiGet();
     const asked: [SolanaDex, Promise<SolanaPoolOffer[]>][] = [
       ['orca', get(`https://api.orca.so/v2/solana/pools?token=${mint}&sortBy=tvl&sortDirection=desc&size=${POOLS_OF_TOKEN}`).then(parseOrcaPools)],
-      ['raydium', get(`https://api-v3.raydium.io/pools/info/mint?mint1=${mint}&poolType=concentrated&poolSortField=liquidity&sortType=desc&pageSize=${POOLS_OF_TOKEN}&page=1`).then(parseRaydiumPools)],
+      ['raydium', get(raydiumMintUrl('raydium', [mint], POOLS_OF_TOKEN)).then(parseRaydiumPools)],
       ['meteora', this.meteoraNamed([`token_x=${mint}`, `token_y=${mint}`])],
+      ['byreal', this.byrealNamed((pool) => pool.mintA === mint || pool.mintB === mint)],
+      ['pancake', get(raydiumMintUrl('pancake', [mint], POOLS_OF_TOKEN)).then(parseRaydiumPools)],
     ];
     const answers = await Promise.allSettled(asked.map(([, pools]) => pools));
     const silent = asked.flatMap(([dex], at) => (answers[at]!.status === 'rejected' ? [dex] : []));
     return { pools: answers.flatMap((answer) => (answer.status === 'fulfilled' ? answer.value : [])), silent, ...(silent.length === asked.length ? { error: (answers[0] as PromiseRejectedResult).reason } : {}) };
+  }
+
+  /** Byreal's list takes no token to look for: its pools with money, a hundred of them, come in one answer. */
+  private async byrealNamed(fits: (pool: SolanaPoolOffer) => boolean): Promise<SolanaPoolOffer[]> {
+    const pools = parseByrealPools(await this.apiGet()(byrealListUrl(100)));
+    if (!pools.length) throw new Error('Byreal: unerwartete Antwort');
+    return withHeld(pools.filter(fits), (addresses) => this.reader().rpc.accounts(addresses));
   }
 
   /** Pools of Meteora's own list: those that fit one of the filters. */
@@ -2525,14 +2584,14 @@ export class SolanaPositions {
   private async namedAt(dex: SolanaDex, address: string): Promise<[SolanaPoolOffer] | undefined> {
     let answer: unknown;
     try {
-      answer = await this.apiGet()(dex === 'orca' ? `https://api.orca.so/v2/solana/pools/${address}` : dex === 'raydium' ? `https://api-v3.raydium.io/pools/info/ids?ids=${address}` : `${METEORA_POOLS}/${address}`);
+      answer = await this.apiGet()(POOL_URL[dex](address));
     } catch (error) {
       if (/^HTTP 404$/.test((error as Error).message)) return undefined;
       throw error;
     }
     // (each writes one pool as it writes those of its list)
     const one = (answer as { data?: unknown } | undefined)?.data;
-    const [pool] = dex === 'orca' ? parseOrcaPools({ data: [one] }) : dex === 'raydium' ? parseRaydiumPools({ data: { data: one } }) : parseMeteoraPools({ data: [answer] });
+    const [pool] = dex === 'orca' ? parseOrcaPools({ data: [one] }) : dex === 'meteora' ? parseMeteoraPools({ data: [answer] }) : dex === 'byreal' ? parseByrealPools(answer) : parseRaydiumPools({ data: { data: one } });
     return pool?.address === address ? [pool] : undefined;
   }
 
@@ -2572,26 +2631,27 @@ export class SolanaPositions {
     });
   }
 
-  /** What lies at an address: a pool of the three DEXes, or a token with its pools there. */
+  /** What lies at an address: a pool of the DEXes, or a token with its pools there. */
   async placeAt(address: string): Promise<SolanaPlace> {
     const { rpc } = this.reader();
     const [account] = await rpc.accounts([address]);
     if (!account) return { kind: 'nothing', pools: [], silent: [] };
-    const dex = (Object.keys(DEX_PROGRAMS) as SolanaDex[]).find((id) => DEX_PROGRAMS[id] === account.owner);
+    const dex = account.owner === METEORA_DLMM_PROGRAM ? 'meteora' : clmmDexOf(account.owner);
     if (dex) {
       let pool: SolanaPool;
       try {
-        pool = dex === 'orca' ? parseOrcaPool(address, account.data) : dex === 'raydium' ? parseRaydiumPool(address, account.data) : meteoraPoolOf(parseDlmmPair(address, account.data));
+        pool = dex === 'meteora' ? meteoraPoolOf(parseDlmmPair(address, account.data)) : parseClmmPool(dex, address, account.data);
       } catch {
         return { kind: 'account', dex, pools: [], silent: [] };
       }
       let named: SolanaPoolOffer[] | undefined;
       try {
         named = await this.namedAt(dex, address);
+        if (named && dex === 'byreal') named = await withHeld(named, (addresses) => rpc.accounts(addresses));
       } catch {
         return { kind: 'pool', dex, pools: [], silent: [dex] };
       }
-      return { kind: 'pool', dex, pools: await this.found(named ?? [await this.readOffer(rpc, pool)]), silent: [] };
+      return { kind: 'pool', dex, pools: await this.found(named?.length ? named : [await this.readOffer(rpc, pool)]), silent: [] };
     }
     if (!isMintAccount(account)) return { kind: 'other', pools: [], silent: [] };
     if (isNftMint(account.data)) return { kind: 'account', pools: [], silent: [] };
@@ -2682,9 +2742,11 @@ export class SolanaPositions {
     } else {
       const get = this.apiGet();
       try {
-        offers = await (dex === 'raydium'
-          ? get(`https://api-v3.raydium.io/pools/info/mint?mint1=${mintA}&mint2=${mintB}&poolType=concentrated&poolSortField=liquidity&sortType=desc&pageSize=20&page=1`).then(parseRaydiumPools)
-          : get(`https://api.orca.so/v2/solana/pools?tokensBothOf=${mintA},${mintB}&sortBy=tvl&sortDirection=desc&size=20`).then(parseOrcaPools));
+        offers = await (dex === 'orca'
+          ? get(`https://api.orca.so/v2/solana/pools?tokensBothOf=${mintA},${mintB}&sortBy=tvl&sortDirection=desc&size=20`).then(parseOrcaPools)
+          : dex === 'byreal'
+            ? this.byrealNamed((pool) => pair.has(pool.mintA) && pair.has(pool.mintB))
+            : get(raydiumMintUrl(dex, [mintA, mintB], 20)).then(parseRaydiumPools));
       } catch (error) {
         throw new SolanaPositionError(`${DEX_NAMES[dex]} antwortet gerade nicht.`, silence(error));
       }
@@ -2792,7 +2854,7 @@ export class SolanaPositions {
   }
 
   /**
-   * The finder's pool on Orca, Raydium or Meteora with the liquidity at its price, for the APR by range (no wallet
+   * The finder's pool on Solana with the liquidity at its price, for the APR by range (no wallet
    * needed). DefiLlama names no pool address: Raydium's pool comes by its fee and Orca's by its TVL from their APIs,
    * Meteora's pair by its bin step and base fee from the addresses the program gives such pairs.
    */
@@ -3192,7 +3254,7 @@ export class SolanaPositions {
     if (message.staticKeys[0] !== owner || message.staticKeys.slice(0, message.numRequiredSignatures).some((key) => !signers.has(key))) {
       throw new SolanaPositionError('Die Transaktion bräuchte eine fremde Unterschrift.');
     }
-    const allowed = new Set([WHIRLPOOL_PROGRAM, RAYDIUM_CLMM_PROGRAM, METEORA_DLMM_PROGRAM, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, ASSOCIATED_TOKEN_PROGRAM, SYSTEM_PROGRAM, COMPUTE_BUDGET_PROGRAM, MEMO_PROGRAM]);
+    const allowed = new Set([...CLMM_DEXES.map(clmmProgram), METEORA_DLMM_PROGRAM, TOKEN_PROGRAM, TOKEN_2022_PROGRAM, ASSOCIATED_TOKEN_PROGRAM, SYSTEM_PROGRAM, COMPUTE_BUDGET_PROGRAM, MEMO_PROGRAM]);
     if (instructionPrograms(message).some((program) => !allowed.has(program))) throw new SolanaPositionError('Die Transaktion ruft ein unbekanntes Programm auf.');
     const watched = await wallet.watchList(message, options.watch);
     const own = options.own?.length ? (await wallet.watchList(message, options.own)).slice(1).filter((address) => !watched.includes(address)) : [];
@@ -3249,15 +3311,20 @@ export class SolanaPositions {
     return { signature, changeA, changeB, sol };
   }
 
-  /** Rent of the tick arrays of a range that do not exist yet (the deposit creates them). */
-  private async tickArrayRent(pool: ClmmPool, tickLower: number, tickUpper: number): Promise<bigint> {
-    const per = pool.dex === 'orca' ? ORCA_TICKS_PER_ARRAY : RAYDIUM_TICKS_PER_ARRAY;
-    const starts = [...new Set([tickLower, tickUpper].map((tick) => tickArrayStart(tick, pool.tickSpacing, per)))];
-    const addresses = starts.map((start) => (pool.dex === 'orca' ? orcaTickArrayAddress(pool.address, start) : raydiumTickArrayAddress(pool.address, start)));
-    const accounts = await this.need().rpc.accounts(addresses);
-    const missing = BigInt(accounts.filter((account) => !account).length);
-    if (missing === 0n) return 0n;
-    return missing * (await this.need().rpc.rentExempt(pool.dex === 'raydium' ? RAYDIUM_TICK_ARRAY_BYTES : ORCA_TICK_ARRAY_BYTES));
+  /** Rent a deposit into a range leaves with the pool: its accounts that do not exist yet, and those that grow for it. */
+  private async rangeRent(pool: ClmmPool, tickLower: number, tickUpper: number): Promise<{ rent: bigint; missing: number }> {
+    const { rpc } = this.need();
+    const needed = rangeAccounts(pool, tickLower, tickUpper);
+    const accounts = await rpc.accounts(needed.map(({ address }) => address));
+    const rents = await Promise.all(
+      needed.map(async ({ bytes, ticks }, i): Promise<bigint> => {
+        const account = accounts[i];
+        if (!account) return rpc.rentExempt(bytes);
+        const more = ticks ? growthOfArray(account.data, ticks, pool.tickSpacing) : 0;
+        return more ? positive((await rpc.rentExempt(account.data.length + more)) - account.lamports) : 0n;
+      }),
+    );
+    return { rent: rents.reduce((sum, rent) => sum + rent, 0n), missing: accounts.filter((account) => !account).length };
   }
 
   /** Token accounts the checks of a transaction look at: the pool's tokens, wrapped SOL and the rewards. */
@@ -3447,7 +3514,7 @@ export class SolanaPositions {
     } else {
       const { below, above } = rangeOf(slot);
       const range = rangeAround(pool, below, above);
-      rent = await this.tickArrayRent(pool, range.tickLower, range.tickUpper);
+      ({ rent } = await this.rangeRent(pool, range.tickLower, range.tickUpper));
     }
     const [feeFrom, feePips] = await Promise.all([this.feePips(rpc, from), this.feePips(rpc, pool)]);
     const named = (of: SolanaPool, fee: number): SolanaMove => ({
@@ -4111,7 +4178,7 @@ export class SolanaPositions {
     const [account] = await this.need().rpc.accounts([address]);
     if (!account) return undefined;
     if (slot.dex === 'meteora') return account.owner === METEORA_DLMM_PROGRAM ? meteoraPositionOf(parseDlmmPosition(address, account.data)) : undefined;
-    return slot.dex === 'orca' ? parseOrcaPosition(address, account.data) : parseRaydiumPosition(address, account.data);
+    return parseClmmPosition(slot.dex, address, account.data);
   }
 
   /** SOL a transaction took from the wallet beside the pair (fees, rents) or brought: booked with the next value. */
@@ -4257,7 +4324,7 @@ export class SolanaPositions {
         return false;
       }
       const held = await this.held(pool, programA, programB, job);
-      const rent = await this.tickArrayRent(pool, job.tickLower, job.tickUpper);
+      const { rent } = await this.rangeRent(pool, job.tickLower, job.tickUpper);
       if (await this.buySol(slot, job, pool, held, feesNeeded + rent, progress)) return false;
       const use = this.available(pool, held, big(job.budgetA), big(job.budgetB), rent);
       const swap = swapForRange(pool.sqrtPrice, sqrtLower, sqrtUpper, use.a, use.b);
@@ -4277,7 +4344,7 @@ export class SolanaPositions {
       return false;
     }
     const held = await this.held(pool, programA, programB, job);
-    const rent = await this.tickArrayRent(pool, job.tickLower, job.tickUpper);
+    const { rent } = await this.rangeRent(pool, job.tickLower, job.tickUpper);
     if (await this.buySol(slot, job, pool, held, feesNeeded + rent, progress)) return false;
     if (this.restWithoutSol(slot, job, pool, held, feesNeeded + rent)) return false;
     const use = this.available(pool, held, big(job.budgetA), big(job.budgetB), rent);
@@ -4474,7 +4541,7 @@ export class SolanaPositions {
       progress('Ziehe die Liquidität ab …');
       const minimum = withdrawMinimums(keys.pool, keys.position, { a: view.tokenA.transferFee, b: view.tokenB.transferFee });
       // Raydium: closed and opened again (new NFT); Orca keeps the empty position and moves its range
-      const close = slot.dex === 'raydium' || job.kind === 'exit';
+      const close = slot.dex !== 'orca' || job.kind === 'exit';
       await this.send(withdrawPlan(keys, minimum.a, minimum.b, close), new Map(), progress, { pool: keys.pool, watch, job, mark, own: close ? ownAccounts(keys) : [] });
       if (close) job.closed = true;
     } else {
@@ -4810,15 +4877,14 @@ export class SolanaPositions {
     } else {
       const { tickLower, tickUpper } = rangeAround(pool, range.below, range.above);
       const priceOf = (sqrt: bigint) => priceOfSqrt(sqrt, a.decimals, b.decimals) * scale;
-      const [lost, rent] = await Promise.all([this.tickArrayRent(pool, tickLower, tickUpper), rpc.rentExempt(OWN_ACCOUNT_BYTES[pool.dex])]);
-      const each = lost > 0n ? await rpc.rentExempt(pool.dex === 'raydium' ? RAYDIUM_TICK_ARRAY_BYTES : ORCA_TICK_ARRAY_BYTES) : 1n;
+      const [stays, rent] = await Promise.all([this.rangeRent(pool, tickLower, tickUpper), rpc.rentExempt(OWN_ACCOUNT_BYTES[pool.dex])]);
       look = {
         price: priceOf(pool.sqrtPrice),
         lower: priceOf(sqrtPriceAtTick(tickLower, pool.dex)),
         upper: priceOf(sqrtPriceAtTick(tickUpper, pool.dex)),
         capped: false,
-        lost,
-        missing: Number(lost / each),
+        lost: stays.rent,
+        missing: stays.missing,
         rent: rent + (pool.dex === 'orca' ? ORCA_TICK_RENT : 0n),
       };
     }
@@ -4965,7 +5031,7 @@ export class SolanaPositions {
 
   /** The pool's swap fee in millionths (Raydium keeps it in the pool's config). */
   private async feePips(rpc: SolanaRpc, pool: SolanaPool): Promise<number> {
-    if (pool.dex !== 'raydium' || pool.feeRate !== undefined) return pool.feeRate ?? 2_500;
+    if (pool.feeRate !== undefined || !('config' in pool)) return pool.feeRate ?? 2_500;
     const [config] = await rpc.accounts([pool.config]);
     return config ? parseRaydiumFeeRate(config.data) : 2_500;
   }
@@ -4982,7 +5048,8 @@ export class SolanaPositions {
     if (kept && this.now() - kept.at < (kept.usd === undefined ? RANGE_RETRY_MS / 2 : RANGE_TABLE_MS)) return kept.usd;
     const [own] = (await this.namedAt(pool.dex, pool.address).catch(() => undefined)) ?? [];
     let usd = own && (await this.dayOf(own)).feesUsd1d;
-    if (usd === undefined) {
+    // (what a fee that moves brought nobody can say but the DEX: no number then, rather than one of the part that stays)
+    if (usd === undefined && !('movingFee' in pool)) {
       const share = pool.dex === 'meteora' ? 1 - pool.pair.protocolShare / 10_000 : LP_FEE_SHARE[pool.dex];
       // GeckoTerminal answers only some 30 questions a minute and does not know every pool: DexScreener then
       const volume =
@@ -5120,7 +5187,7 @@ export class SolanaPositions {
       const now = this.now();
       slot.rebalances = [...(slot.rebalances ?? []).filter((at) => now - at < DAY_MS), now];
     }
-    const moved = job.kind === 'rebalance' && (slot.dex === 'raydium' || slot.dex === 'meteora');
+    const moved = job.kind === 'rebalance' && slot.dex !== 'orca';
     const done =
       text ??
       (job.move
@@ -5204,7 +5271,7 @@ function dropOut(job: SolanaJob): void {
 function positionAddressOf(dex: SolanaDex, mint: string): string {
   // a Meteora position is its own account (the slot keeps its address as the mint)
   if (dex === 'meteora') return mint;
-  return dex === 'orca' ? orcaPositionAddress(mint) : raydiumPositionAddress(mint);
+  return clmmPositionAddress(dex, mint);
 }
 
 /** A Meteora pair in the pools' shape. */
@@ -5328,7 +5395,7 @@ export function poolBlocked(pool: SolanaPool, actions: RaydiumPoolAction[]): str
   const off = actions.filter((action) => !raydiumAllows(pool, action));
   if (!off.length) return undefined;
   const names: Record<RaydiumPoolAction, string> = { open: 'Einzahlen', decrease: 'Abziehen', collectFee: 'Gebühren abholen', collectReward: 'Rewards abholen', swap: 'Tauschen' };
-  return `Raydium hat in diesem Pool gerade gesperrt: ${off.map((action) => names[action]).join(', ')}.`;
+  return `${DEX_NAMES[pool.dex]} hat in diesem Pool gerade gesperrt: ${off.map((action) => names[action]).join(', ')}.`;
 }
 
 /**

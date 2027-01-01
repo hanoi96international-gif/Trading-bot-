@@ -1,7 +1,7 @@
 // Solana positions on the page: a section in the tab "Positionen" (cards with value, range, earnings and the
 // buttons; adding by address or by searching the wallet) and the dialogs to open a position in a pool of Orca or
 // Raydium (from the ETF tab: "Pools auf Solana").
-import type { FinderPool, SolanaPoolRef } from '../pools.ts';
+import { type FinderPool, type SolanaPoolRef, solanaDexNames as dexNames } from '../pools.ts';
 import { type PoolDoubt, emptiedWarning, offMarketText } from '../pool-health.ts';
 import { DEPOSIT_LOSS, PRICE_LOSS } from '../price-trust.ts';
 import { formatUnits } from 'ethers';
@@ -207,6 +207,16 @@ export const SOLANA_DEXES: Record<SolanaDex, { url: string; features: string[]; 
     features: ['Gebühren', 'CLMM', 'Rewards des Pools', 'Neue Position beim Rebalance'],
     text: 'Raydium CLMM sind die konzentrierten Pools von Raydium (die klassischen Pools kann der Bot nicht); dort liegt QQQx/USDC mit der größten Liquidität der xStocks. Positionen verdienen die Gebühren und die Rewards des Pools. Beim Rebalance schließt der Bot die Position und öffnet eine neue. Fehlt für eine Range ein Tick-Array, kostet es einmalig etwa 0,027 SOL. Auf Android öffnet sich die Seite im Browser der App mit ihrer Solana-Wallet, auf dem iPhone in Safari ohne sie.',
   },
+  byreal: {
+    url: 'https://www.byreal.io',
+    features: ['Gebühren', 'CLMM', 'Feste oder dynamische Gebühr', 'Neue Position beim Rebalance'],
+    text: 'Byreal ist der DEX von Bybit auf Solana, mit Pools wie bei Raydium CLMM; dort handeln auch xStocks (SPYx, CRCLx) und wXRP. Positionen verdienen die Gebühren. Extra-Rewards vergibt Byreal nur über die eigene Seite: Die App kann sie nicht abholen und zählt sie deshalb nicht mit. Hast du eine Position mit solchen Rewards, hole sie auf byreal.io ab, bevor der Bot sie schließt. Beim Rebalance schließt der Bot die Position und öffnet eine neue.',
+  },
+  pancake: {
+    url: 'https://pancakeswap.finance/liquidity/pools?chain=sol',
+    features: ['Gebühren', 'CLMM', 'Rewards des Pools', 'Neue Position beim Rebalance'],
+    text: 'PancakeSwap hat auf Solana Pools wie bei Raydium CLMM. Positionen verdienen die Gebühren und die Rewards, die ein Pool vergibt. Beim Rebalance schließt der Bot die Position und öffnet eine neue. Eine Range, die dort noch niemand hat, kostet einmalig Miete für ihr Konto und für fehlende Tick-Arrays.',
+  },
   meteora: {
     url: 'https://app.meteora.ag/dlmm',
     features: ['Gebühren', 'DLMM (Bins)', 'Dynamische Gebühr', 'Neues Konto beim Rebalance'],
@@ -214,10 +224,26 @@ export const SOLANA_DEXES: Record<SolanaDex, { url: string; features: string[]; 
   },
 };
 
+/** So many accounts of a pool, in the words of its DEX (PancakeSwap has one for each range beside the tick arrays). */
+export function accountsText(dex: SolanaDex, count: number): string {
+  if (dex === 'pancake') return count === 1 ? '1 Konto' : `${count} Konten`;
+  return `${count} ${dex === 'meteora' ? 'Bin' : 'Tick'}-Array${count === 1 ? '' : 's'}`;
+}
+
 /** The page of a pool at its DEX. */
 export function poolUrl(slot: Pick<SolanaSlot, 'dex' | 'pool'>): string {
-  if (slot.dex === 'meteora') return `https://app.meteora.ag/dlmm/${slot.pool}`;
-  return slot.dex === 'orca' ? `https://www.orca.so/pools/${slot.pool}` : `https://raydium.io/clmm/create-position/?pool_id=${slot.pool}`;
+  switch (slot.dex) {
+    case 'meteora':
+      return `https://app.meteora.ag/dlmm/${slot.pool}`;
+    case 'orca':
+      return `https://www.orca.so/pools/${slot.pool}`;
+    case 'byreal':
+      return `https://www.byreal.io/en/liquidity/${slot.pool}`;
+    case 'pancake':
+      return `https://pancakeswap.finance/liquidity/pool/solana/${slot.pool}`;
+    default:
+      return `https://raydium.io/clmm/create-position/?pool_id=${slot.pool}`;
+  }
 }
 
 export class SolanaPositionsView {
@@ -639,7 +665,7 @@ export class SolanaPositionsView {
       'Jetzt neu aufstellen?',
       [
         h('p', {}, `Der Bot zieht alles ab, tauscht ins Verhältnis einer neuen Range (${this.rangeText(slot)}) und zahlt wieder ein, auch wenn die Position gerade im Bereich ist.`),
-        h('p', { class: 'small muted' }, slot.dex !== 'orca' ? `Bei ${DEX_NAMES[slot.dex]} entsteht dabei eine neue Position${slot.dex === 'raydium' ? ' (neues NFT)' : ''}.` : 'Bei Orca bleibt die Position (dasselbe NFT), nur ihre Range ändert sich.'),
+        h('p', { class: 'small muted' }, slot.dex !== 'orca' ? `Bei ${DEX_NAMES[slot.dex]} entsteht dabei eine neue Position${slot.dex === 'meteora' ? '' : ' (neues NFT)'}.` : 'Bei Orca bleibt die Position (dasselbe NFT), nur ihre Range ändert sich.'),
         this.offMarketNote(slot, `${PRICE_LOSS}.`),
       ],
       'Neu aufstellen',
@@ -1034,7 +1060,7 @@ export class SolanaPositionsView {
         // (what could not be asked is not "none")
         else if (failed) this.hooks.toast('Weder ein Solana-Knoten noch Jupiter liefern gerade alle Token-Konten und Transaktionen der Wallet. Füge die Position über ihre Adresse hinzu (auf orca.so, raydium.io bzw. app.meteora.ag unter der Position) oder such später noch einmal.', true);
         else if (partial) this.hooks.toast('Noch keine weitere Position gefunden. Die Wallet hat viele Transaktionen: Die Suche nach Meteora-Positionen geht in einer Minute von selbst weiter.');
-        else if (!problems.length) this.hooks.toast('Keine weitere Position von Orca, Raydium oder Meteora in der Wallet.');
+        else if (!problems.length) this.hooks.toast(`Keine weitere Position von ${dexNames('oder')} in der Wallet.`);
       } catch (error) {
         this.hooks.toast(this.hooks.errorText(error), true);
       } finally {
@@ -1061,13 +1087,13 @@ export class SolanaPositionsView {
     return [...pools.slice(0, step).map(row), more];
   }
 
-  /** Pools of a token on Orca, Raydium and Meteora, each with "Anlegen". */
+  /** Pools of a token on the DEXes, each with "Anlegen". */
   poolsDialog(mint: string, symbol: string): void {
     if (!this.hooks.hasWallet()) {
       this.hooks.setupWallet();
       return;
     }
-    const list = h('div', { class: 'solana-pools' }, h('p', { class: 'small muted' }, 'Lese Pools von Orca, Raydium und Meteora …'));
+    const list = h('div', { class: 'solana-pools' }, h('p', { class: 'small muted' }, `Lese Pools von ${dexNames('und')} …`));
     this.hooks.openDialog(`${symbol}: Pools auf Solana`, [list], 'Schließen', () => true, undefined, '');
     this.hooks.positions
       .poolsFor(mint)
@@ -1359,9 +1385,9 @@ export class SolanaPositionsView {
                 h(
                   'p',
                   { class: 'small' },
-                  `${solText(look.lost)} Miete: Dem Pool ${look.missing === 1 ? 'fehlt' : 'fehlen'} für diese Range ${look.missing} ${pool.dex === 'meteora' ? 'Bin' : 'Tick'}-Array${look.missing === 1 ? '' : 's'}, du legst ${look.missing === 1 ? 'es' : 'sie'} für alle an${part(lost)}.`,
+                  `${solText(look.lost)} Miete: Dem Pool ${look.missing === 1 ? 'fehlt' : 'fehlen'} für diese Range ${accountsText(pool.dex, look.missing)}, du legst ${look.missing === 1 ? 'es' : 'sie'} für alle an${part(lost)}.`,
                 ),
-                h('p', { class: 'hook-fee-extra' }, 'Eine etwas andere Range braucht oft keins: Ändere sie und sieh nach, ob dieser Kasten verschwindet.'),
+                h('p', { class: 'hook-fee-extra' }, pool.dex === 'pancake' ? 'Bei PancakeSwap hat jede Range ihr eigenes Konto, das der Erste bezahlt. Eine etwas andere Range spart oft die Tick-Arrays.' : 'Eine etwas andere Range braucht oft keins: Ändere sie und sieh nach, ob dieser Kasten verschwindet.'),
               ),
             ]
           : []),

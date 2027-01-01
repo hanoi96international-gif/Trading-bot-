@@ -197,8 +197,8 @@ test('Abziehen: Mindestbeträge unter den Beträgen beim Preis, nicht viel darun
     [raydiumPool, raydiumPosition],
   ] as const) {
     const orca = poolFixture.owner === WHIRLPOOL_PROGRAM;
-    const pool = orca ? parseOrcaPool(poolFixture.address, raw(poolFixture).data) : parseRaydiumPool(poolFixture.address, raw(poolFixture).data);
-    const position = orca ? parseOrcaPosition(positionFixture.address, raw(positionFixture).data) : parseRaydiumPosition(positionFixture.address, raw(positionFixture).data);
+    const pool = orca ? parseOrcaPool(poolFixture.address, raw(poolFixture).data) : parseRaydiumPool('raydium', poolFixture.address, raw(poolFixture).data);
+    const position = orca ? parseOrcaPosition(positionFixture.address, raw(positionFixture).data) : parseRaydiumPosition('raydium', positionFixture.address, raw(positionFixture).data);
     const now = amountsForLiquidity(pool.sqrtPrice, sqrtPriceAtTick(position.tickLower, pool.dex), sqrtPriceAtTick(position.tickUpper, pool.dex), position.liquidity, false);
     const minimum = withdrawMinimums(pool, position);
     const fee = { bps: 50, max: 1n << 60n };

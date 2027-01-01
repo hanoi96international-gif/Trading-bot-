@@ -37,7 +37,8 @@ import { tmpdir } from 'node:os';
 import { unpackKeys } from '../src/app/vault-secret.ts';
 import { chainInfo } from '../src/chains.ts';
 import { fundAddresses } from '../src/fund-tokens.ts';
-import { decodeBase58, decodeBase64, encodeBase58, encodeBase64, u64Bytes } from '../src/solana/base.ts';
+import { decodeBase58, decodeBase64, encodeBase58, encodeBase64, publicKeyBytes, u64Bytes } from '../src/solana/base.ts';
+import { parseClmmPool } from '../src/solana/clmm-programs.ts';
 import { exportPrivateKey, newSolanaKeypair, solanaFromMnemonic } from '../src/solana/keys.ts';
 import {
   ASSOCIATED_TOKEN_PROGRAM,
@@ -1191,6 +1192,18 @@ const DIRECTORY_COUNTS = [
 ];
 /** A wallet other than the test's own was made in the app. */
 let walletMade = false;
+/** Byreal's pool of SPYx against USDC, in the form of its list (the account itself: test/fixtures/solana-byreal-pancake.json). */
+const byrealSpyx = (JSON.parse(readFileSync(join(ROOT, 'test', 'fixtures', 'solana-byreal-pancake.json'), 'utf8')) as Record<'spyxPool' | 'spyxConfig', { address: string; owner: string; lamports: string; data: string }>);
+const BYREAL_ROW = {
+  poolAddress: byrealSpyx.spyxPool.address,
+  mintA: { mintInfo: { address: 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W', symbol: 'SPYx', decimals: 8 } },
+  mintB: { mintInfo: { address: USDC_MINT, symbol: 'USDC', decimals: 6 } },
+  feeRate: { fixFeeRate: 80 },
+  tvl: '41000',
+  feeUsd24h: '12',
+  volumeUsd24h: '150000',
+  volumeUsd7d: '900000',
+};
 /** Orca, Raydium and Meteora name the pools of SPYx, and one of each by its address (before: only Orca's of GLDx). */
 let placesLive = false;
 /** DexScreener's pools on Solana (src/app/live-trading.ts). */
@@ -1499,7 +1512,7 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
     }
     return { status: 404, body: '{"error":"not found"}' };
   }
-  if (/^https:\/\/(api\.orca\.so|api-v3\.raydium\.io|dlmm\.datapi\.meteora\.ag)\//.test(url)) {
+  if (/^https:\/\/(api\.orca\.so|api-v3\.raydium\.io|dlmm\.datapi\.meteora\.ag|api\.byreal\.io|sol-explorer\.pancakeswap\.com)\//.test(url)) {
     // the DEXes of Solana name their pools themselves. Real answers: Orca's two largest of GLDx (17.12.2026; Raydium and
     // Meteora have none), and from placesLive on the largest of SPYx at all three (31.12.2026)
     const { host, searchParams } = new URL(url);
@@ -1518,6 +1531,9 @@ await context.exposeFunction('__apiRequest', async (method: string, url: string,
       const list = both.includes(GLDX_SOL) ? gldx : spyx.filter(({ tokenA, tokenB }) => both.every((mint) => mint === tokenA.address || mint === tokenB.address));
       return found({ data: list, meta: { cursor: { previous: null, next: null } } });
     }
+    // (Byreal names all its pools at once: SPYx/USDC; PancakeSwap answers like Raydium and has none of these tokens)
+    if (host === 'api.byreal.io') return pathname.endsWith('/list') ? found({ result: { success: true, data: { total: 1, pages: 1, records: [BYREAL_ROW] } } }) : found({ result: { success: true, data: searchParams.get('poolAddress') === BYREAL_ROW.poolAddress ? BYREAL_ROW : null } });
+    if (host === 'sol-explorer.pancakeswap.com') return found({ id: 'test', success: true, data: last === 'ids' ? [null] : { count: 0, data: [], hasNextPage: false } });
     if (host === 'api-v3.raydium.io') {
       const list = (placesLive ? place.of.raydium.data.data : []) as { id: string; mintA: { address: string }; mintB: { address: string } }[];
       if (last === 'ids') return found({ id: 'test', success: true, data: [list.find(({ id }) => id === searchParams.get('ids')) ?? null] });
@@ -2502,14 +2518,14 @@ ok('Übersicht: Knopf „Browser“ statt „aero.xyz“ mit allen Seiten mit Wa
 // the Aero card is in the tab DEXe (Aero picked)
 await gotoTab('DEXe');
 // the DEXes as tiles with their logos, Aero picked; positions of a DEX counted on its tile
-assert.equal(await page.locator('.dex-grid .dex-tile').count(), 28, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Project X, HyperSwap, Fables, Nest, KittenSwap, Hybra, Supernova, Alandale, CommunityV3, Agni, Aerodrome (alt), Velodrome (alt), Orca, Raydium und Meteora), das alte Aerodrome einmal');
+assert.equal(await page.locator('.dex-grid .dex-tile').count(), 30, 'alle DEXe als Kacheln (mit Ramses V3, Fluxion, Project X, HyperSwap, Fables, Nest, KittenSwap, Hybra, Supernova, Alandale, CommunityV3, Agni, Aerodrome (alt), Velodrome (alt), Orca, Raydium, Meteora, Byreal und PancakeSwap auf Solana), das alte Aerodrome einmal');
 assert.equal(await page.locator('.dex-tile.active').getAttribute('aria-label'), 'Aero');
 assert.ok(Number(await page.locator('.dex-tile.active .dex-tile-count').innerText()) >= 1, 'Zahl der Aero-Positionen');
 // every tile's logo is built in (before, up., Ramses, Fluxion, Project X, HyperSwap, Fables, Orca and Raydium came
 // over the network and stayed grey when that failed)
 {
   const logos = await page.locator('.dex-grid .dex-tile img').evaluateAll((images) => images.map((image) => [image.closest('.dex-tile')?.getAttribute('aria-label'), (image as HTMLImageElement).src.slice(0, 5)]));
-  assert.equal(logos.length, 28, `ein Logo je Kachel (${JSON.stringify(logos)})`);
+  assert.equal(logos.length, 30, `ein Logo je Kachel (${JSON.stringify(logos)})`);
   assert.deepEqual(logos.filter(([, src]) => src !== 'data:'), [], 'alle DEX-Logos eingebaut');
 }
 await shot('22-dexe');
@@ -2529,11 +2545,19 @@ await page.locator('.dex-tile.solana-dex-tile', { hasText: 'Orca' }).click();
   const meteora = await page.locator('section.solana-dex').innerText();
   assert.ok(meteora.includes('DLMM') && meteora.includes('69 Bins') && /Adresse der Position/i.test(meteora), meteora);
   await shot('22c-dexe-meteora');
+  // Byreal and PancakeSwap on Solana (the latter beside the one of the EVM chains)
+  for (const [name, site, word] of [['Byreal', 'www.byreal.io', 'Extra-Rewards'], ['PancakeSwap', 'pancakeswap.finance', 'Solana']] as const) {
+    await page.locator('.dex-tile.solana-dex-tile', { hasText: name }).click();
+    const own = page.locator('section.solana-dex', { hasText: site });
+    await own.waitFor();
+    assert.ok((await own.innerText()).includes(word), await own.innerText());
+    await shot(`22d-dexe-${name.toLowerCase()}-solana`);
+  }
   // (not clicked here: it would leave the finder's filter on Solana for the checks of the finder below)
   await page.locator('.dex-tile', { hasText: 'Aero' }).first().click();
   await page.locator('section.aero').waitFor();
 }
-ok('DEXe: Orca, Raydium und Meteora als Kacheln (Solana), Karte mit Seite, Merkmalen und „Pools im Finder“');
+ok('DEXe: Orca, Raydium, Meteora, Byreal und PancakeSwap als Kacheln (Solana), Karte mit Seite, Merkmalen und „Pools im Finder“');
 await page.locator('section.aero').getByRole('button', { name: 'Öffnen' }).click();
 assert.equal(await page.evaluate(() => (window as any).__browser), AERO);
 const aero = await context.newPage();
@@ -2877,7 +2901,7 @@ ok('Reiter: Übersicht mit Kurzliste und „Zuletzt“, Positionen, Verlauf mit 
     assert.ok(swiped > 0, `die Gruppen lassen sich seitlich schieben (${swiped} px)`);
     await finder.locator('details.finder-help summary').click();
     const help = (await finder.locator('details.finder-help').innerText()).replace(/[\u00a0\u202f]/g, ' ');
-    assert.ok(['Up', 'Fluxion', 'Project X', 'CommunityV3', 'Agni', 'Aerodrome (alt)', 'Velodrome (alt)', 'Alandale', 'Orca, Raydium, Meteora'].every((dex) => help.split(dex).length === 2), 'die Hilfe nennt jeden DEX des Bots');
+    assert.ok(['Up', 'Fluxion', 'Project X', 'CommunityV3', 'Agni', 'Aerodrome (alt)', 'Velodrome (alt)', 'Alandale', 'auf Solana Orca, Raydium, Meteora, Byreal, PancakeSwap'].every((dex) => help.split(dex).length === 2), 'die Hilfe nennt jeden DEX des Bots');
     await mark();
     await page.waitForTimeout(800);
     await redraw();
@@ -5891,7 +5915,7 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   await page.getByLabel('ETFs suchen').fill('');
   await page.getByLabel('ETFs suchen').press('Enter');
   await page.locator('.segmented.finder-modes').getByRole('button', { name: /Pools/ }).click();
-  ok('Pools auf Solana: der ETF-Reiter fragt Orca, Raydium und Meteora (echte Antwort von Orca für GLDx), „Anlegen“ öffnet das Formular mit den Token der Wallet');
+  ok('Pools auf Solana: der ETF-Reiter fragt die Börsen dort (echte Antwort von Orca für GLDx), „Anlegen“ öffnet das Formular mit den Token der Wallet');
 
   // the wallet's search finds the position (its NFT is in the wallet) and adds it in "Nur beobachten"
   await gotoTab('Positionen');
@@ -6468,10 +6492,23 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
         screener: { cpmm: { pairs: { pairAddress: string }[] } };
       };
       for (const [address, entry] of Object.entries(place.accounts)) solana.setAccount(address, { lamports: BigInt(entry.lamports), owner: entry.owner, data: decodeBase64(entry.data) });
+      // Byreal's pool with its vaults: 30 SPYx and 20,000 USDC
+      {
+        const { spyxPool, spyxConfig } = byrealSpyx;
+        for (const { address, owner, lamports, data } of [spyxPool, spyxConfig]) solana.setAccount(address, { lamports: BigInt(lamports), owner, data: decodeBase64(data) });
+        const pool = parseClmmPool('byreal', spyxPool.address, decodeBase64(spyxPool.data));
+        for (const [vault, mint, amount] of [[pool.vaultA, pool.mintA, 30n * 10n ** 8n], [pool.vaultB, pool.mintB, 20_000n * 10n ** 6n]] as const) {
+          const data = new Uint8Array(165);
+          data.set(publicKeyBytes(mint), 0);
+          data.set(u64Bytes(amount), 64);
+          data[108] = 1;
+          solana.setAccount(vault, { lamports: 2_039_280n, owner: TOKEN_PROGRAM, data });
+        }
+      }
       const said = async () => ((await line.count()) === 1 ? (await line.innerText()).replace(/[\u00a0\u202f]/g, ' ') : '');
       const orcaPool = place.one.orca.data.address;
       await finder.getByLabel('Pools suchen').fill(`${orcaPool} `);
-      await until('Orca-Pool per Adresse', async () => /^1 weiterer Pool bei Orca, Raydium und Meteora gefunden\.$/.test(await said()), 40);
+      await until('Orca-Pool per Adresse', async () => /^1 weiterer Pool bei Orca, Raydium, Meteora, Byreal und PancakeSwap gefunden\.$/.test(await said()), 40);
       assert.equal(await count(), 1);
       const onOrca = (await rows.first().innerText()).replace(/[\u00a0\u202f]/g, ' ');
       assert.ok(onOrca.includes('SPYx/USDC') && /Orca/.test(onOrca) && /Solana/.test(onOrca) && /0,02 %/.test(onOrca), onOrca);
@@ -6483,15 +6520,15 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
       await asked.getByRole('button', { name: 'Schließen' }).last().click();
       const spyx = 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W';
       await finder.getByLabel('Pools suchen').fill(spyx);
-      await until('Pools von SPYx bei allen dreien', async () => /^\d+ weitere Pools bei Orca, Raydium und Meteora gefunden\.$/.test(await said()), 40);
+      await until('Pools von SPYx bei den Börsen', async () => /^\d+ weitere Pools bei Orca, Raydium, Meteora, Byreal und PancakeSwap gefunden\.$/.test(await said()), 40);
       const venues = (await rows.locator('.pool-venue').allInnerTexts()).join(' | ');
-      assert.ok(['Orca', 'Raydium', 'Meteora'].every((dex) => venues.includes(dex)), venues);
+      assert.ok(['Orca', 'Raydium', 'Meteora', 'Byreal'].every((dex) => venues.includes(dex)), venues);
       await shot('13t3-token-adresse-solana');
       await finder.getByLabel('Pools suchen').fill(place.screener.cpmm.pairs[0]!.pairAddress);
       await until('Pool ohne Range auf Solana erklärt', async () => /^Memestonk\/SPYx \(Raydium CPMM, Solana\) kann der Bot nicht verwalten\. Jede Position gilt dort für alle Preise/.test(await said()), 40);
       await finder.getByLabel('Pools suchen').fill(encodeBase58(new Uint8Array(32).fill(7)));
       await until('leere Adresse auf Solana erklärt', async () => (await said()) === 'Unter dieser Adresse gibt es auf Solana weder einen Pool noch einen Token.', 40);
-      ok('Pool-Finder: eingefügte Adressen von Solana: ein Pool von Orca kommt in die Liste und geht als der gesuchte auf, ein Token bringt seine Pools bei Orca, Raydium und Meteora, ein Pool ohne Range und eine leere Adresse sind erklärt');
+      ok('Pool-Finder: eingefügte Adressen von Solana: ein Pool von Orca kommt in die Liste und geht als der gesuchte auf, ein Token bringt seine Pools bei Orca, Raydium, Meteora und Byreal, ein Pool ohne Range und eine leere Adresse sind erklärt');
     }
     // from the tab with the funds: all pools of one of them, on all chains, until the choice is taken away
     await finder.getByLabel('Pools suchen').fill('');

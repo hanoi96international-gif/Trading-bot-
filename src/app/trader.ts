@@ -132,6 +132,8 @@ const MAX_MARKET_KEYS = 4;
 const MIN_MARKET_POOL_USD = 1_000;
 /** An offer waits no longer than this for the key of such a pool (ms). */
 const KEY_WAIT_MS = 4_000;
+/** A pair is read ahead again only after this (ms): what it found is kept about as long (PoolMap). */
+const AHEAD_MS = 4 * 60_000;
 /** Direct pools offered beside each other: by hand, and for a bot (which only needs another if the first one fails). */
 const POOLS_BY_HAND = 5;
 const POOLS_FOR_BOTS = 3;
@@ -590,6 +592,8 @@ async function twice<T>(read: () => Promise<T>): Promise<T> {
 export class Trader {
   /** Uniswap V4 per chain, checked once per provider (undefined where the app has none or it does not answer). */
   private readonly v4s = new Map<string, { provider: unknown; v4: Promise<UniswapV4 | undefined> }>();
+  /** When readAhead looked at a pair. */
+  private readonly aheadAt = new Map<string, number>();
   private readonly poolMaps = new Map<string, { provider: unknown; map: PoolMap }>();
   /** The pools' own books of the last day, where a chain's node or the app itself still knows them. */
   private readonly books: PoolBooks;
@@ -680,7 +684,7 @@ export class Trader {
         outRef ? this.usd(chainId, outRef.address) : gasPrice(),
         gasPrice(),
       ]),
-      directIn && directOut && (!aggregators.length || OWN_DEXES_CHAINS.has(chainId))
+      directIn && directOut && this.ownStepsFirst(chainId)
         ? this.twoSteps(chainId, directIn.address, directOut.address, amountIn, weth?.address, missed, byHand, mute)
         : Promise.resolve(undefined),
     ]);
@@ -1359,13 +1363,8 @@ export class Trader {
     return silent || missed.length ? 'silent' : 'small';
   }
 
-  /**
-   * Direct ways through one token between, the wrapped gas coin or a stablecoin of the chain, the best first: the best
-   * pool to it, then the best pool from it for what the first one brings. For tokens that trade against one of them only
-   * (the stock tokens of Robinhood Chain against USDG or WETH). `byHand`: see poolQuotes. `mute` gets the pools of a first
-   * step whose hook refused the quoter: what would go into the second is not known then.
-   */
-  private async twoSteps(chainId: string, tokenIn: string, tokenOut: string, amountIn: bigint, weth: string | undefined, missed: unknown[], byHand = false, mute: PoolLeg[] = []): Promise<TwoStep[]> {
+  /** The tokens a swap in two steps may go through: the coin of the chain, its dollars, and what the market pairs the two with. */
+  private async tokensBetween(chainId: string, tokenIn: string, tokenOut: string, weth: string | undefined): Promise<string[]> {
     const exclude = new Set([getAddress(tokenIn), getAddress(tokenOut)]);
     // the oracle's stablecoins: the chain's known ones and those it learned from the wallet (test chains)
     const oracle = await this.wallet.oracle(chainId).catch(() => undefined);
@@ -1377,7 +1376,53 @@ export class Trader {
     // where the market does not know the token's pools, the chain's largest tokens (X Layer: shares against xBTC, wSPYx)
     const market = fresh(await this.marketBetween(chainId, tokenIn, tokenOut));
     const more = market.length ? market : fresh(listedTokens(chainId).filter((token) => token.kind !== 'stable').map((token) => getAddress(token.address)));
-    const between = [...usual, ...more.slice(0, MAX_BETWEEN_MARKET)];
+    return [...usual, ...more.slice(0, MAX_BETWEEN_MARKET)];
+  }
+
+  /** Whether an offer on this chain looks for two steps through the app's own pools from the start. */
+  private ownStepsFirst(chainId: string): boolean {
+    return OWN_DEXES_CHAINS.has(chainId) || !this.aggregators.some((aggregator) => aggregator.supports(chainId));
+  }
+
+  /**
+   * Reads what an offer for the pair asks for whatever the amount: the tokens, their prices, the pools of the DEXes, those
+   * of the tokens between. Called as soon as both tokens stand in the form, so that the first offer does not wait for it.
+   * Nothing depends on it: what fails here the offer asks for itself.
+   */
+  async readAhead(chainId: string, tokenIn: string | undefined, tokenOut: string | undefined): Promise<void> {
+    const id = [chainId, tokenIn ?? '', tokenOut ?? ''].join('|').toLowerCase();
+    if (Date.now() - (this.aheadAt.get(id) ?? 0) < AHEAD_MS) return;
+    this.aheadAt.set(id, Date.now());
+    try {
+      const provider = this.wallet.provider(chainId);
+      const weth = await this.wrappedGas(chainId);
+      const [own, other] = await Promise.all([tokenIn, tokenOut].map((token) => (token ? this.tokenRef(chainId, token) : Promise.resolve(weth))));
+      if (!own || !other || own.address === other.address) return;
+      const v4 = this.v4(chainId);
+      const pools = async (a: string, b: string): Promise<unknown> => {
+        const keys = v4.then((found) => found && this.marketKeys(chainId, found, a, b, candidateKeys(a, b, found.weth)));
+        return Promise.all([this.poolMap(chainId, provider).poolsOf(a, b), keys]);
+      };
+      const between = this.ownStepsFirst(chainId) ? this.tokensBetween(chainId, own.address, other.address, weth?.address) : Promise.resolve([]);
+      await Promise.all([
+        pools(own.address, other.address),
+        between.then((mids) => Promise.all(mids.flatMap((mid) => [pools(own.address, mid), pools(mid, other.address)]))),
+        this.wallet.fees(provider),
+        ...[own, other, ...(weth ? [weth] : [])].map(({ address }) => this.usd(chainId, address)),
+      ]);
+    } catch {
+      this.aheadAt.delete(id);
+    }
+  }
+
+  /**
+   * Direct ways through one token between, the wrapped gas coin or a stablecoin of the chain, the best first: the best
+   * pool to it, then the best pool from it for what the first one brings. For tokens that trade against one of them only
+   * (the stock tokens of Robinhood Chain against USDG or WETH). `byHand`: see poolQuotes. `mute` gets the pools of a first
+   * step whose hook refused the quoter: what would go into the second is not known then.
+   */
+  private async twoSteps(chainId: string, tokenIn: string, tokenOut: string, amountIn: bigint, weth: string | undefined, missed: unknown[], byHand = false, mute: PoolLeg[] = []): Promise<TwoStep[]> {
+    const between = await this.tokensBetween(chainId, tokenIn, tokenOut, weth);
     const tries = await Promise.all(
       between.map(async (mid) => {
         // (by hand a pool with a dear hook goes here too: what was bought there over two steps could not be sold otherwise)

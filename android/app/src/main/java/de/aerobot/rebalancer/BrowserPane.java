@@ -113,7 +113,7 @@ final class BrowserPane {
                     "https://app.hyperswap.exchange", "https://app.usenest.xyz", "https://app.kittenswap.finance",
                     "https://kittenswap.finance", "https://www.hybra.finance", "https://hybra.finance", "https://supernova.xyz",
                     "https://www.supernova.xyz", "https://app.alandale.xyz", "https://alandale.xyz",
-                    "https://www.orca.so", "https://orca.so",
+                    "https://www.orca.so", "https://orca.so", "https://www.byreal.io", "https://byreal.io",
                     "https://raydium.io", "https://jup.ag", "https://www.jup.ag", "https://defillama.com",
                     "https://swap.defillama.com")));
     private static final Set<String> EVERYWHERE = Collections.singleton("*");
@@ -241,6 +241,7 @@ final class BrowserPane {
                 || host.equals("supernova.xyz") || host.equals("www.supernova.xyz")
                 || host.equals("app.alandale.xyz") || host.equals("alandale.xyz")
                 || host.equals("www.orca.so") || host.equals("orca.so")
+                || host.equals("www.byreal.io") || host.equals("byreal.io")
                 || host.equals("raydium.io") || host.equals("jup.ag") || host.equals("www.jup.ag")
                 || host.equals("defillama.com") || host.equals("swap.defillama.com");
     }

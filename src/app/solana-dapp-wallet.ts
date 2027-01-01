@@ -21,6 +21,7 @@ import {
   isTokenProgram,
   parseTokenAccount,
 } from '../solana/programs.ts';
+import { raydiumProgram } from '../solana/raydium-clmm.ts';
 import { type RawAccount, sendSigned } from '../solana/rpc.ts';
 import { type ParsedMessage, type ParsedTransaction, instructionPrograms, parseMessage, parseTransaction, transactionId } from '../solana/tx.ts';
 import { plainLine, tokenName } from '../readable.ts';
@@ -74,6 +75,8 @@ const PROGRAM_NAMES: Record<string, string> = {
   '675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8': 'Raydium AMM',
   CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C: 'Raydium CPMM',
   routeUGWgWzqBWFcrCfv8tritsqukccJPu3q5GPP3xS: 'Raydium Router',
+  [raydiumProgram('byreal')]: 'Byreal CLMM',
+  [raydiumProgram('pancake')]: 'PancakeSwap CLMM',
   JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4: 'Jupiter',
   j1o2qRpjcyUwEvwtcfhEQefh773ZgjxcVRry7LDqg5X: 'Jupiter Limit Order',
   LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo: 'Meteora DLMM',
@@ -83,7 +86,7 @@ const PROGRAM_NAMES: Record<string, string> = {
 
 /** Where paying in without getting a token back is usual (more liquidity for a position, an order). */
 const DEX_PROGRAMS: ReadonlySet<string> = new Set(
-  Object.entries(PROGRAM_NAMES).flatMap(([program, name]) => (/Orca|Raydium|Jupiter|Meteora/.test(name) ? [program] : [])),
+  Object.entries(PROGRAM_NAMES).flatMap(([program, name]) => (/Orca|Raydium|Jupiter|Meteora|Byreal|PancakeSwap/.test(name) ? [program] : [])),
 );
 
 export function programName(program: string): string {

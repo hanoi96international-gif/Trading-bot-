@@ -30,6 +30,7 @@ import {
   pairName,
 } from './pools.ts';
 import { knownWeth } from './prices.ts';
+import { isRaydiumKind } from './solana/raydium-clmm.ts';
 import type { RwaPool, RwaSolanaPool } from './rwa.ts';
 import { MOST_POOL_USD, isUnpriced } from './screener.ts';
 import type { HookFee } from './uniswap-v4.ts';
@@ -912,7 +913,13 @@ export function parseDexscreenerPools(raw: unknown, chainId: string, known: Read
 }
 
 /** DefiLlama's project of each DEX on Solana, and how it names the kind of pool ("Concentrated - 0.25%"). */
-const SOLANA_PROJECTS: Record<SolanaClmmDex, string> = { orca: 'orca-dex', raydium: 'raydium-amm', meteora: 'meteora-dlmm' };
+const SOLANA_PROJECTS: Record<SolanaClmmDex, string> = {
+  orca: 'orca-dex',
+  raydium: 'raydium-amm',
+  meteora: 'meteora-dlmm',
+  byreal: 'byreal',
+  pancake: 'pancakeswap-solana',
+};
 
 /** DexScreener's calls for the catalog's pools on Solana, up to 30 each. */
 export function dexscreenerSolanaUrls(pools: readonly Pick<RwaSolanaPool, 'address'>[]): string[] {
@@ -973,7 +980,7 @@ export function solanaEntry(pool: RwaSolanaPool, { symbols, tvlUsd, volumeUsd1d,
     dex: dexName(project),
     pair: solanaPairName(symbols),
     tokens: [...pool.tokens],
-    ...(pool.dex === 'raydium' ? { poolMeta: `Concentrated - ${percent}` } : pool.dex === 'meteora' ? { poolMeta: `${percent} - binStep ${pool.binStep}` } : {}),
+    ...(isRaydiumKind(pool.dex) ? { poolMeta: `Concentrated - ${percent}` } : pool.dex === 'meteora' ? { poolMeta: `${percent} - binStep ${pool.binStep}` } : {}),
     fee: pool.fee,
     categories: kind.categories,
     kind: kind.kind,

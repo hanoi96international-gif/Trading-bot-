@@ -51,7 +51,7 @@ function advance(ms: number): void {
 
 function readPool(address: string, dex: 'orca' | 'raydium'): ClmmPool {
   const data = chain.get(address)!.data;
-  return dex === 'orca' ? parseOrcaPool(address, data) : parseRaydiumPool(address, data);
+  return dex === 'orca' ? parseOrcaPool(address, data) : parseRaydiumPool(dex, address, data);
 }
 
 const poolSolUsd = () => priceOfSqrt(readPool(TEST_POOLS.solUsdc.address, 'raydium').sqrtPrice, 9, 6);
@@ -222,10 +222,10 @@ function walletAmount(owner: string, mint: string): bigint {
 }
 
 function positionOf(slot: SolanaSlot) {
-  const address = slot.dex === 'orca' ? orcaPositionAddress(slot.mint) : raydiumPositionAddress(slot.mint);
+  const address = slot.dex === 'orca' ? orcaPositionAddress(slot.mint) : raydiumPositionAddress('raydium', slot.mint);
   const account = chain.get(address);
   if (!account) return undefined;
-  return slot.dex === 'orca' ? parseOrcaPosition(address, account.data) : parseRaydiumPosition(address, account.data);
+  return slot.dex === 'orca' ? parseOrcaPosition(address, account.data) : parseRaydiumPosition('raydium', address, account.data);
 }
 
 /** The bot's rest of a token is exactly what the wallet holds beyond the user's own money. */
@@ -399,7 +399,7 @@ async function raydiumScenario(): Promise<void> {
   const stored = JSON.parse(storage.get('solanaPositions')!)[0] as SolanaSlot;
   assert.equal(stored.job?.step, 'withdraw');
   assert.ok(stored.job?.out?.signature, 'die Transaktion ist vor dem Senden gespeichert');
-  assert.equal(chain.get(raydiumPositionAddress(oldMint)), undefined, 'auf der Chain ist sie gelandet');
+  assert.equal(chain.get(raydiumPositionAddress('raydium', oldMint)), undefined, 'auf der Chain ist sie gelandet');
   chain.forgetStatuses();
   chain.advanceHeight(500);
 
@@ -423,7 +423,7 @@ async function raydiumScenario(): Promise<void> {
     [['raydium', address, again.mint]],
   );
   await second.positions.exit(again.id, () => undefined);
-  assert.equal(chain.get(raydiumPositionAddress(again.mint)), undefined);
+  assert.equal(chain.get(raydiumPositionAddress('raydium', again.mint)), undefined);
   ok('Raydium QQQx/USDC: Position über die Token-Konten der Wallet gefunden, dann aufgelöst');
 }
 
@@ -546,7 +546,7 @@ async function raydiumSolScenario(): Promise<void> {
   );
   const widePosition = positionOf(wide)!;
   pool = readPool(address, 'raydium');
-  const arrays = [widePosition.tickLower, widePosition.tickUpper].map((tick) => raydiumTickArrayAddress(address, tickArrayStart(tick, pool.tickSpacing, RAYDIUM_TICKS_PER_ARRAY)));
+  const arrays = [widePosition.tickLower, widePosition.tickUpper].map((tick) => raydiumTickArrayAddress('raydium', address, tickArrayStart(tick, pool.tickSpacing, RAYDIUM_TICKS_PER_ARRAY)));
   assert.ok(arrays.every((array) => chain.get(array)?.lamports === rent), 'beide Tick-Arrays neu angelegt');
   const paid = solBefore - walletAmount(owner.address, WSOL_MINT);
   // the swap's SOL went in (a rest below 0,5 % stays with the user), the rest of the SOL paid rents and fees
@@ -572,7 +572,7 @@ async function moveScenario(): Promise<void> {
     () => undefined,
   );
   bot.positions.update(slot.id, { waitSeconds: 300 });
-  const oldAddress = raydiumPositionAddress(slot.mint);
+  const oldAddress = raydiumPositionAddress('raydium', slot.mint);
   const before = (await bot.positions.read(slot)).valueUsd!;
   // the user's own: 100 USDC and what the opening left
   const own = walletAmount(owner.address, USDC_MINT);
@@ -645,7 +645,7 @@ async function lowSolScenario(): Promise<void> {
   const own = usdcSide === 'A' ? user.b : user.a;
   await bot.positions.requestExit(slot.id, USDC_MINT, 'Positions-Schutz: Test');
   assert.equal(bot.positions.list.length, 0, `aus der App (${slot.lastError ?? ''})`);
-  assert.equal(chain.get(raydiumPositionAddress(slot.mint)), undefined, 'Position geschlossen');
+  assert.equal(chain.get(raydiumPositionAddress('raydium', slot.mint)), undefined, 'Position geschlossen');
   assert.equal(walletAmount(owner.address, other), own, 'nur die eigenen Token des Nutzers bleiben');
   assert.ok(walletAmount(owner.address, USDC_MINT) > usdc + 440_000_000n, 'alles in USDC');
   ok('Raydium QQQx/USDC: der Positions-Schutz löst auf und tauscht alles in USDC');
@@ -735,7 +735,7 @@ async function resultScenario(): Promise<void> {
       let sol = chain.get(owner.address)!.lamports;
       const program = chain.get(first.mintA)!.owner;
       if (view) {
-        const accounts = [dex === 'orca' ? orcaPositionAddress(slot!.mint) : raydiumPositionAddress(slot!.mint), slot!.mint, associatedTokenAddress(owner.address, slot!.mint, TOKEN_2022_PROGRAM)];
+        const accounts = [dex === 'orca' ? orcaPositionAddress(slot!.mint) : raydiumPositionAddress('raydium', slot!.mint), slot!.mint, associatedTokenAddress(owner.address, slot!.mint, TOKEN_2022_PROGRAM)];
         sol += accounts.reduce((sum, account) => sum + (chain.get(account)?.lamports ?? 0n), 0n);
       }
       // the rent of token accounts that stay open is the user's as well

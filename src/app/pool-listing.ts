@@ -15,12 +15,13 @@ import {
   entryKey,
   otherEntry,
   packTokens,
-  readDirectory,
+  readingDirectory,
   readTokens,
   renewed,
   renewedOnSolana,
   solanaDirectoryEntry,
 } from '../pool-directory.ts';
+import { inPieces, mapInPieces } from '../breathe.ts';
 import type { DexId } from '../dexes.ts';
 import { fundAddresses } from '../fund-tokens.ts';
 import { learnTokens } from '../learned-tokens.ts';
@@ -232,19 +233,23 @@ export class PoolListing {
     } catch {
       throw new Error('unlesbare Antwort');
     }
-    const directory = readDirectory(raw);
+    // (in pieces: in one go the page stood still for about a second on a phone, at every start)
+    const directory = await inPieces(readingDirectory(raw));
     this.readAt = this.now();
     // (GitHub's servers may answer with an older copy than the one before)
     if (this.directory && directory.at < this.directory.at) return undefined;
-    this.directory = directory;
     // (first: what the entries below count as depends on it)
     if (learnTokens(directory.tokens)) this.platform.storage.set(TOKENS_KEY, JSON.stringify(packTokens(directory.tokens)));
+    const finderEntries = [...(await mapInPieces(directory.pools, directoryEntry)), ...(await mapInPieces(directory.onSolana, solanaDirectoryEntry))];
+    const otherEntries = await mapInPieces(directory.others, otherEntry);
+    // (all at once: who asks meanwhile gets the whole of the one before)
+    this.directory = directory;
     this.byAddress = new Map(directory.pools.map((pool) => [`${pool.chainId}:${pool.address}`, pool]));
     this.onSolana = new Map(directory.onSolana.map((pool) => [pool.address, pool]));
     this.blanks = new Set(directory.blanks);
     this.dexes = new Set(directory.pools.map((pool) => `${pool.chainId}:${pool.dex}`));
-    this.finderEntries = [...directory.pools.map(directoryEntry), ...directory.onSolana.map(solanaDirectoryEntry)].filter((entry): entry is FinderPool => entry !== undefined);
-    this.otherEntries = directory.others.map(otherEntry).filter((entry): entry is UnmanagedPool => entry !== undefined);
+    this.finderEntries = finderEntries;
+    this.otherEntries = otherEntries;
     this.sums = sumsOf([...this.finderEntries, ...this.otherEntries]);
     listV4Keys(directory.pools.flatMap((pool) => (pool.key ? [[pool.address, { tokens: pool.tokens, ...pool.key }] as const] : [])));
     for (const listener of this.listeners) listener();

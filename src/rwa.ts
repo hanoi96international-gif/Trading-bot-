@@ -7,7 +7,7 @@ import type { DexId } from './dexes.ts';
 import { type LearnedToken, learnedTokens, onLearned, provenToken } from './learned-tokens.ts';
 import { RWA_TRADERS } from './rwa-traders-data.ts';
 import { RWA_POOLS as GENERATED_POOLS, RWA_TOKENS as GENERATED_TOKENS } from './rwa-data.ts';
-import type { FinderPool } from './pools.ts';
+import type { FinderPool, SolanaClmmDex } from './pools.ts';
 import { matchesWords, searchWords } from './search.ts';
 import type { HookFee } from './uniswap-v4.ts';
 
@@ -304,7 +304,7 @@ export interface RwaPool {
  */
 export interface RwaSolanaPool {
   address: string;
-  dex: 'orca' | 'raydium' | 'meteora';
+  dex: SolanaClmmDex;
   /** The whole fee of a swap in millionths (Meteora: the base fee). */
   fee: number;
   /** Meteora: the step between two bins. */

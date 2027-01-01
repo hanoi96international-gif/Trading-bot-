@@ -550,3 +550,42 @@ test('finder: all pools of a fund on every chain it is on, by its addresses', ()
 test('DexScreener names of a DEX: its kind behind it, a factory address is no name', () => {
   assert.deepEqual([venueName('uniswap', ['v2']), venueName('metric'), venueName('aerodrome'), venueName('meteora', ['DLMM']), venueName('0x00a38533c68327abe0cc265436e036066e2d6b38')], ['Uniswap V2', 'Metric', 'Aerodrome (alt)', 'Meteora DLMM', 'DEX ohne Namen']);
 });
+
+test('directory: taken in by pieces, and nobody sees half of one', async (t) => {
+  // (every look at the clock finds a piece of work done, whatever machine this is)
+  let time = 0;
+  t.mock.method(performance, 'now', () => (time += 10));
+  const many = (from: number, usd: number) => Array.from({ length: 150 }, (_, index) => pool({ address: `0x${(from + index).toString(16).padStart(40, '0')}`, tvlUsd: usd }));
+  const file = (at: number, pools: DirectoryPool[]) => JSON.stringify(packDirectory({ at, pools, others: [], onSolana: [onRaydium()], solana: [], tokens: [] }));
+  const now = Date.now();
+  let clock = now;
+  let body = file(now, many(1, 60_000));
+  const listing = new PoolListing({ storage: { get: () => undefined, set: () => undefined, remove: () => undefined }, request: async () => ({ status: 200, body }) } as unknown as AppPlatform, () => clock);
+  const seen = new Set<string>();
+  let turns = 0;
+  const look = () => {
+    turns++;
+    const usd = new Set(listing.entries().filter((entry) => entry.chainId === '57073').map((entry) => entry.tvlUsd));
+    seen.add(`${listing.pools().length} ${listing.entries().length} ${[...usd].join()}`);
+  };
+  const reading = async () => {
+    let done = false;
+    const end = listing.refresh(0).then((said) => ((done = true), said));
+    while (!done) {
+      look();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    look();
+    return end;
+  };
+  assert.equal(await reading(), undefined);
+  assert.deepEqual([...seen], ['0 0 ', '150 151 60000']);
+  // the next one: fewer pools with other numbers, and the old ones stay whole until it is there
+  seen.clear();
+  clock += 3_600_000;
+  body = file(now + 60_000, many(9_000, 70_000).slice(0, 120));
+  turns = 0;
+  await reading();
+  assert.deepEqual([...seen], ['150 151 60000', '120 121 70000']);
+  assert.ok(turns > 240, `${turns} Blicke: in einem Stück gelesen`);
+});

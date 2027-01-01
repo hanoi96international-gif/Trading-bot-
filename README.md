@@ -24,7 +24,7 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 | Wallet: Guthaben (mit Positionen und gestaktem Anteil), Empfangen (QR-Code), Senden, Tauschen, Verlauf; ab 2.0.0 mehrere Konten, neue Wallet, Adressbuch, Namen, QR-Scanner, Browser für jede Seite mit Vorschau; ab 2.2.0 Tabs im Browser, NFTs ansehen und senden, Beträge auf Wunsch in Euro | ja, mit App-Sperre (Fingerabdruck, Gesicht oder PIN) | nein |
 | Bridge zwischen Chains (Relay) | ja (ab 1.8.0), ab 1.21.0 auch von und nach Solana | nein |
 | Solana-Wallet: Guthaben, Empfangen, Senden, Tauschen (Jupiter, Raydium, Relay) | ja (ab 1.21.0) | nein |
-| Solana-Positionen auf Orca, Raydium und Meteora (DLMM): anzeigen, anlegen, rebalancen, Compound, Schutz | ja (ab 1.22.0, Meteora ab 1.48.0, Schutz ab 1.58.0) | nein |
+| Solana-Positionen auf Orca, Raydium, Meteora (DLMM), Byreal und PancakeSwap: anzeigen, anlegen, rebalancen, Compound, Schutz | ja (ab 1.22.0, Meteora ab 1.48.0, Schutz ab 1.58.0, Byreal und PancakeSwap ab 2.4.0) | nein |
 | Pool-Finder (Pools mit der höchsten APR auf allen EVM-Chains, mit Suche und Filtern; Hinweis auf einen besseren Pool) | ja | nein |
 | Bots: Sparplan, Kurs-Orders, Gas-Wächter, Zins-Optimierer, Ernte-Bot (Merkl) | ja (ab 1.15.0) | nein |
 | Rewards bei Merkl (Kampagnen für Pools und Vaults): anzeigen und abholen | ja (ab 1.59.0) | nein |
@@ -39,7 +39,7 @@ Es gibt den Bot in zwei Varianten. Beide haben denselben Kern und handeln gleich
 | [Pools und Vaults finden](anleitung/pools-und-vaults.md) | Pool-Finder und Vault-Finder: Filter, Zahlen, Warnungen |
 | [ETF & Aktien](anleitung/etf-aktien.md) | Fonds, Aktien und Edelmetalle als Token |
 | [Wallet, Konten, Bridge](anleitung/wallet.md) | Guthaben, Senden, Tauschen, mehrere Konten, Merkl, HyperCore, Sicherheit |
-| [Solana](anleitung/solana.md) | Wallet, Tauschen, Positionen auf Orca, Raydium und Meteora |
+| [Solana](anleitung/solana.md) | Wallet, Tauschen, Positionen auf Orca, Raydium, Meteora, Byreal und PancakeSwap |
 | [Bots](anleitung/bots.md) | Sparplan, Kurs-Orders, Wächter, Lern-Trader und die anderen |
 | [Verlauf, Steuer, Tagesbericht](anleitung/auswertung.md) | Tabelle der Transaktionen, Steuer-Übersicht, Benachrichtigungen |
 | [DEXe und Chains](anleitung/dexe.md) | was auf welchem DEX geht und was dort anders ist |

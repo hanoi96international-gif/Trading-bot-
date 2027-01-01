@@ -1,9 +1,9 @@
-// The app's position instructions (src/solana/clmm-plan.ts) against the real programs of Orca and Raydium (LiteSVM,
-// mainnet snapshot of four pools, two with wrapped SOL): open, fees as computed, increase, out of range, withdraw,
-// move (Orca) or reopen (Raydium), close. Amounts are checked to the unit at the pools' vaults.
+// The app's position instructions (src/solana/clmm-plan.ts) against the real programs of Orca, Raydium, Byreal and
+// PancakeSwap (LiteSVM, mainnet snapshot of their pools, some with wrapped SOL): open, fees as computed, increase, out of
+// range, withdraw, move (Orca) or reopen (the others), close. Amounts are checked to the unit at the pools' vaults.
 // Before: NODE_USE_ENV_PROXY=1 npx tsx e2e/solana-artefakte.ts
 import assert from 'node:assert/strict';
-import type { ClmmPool, ClmmPosition, TickGrowth } from '../src/solana/clmm.ts';
+import type { ClmmDex, ClmmPool, ClmmPosition, TickGrowth } from '../src/solana/clmm.ts';
 import { pendingEarnings } from '../src/solana/clmm.ts';
 import { alignTick, amountsForLiquidity, priceOfSqrt, sqrtPriceAtTick, tickArrayStart } from '../src/solana/clmm-math.ts';
 import { type PositionKeys, collectPlan, depositAmounts, increasePlan, openPlan, rangeAround, resetPlan, withdrawPlan } from '../src/solana/clmm-plan.ts';
@@ -18,16 +18,19 @@ import {
   transferSol,
 } from '../src/solana/programs.ts';
 import {
+  type RaydiumDex,
   RAYDIUM_TICKS_PER_ARRAY,
+  growthOfArray,
   parseRaydiumPool,
   parseRaydiumPosition,
   raydiumTickArrayAddress,
+  raydiumRangeAccounts,
   raydiumTickGrowth,
 } from '../src/solana/raydium-clmm.ts';
 import { type Instruction, addSignature, compileLegacyMessage, parseTransaction, signTransaction, unsignedTransaction } from '../src/solana/tx.ts';
 import { ORCA_TICKS_PER_ARRAY, orcaTickArrayAddress, orcaTickGrowth, parseOrcaPool, parseOrcaPosition } from '../src/solana/whirlpool.ts';
 import { poolSwap, swapStops } from './solana-swaps.ts';
-import { afterTransferFee, mintInfoOf } from '../src/app/solana-positions.ts';
+import { DEX_NAMES, afterTransferFee, mintInfoOf } from '../src/app/solana-positions.ts';
 import { SOLANA_PROGRAMS, SvmChain, TEST_POOLS } from './solana-svm.ts';
 
 let passed = 0;
@@ -42,20 +45,20 @@ function send(payer: SolanaKeypair, instructions: Instruction[], signers: Solana
   return chain.send(payer, instructions, signers);
 }
 
-function readPool(address: string, dex: 'orca' | 'raydium'): ClmmPool {
+function readPool(address: string, dex: ClmmDex): ClmmPool {
   const data = chain.get(address)!.data;
-  return dex === 'orca' ? parseOrcaPool(address, data) : parseRaydiumPool(address, data);
+  return dex === 'orca' ? parseOrcaPool(address, data) : parseRaydiumPool(dex, address, data);
 }
 
-function readPosition(address: string, dex: 'orca' | 'raydium'): ClmmPosition {
+function readPosition(address: string, dex: ClmmDex): ClmmPosition {
   const data = chain.get(address)!.data;
-  return dex === 'orca' ? parseOrcaPosition(address, data) : parseRaydiumPosition(address, data);
+  return dex === 'orca' ? parseOrcaPosition(address, data) : parseRaydiumPosition(dex, address, data);
 }
 
 function tickGrowth(pool: ClmmPool, tick: number): TickGrowth {
   const perArray = pool.dex === 'orca' ? ORCA_TICKS_PER_ARRAY : RAYDIUM_TICKS_PER_ARRAY;
   const start = tickArrayStart(tick, pool.tickSpacing, perArray);
-  const address = pool.dex === 'orca' ? orcaTickArrayAddress(pool.address, start) : raydiumTickArrayAddress(pool.address, start);
+  const address = pool.dex === 'orca' ? orcaTickArrayAddress(pool.address, start) : raydiumTickArrayAddress(pool.dex, pool.address, start);
   const data = chain.get(address)!.data;
   const growth = pool.dex === 'orca' ? orcaTickGrowth(data, tick, pool.tickSpacing) : raydiumTickGrowth(data, tick, pool.tickSpacing);
   assert.ok(growth, `Tick ${tick} im Tick-Array`);
@@ -71,8 +74,8 @@ function held(owner: string, mint: string, program: string): bigint {
   return mint === WSOL_MINT ? chain.get(owner)!.lamports : chain.tokenAmount(associatedTokenAddress(owner, mint, program));
 }
 
-function reviveRaydiumRewards(address: string): void {
-  chain.reviveRaydiumRewards(address);
+function reviveRaydiumRewards(address: string, dex: RaydiumDex): void {
+  chain.reviveRaydiumRewards(address, dex);
 }
 
 /** What a token keeps of a transfer (QUANTUM: 0.5 %). */
@@ -84,8 +87,9 @@ function depositFor(pool: ClmmPool, lower: number, upper: number, a: bigint, b: 
   return { ...depositAmounts(pool.dex, pool.sqrtPrice, lower, upper, ...arrives), maxA: a, maxB: b };
 }
 
-async function scenario(name: string, dex: 'orca' | 'raydium', address: string, feesIn?: 'A' | 'B'): Promise<void> {
-  if (dex === 'raydium') reviveRaydiumRewards(address);
+async function scenario(name: string, dex: ClmmDex, address: string, feesIn?: 'A' | 'B'): Promise<void> {
+  if (dex !== 'orca') reviveRaydiumRewards(address, dex);
+  if (dex === 'byreal') chain.steadyByrealFee(address);
   const owner = newSolanaKeypair();
   chain.airdrop(owner.address, 20_000_000_000n);
   let pool = readPool(address, dex);
@@ -93,7 +97,7 @@ async function scenario(name: string, dex: 'orca' | 'raydium', address: string, 
   const programB = chain.get(pool.mintB)!.owner;
   const decimalsA = pool.decimalsA ?? chain.get(pool.mintA)!.data[44];
   const decimalsB = pool.decimalsB ?? chain.get(pool.mintB)!.data[44];
-  const label = `${name} (${dex === 'orca' ? 'Orca' : 'Raydium'})`;
+  const label = `${name} (${DEX_NAMES[dex]})`;
   const vault = () => ({ a: chain.tokenAmount(pool.vaultA), b: chain.tokenAmount(pool.vaultB) });
   // budget: half a percent of what the pool holds of each token
   const budgetA = vault().a / 200n;
@@ -208,7 +212,7 @@ async function scenario(name: string, dex: 'orca' | 'raydium', address: string, 
   const out = amountsForLiquidity(pool.sqrtPrice, sqrtPriceAtTick(position.tickLower, dex), sqrtPriceAtTick(position.tickUpper, dex), position.liquidity, false);
   assert.equal(out.b, 0n, 'unter dem Bereich nur Token A');
   before = vault();
-  const close = dex === 'raydium';
+  const close = dex !== 'orca';
   send(owner, withdrawPlan(keys(), afterTransferFee(out.a, feeOf(pool.mintA)), 0n, close));
   after = vault();
   assert.equal(before.a - after.a, out.a + fees.feeA, 'abgezogen A wie berechnet (mit Gebühren)');
@@ -259,13 +263,33 @@ async function scenario(name: string, dex: 'orca' | 'raydium', address: string, 
   const farLower = tickArrayStart(pool.tickCurrent, pool.tickSpacing, dex === 'orca' ? ORCA_TICKS_PER_ARRAY : RAYDIUM_TICKS_PER_ARRAY) + 20 * pool.tickSpacing * (dex === 'orca' ? ORCA_TICKS_PER_ARRAY : RAYDIUM_TICKS_PER_ARRAY);
   const farUpper = farLower + 8 * pool.tickSpacing;
   const farStart = tickArrayStart(farLower, pool.tickSpacing, dex === 'orca' ? ORCA_TICKS_PER_ARRAY : RAYDIUM_TICKS_PER_ARRAY);
-  const farArray = dex === 'orca' ? orcaTickArrayAddress(pool.address, farStart) : raydiumTickArrayAddress(pool.address, farStart);
+  const farArray = dex === 'orca' ? orcaTickArrayAddress(pool.address, farStart) : raydiumTickArrayAddress(dex, pool.address, farStart);
   assert.equal(chain.get(farArray), undefined, 'Tick-Array fehlt noch');
   const far = depositFor(pool, farLower, farUpper, out.a / 10n, 0n);
   const mint3 = newSolanaKeypair();
+  const needed = dex === 'orca' ? [] : raydiumRangeAccounts(pool, farLower, farUpper);
+  assert.ok(needed.every((account) => chain.get(account.address) === undefined), 'noch keins der Konten des Bereichs');
   const farPlan = openPlan({ owner: owner.address, pool, programA, programB, ...far, mint: mint3.address, tickLower: farLower, tickUpper: farUpper });
   send(owner, farPlan.instructions, [mint3]);
   assert.ok(chain.get(farArray), 'Tick-Array angelegt');
+  for (const { address: made, bytes } of needed) assert.equal(chain.get(made)?.data.length, bytes, 'Konto des Bereichs so groß, wie die App seine Miete rechnet');
+  // a second range in the same array: where arrays grow, this one grows by what the app reckons
+  if (dex !== 'orca') {
+    const [lower2, upper2] = [farLower + 16 * pool.tickSpacing, farUpper + 16 * pool.tickSpacing];
+    const [array, ...range] = raydiumRangeAccounts(pool, lower2, upper2);
+    const before2 = chain.get(array!.address)!.data.length;
+    const grows = growthOfArray(chain.get(array!.address)!.data, array!.ticks ?? [], pool.tickSpacing);
+    assert.equal(grows > 0, dex === 'byreal');
+    const mint4 = newSolanaKeypair();
+    const plan4 = openPlan({ owner: owner.address, pool, programA, programB, ...depositFor(pool, lower2, upper2, out.a / 20n, 0n), mint: mint4.address, tickLower: lower2, tickUpper: upper2 });
+    send(owner, plan4.instructions, [mint4]);
+    assert.equal(chain.get(array!.address)!.data.length - before2, grows, 'Tick-Array gewachsen wie gerechnet');
+    for (const { address: made, bytes } of range) assert.equal(chain.get(made)?.data.length, bytes);
+    position = readPosition(plan4.position, dex);
+    const take = amountsForLiquidity(pool.sqrtPrice, sqrtPriceAtTick(lower2, dex), sqrtPriceAtTick(upper2, dex), position.liquidity, false);
+    send(owner, withdrawPlan({ ...keys(), position, nftAccount: associatedTokenAddress(owner.address, mint4.address, TOKEN_2022_PROGRAM) }, afterTransferFee(take.a, feeOf(pool.mintA)), 0n, true));
+    ok(`${label}: Konten des Bereichs so groß wie gerechnet (${needed.map(({ bytes }) => bytes).join(' und ')} Bytes${grows ? `, für zwei Ticks mehr ${grows}` : ''})`);
+  }
   assert.equal(readPosition(farPlan.position, dex).liquidity, far.liquidity);
   ok(`${label}: Bereich weit über dem Preis, fehlendes Tick-Array beim Anlegen erstellt`);
 
@@ -288,6 +312,6 @@ async function scenario(name: string, dex: 'orca' | 'raydium', address: string, 
   ok(`${label}: beide Positionen aufgelöst und geschlossen, Miete zurück (Preis jetzt ${price.toPrecision(5)})`);
 }
 
-const pools: Record<string, { dex: 'orca' | 'raydium'; address: string; feesIn?: 'A' | 'B' }> = TEST_POOLS;
+const pools: Record<string, { dex: ClmmDex; address: string; feesIn?: 'A' | 'B' }> = TEST_POOLS;
 for (const [name, { dex, address, feesIn }] of Object.entries(pools)) if (!process.env.ONLY || process.env.ONLY.split(',').includes(name)) await scenario(name, dex, address, feesIn);
 console.log(`${passed} Prüfungen grün`);

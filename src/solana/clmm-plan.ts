@@ -1,4 +1,4 @@
-// What the app does with a position on Orca (Whirlpool) or Raydium (CLMM), as instructions: collect, withdraw (and
+// What the app does with a position on Orca (Whirlpool), Raydium (CLMM), Byreal or PancakeSwap, as instructions: collect, withdraw (and
 // close), open a new range or move an empty Orca position to one, deposit. Wrapped SOL is wrapped before and unwrapped
 // after in the same transaction, so the wallet only ever holds SOL. Also the numbers around it: a range around the
 // price, how much to swap for it, the liquidity a budget pays for. Nothing here touches the network.
@@ -143,7 +143,7 @@ export function collectPlan(keys: PositionKeys): Instruction[] {
       ...pool.rewards.map((reward, i) => orcaCollectReward(accounts, reward, rewards[i]!.account, rewards[i]!.program)),
     ];
   } else {
-    // Raydium: taking out nothing collects fees and rewards
+    // Raydium and its kind: taking out nothing collects fees and rewards
     body = [raydiumDecreaseLiquidity(raydiumAccounts(keys), 0n, 0n, 0n, rewards.map((r) => r.account))];
   }
   return [...budget(WITHDRAW_UNITS), ...create, ...body, ...unwrap(owner, [pool.mintA, pool.mintB, ...pool.rewards.map((r) => r.mint)])];
@@ -202,7 +202,7 @@ function orcaArrays(owner: string, pool: ClmmPool, tickLower: number, tickUpper:
  */
 export function openPlan(input: DepositInput & { mint: string; tickLower: number; tickUpper: number }): { instructions: Instruction[]; position: string } {
   const { owner, pool, mint, tickLower, tickUpper } = input;
-  const position = pool.dex === 'orca' ? orcaPositionAddress(mint) : raydiumPositionAddress(mint);
+  const position = pool.dex === 'orca' ? orcaPositionAddress(mint) : raydiumPositionAddress(pool.dex, mint);
   const nftAccount = associatedTokenAddress(owner, mint, TOKEN_2022_PROGRAM);
   let body: Instruction[];
   if (pool.dex === 'orca') {

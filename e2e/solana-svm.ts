@@ -14,7 +14,8 @@ import {
   syncNative,
   transferSol,
 } from '../src/solana/programs.ts';
-import { parseRaydiumPool } from '../src/solana/raydium-clmm.ts';
+import { type RaydiumDex, parseRaydiumPool } from '../src/solana/raydium-clmm.ts';
+import type { ClmmDex } from '../src/solana/clmm.ts';
 import type { SolanaKeypair } from '../src/solana/keys.ts';
 import { type Instruction, addSignature, compileLegacyMessage, parseMessage, parseTransaction, signTransaction, unsignedTransaction } from '../src/solana/tx.ts';
 
@@ -84,7 +85,15 @@ export const TEST_POOLS = {
   spcx: { dex: 'raydium', address: 'FjuBy7jjf9DXj9d3R7cHpvcnoFW2iQxf7F7P3vqx4Jza', feesIn: 'B' },
   /** SPY/USDC, Raydium CLMM, 0.8 %: the same, and the fee rises while the price moves. */
   spyRising: { dex: 'raydium', address: 'GhUirLuWhXoHfyTGadP8R6BUJXVqQPvq6VankLmiHAKv', feesIn: 'B' },
-} as const satisfies Record<string, { dex: 'orca' | 'raydium'; address: string; feesIn?: 'A' | 'B' }>;
+  /** SPYx/USDC, Byreal, tick spacing 10: a fee of the pool's own (0.008 instead of 0.2 %), tick arrays of both kinds. */
+  spyxByreal: { dex: 'byreal', address: '27x6aSxcAm6SoazoxmmTtFg6fWMQuNmdKJmHagq1DUZy' },
+  /** SOL/USDC, Byreal, tick spacing 1: wrapped SOL, every tick array of the kind that grows, a fee that moves. */
+  solUsdcByreal: { dex: 'byreal', address: '9GTj99g9tbz9U6UYDsX6YeRTgUnkYG6GTnHv3qLa5aXq' },
+  /** SOL/USDC, PancakeSwap, tick spacing 10 (the one most traded) with a CAKE reward (ended on mainnet). */
+  solUsdcPancake: { dex: 'pancake', address: 'DJNtGuBGEQiUCWE8F981M2C3ZghZt2XLD8f2sQdZ6rsZ' },
+  /** USDT/USDC, PancakeSwap, 0.01 %. */
+  dollarsPancake: { dex: 'pancake', address: '4sC7TFsmHodm4sfFFBcKXKbL1K2V5pav52zAiokufnQy' },
+} as const satisfies Record<string, { dex: ClmmDex; address: string; feesIn?: 'A' | 'B' }>;
 
 /** Meteora DLMM pairs of their snapshot. */
 export const METEORA_TEST_PAIRS = {
@@ -265,7 +274,7 @@ export class SvmChain {
    * Raydium's rewards all ended in 2026: lets the pool's rewards run again from now for 30 days (state, open, end
    * and last update time in the pool account) and fills their vaults, so the tests see real payouts.
    */
-  reviveRaydiumRewards(address: string): void {
+  reviveRaydiumRewards(address: string, dex: RaydiumDex = 'raydium'): void {
     const account = this.get(address)!;
     const data = Uint8Array.from(account.data);
     const view = new DataView(data.buffer);
@@ -277,9 +286,20 @@ export class SvmChain {
       view.setBigUint64(at + 1, now - 1n, true);
       view.setBigUint64(at + 9, now + 30n * 86_400n, true);
       view.setBigUint64(at + 17, now, true);
-      const vault = parseRaydiumPool(address, data).rewards.find((reward) => reward.index === i)!.vault;
+      const vault = parseRaydiumPool(dex, address, data).rewards.find((reward) => reward.index === i)!.vault;
       this.setTokenAmount(vault, 10n ** 15n);
     }
+    this.set(address, { ...account, data });
+  }
+
+  /**
+   * Byreal's pools whose fee moves with the market want the prices of an oracle with every trade (`swap_v3_dyn`). The
+   * tests' own trades go without: the fee stays at the pool's own. Nothing else of the pool depends on it.
+   */
+  steadyByrealFee(address: string): void {
+    const account = this.get(address)!;
+    const data = Uint8Array.from(account.data);
+    data[1096]! &= ~(1 << 4);
     this.set(address, { ...account, data });
   }
 
@@ -412,9 +432,11 @@ export class SvmChain {
   };
 }
 
-/** The programs of the snapshot (both DEXes and the Token-2022 of mainnet). */
+/** The programs of the snapshot (the DEXes and the Token-2022 of mainnet). */
 export const SOLANA_PROGRAMS = {
   CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK: 'raydium-clmm.so',
+  REALQqNEomY6cQGZJUGwywTBD2UmDT32rZcNnfxQ5N2: 'byreal-clmm.so',
+  HpNfyc2Saw7RKkQd8nEL4khUcuPhQ7WwY1B2qjx8jxFq: 'pancake-clmm.so',
   whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: 'whirlpool.so',
   LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo: 'meteora-dlmm.so',
   [TOKEN_2022]: 'token-2022.so',

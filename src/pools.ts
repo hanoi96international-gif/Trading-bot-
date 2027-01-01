@@ -536,7 +536,15 @@ const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 /** The DEXes on Solana the app has positions for. */
-export type SolanaClmmDex = 'orca' | 'raydium' | 'meteora';
+export const SOLANA_DEX_IDS = ['orca', 'raydium', 'meteora', 'byreal', 'pancake'] as const;
+export type SolanaClmmDex = (typeof SOLANA_DEX_IDS)[number];
+export const SOLANA_DEX_NAMES: Record<SolanaClmmDex, string> = { orca: 'Orca', raydium: 'Raydium', meteora: 'Meteora', byreal: 'Byreal', pancake: 'PancakeSwap' };
+/** "Orca, Raydium, Meteora, Byreal oder PancakeSwap" */
+export const solanaDexNames = (word: 'und' | 'oder', dexes: readonly SolanaClmmDex[] = SOLANA_DEX_IDS): string => {
+  const names = dexes.map((dex) => SOLANA_DEX_NAMES[dex]);
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${word} ${names[names.length - 1]}`;
+};
+export const isSolanaDex = (dex: unknown): dex is SolanaClmmDex => (SOLANA_DEX_IDS as readonly unknown[]).includes(dex);
 
 /**
  * DefiLlama's Solana pools the app can open a position in: Orca's whirlpools ("orca-dex" lists only those),
@@ -549,6 +557,9 @@ export function solanaDex(pool: Pick<YieldPool, 'chain' | 'project'> & { poolMet
   if (slug === 'orca-dex') return 'orca';
   if (slug === 'raydium-amm' && /^concentrated\b/i.test(pool.poolMeta ?? '')) return 'raydium';
   if (slug === 'meteora-dlmm') return 'meteora';
+  // (DefiLlama lists neither's pools; these are the names the app's own entries go by)
+  if (slug === 'byreal') return 'byreal';
+  if (slug === 'pancakeswap-solana') return 'pancake';
   return undefined;
 }
 
@@ -580,6 +591,8 @@ const DEX_NAMES: Record<string, string> = {
   'orca-dex': 'Orca',
   'meteora-dlmm': 'Meteora',
   'raydium-amm': 'Raydium',
+  byreal: 'Byreal',
+  'pancakeswap-solana': 'PancakeSwap',
   'aerodrome-slipstream': dexInfo('aerodrome').name,
   'velodrome-v3': dexInfo('velodrome').name,
 };
@@ -901,11 +914,12 @@ export function finderPools(list: readonly YieldPool[]): FinderPool[] {
 
 /**
  * What the liquidity gets of the swap fee on Solana, read from the DEXes' APIs on 23.12.2026: Orca keeps 13 %, Raydium
- * 16 % (12 % protocol, 4 % fund), Meteora a tenth (31.12.2026). DefiLlama's fee APRs are the whole fee over the TVL at
+ * 16 % (12 % protocol, 4 % fund), Meteora a tenth (31.12.2026); Byreal 20 % and PancakeSwap 16 % by their pools'
+ * configs on the chain (01.01.2027). DefiLlama's fee APRs are the whole fee over the TVL at
  * the first two (volume times fee gives them exactly in the median of 200 and 523 pools); Meteora's are already without
  * its part.
  */
-export const SOLANA_LP_SHARE: Record<SolanaClmmDex, number> = { orca: 0.87, raydium: 0.84, meteora: 0.9 };
+export const SOLANA_LP_SHARE: Record<SolanaClmmDex, number> = { orca: 0.87, raydium: 0.84, meteora: 0.9, byreal: 0.8, pancake: 0.84 };
 
 /**
  * Hybra pays rHYBR, which the bot redeems for HYBR at rHYBR's conversion rate (fixedConversionRate, 80 % since the
@@ -1434,7 +1448,7 @@ export interface SolanaPoolRef {
 }
 
 /**
- * Like `betterPool` on Solana: another pool of the pair on Orca, Raydium or Meteora that paid clearly more (30-day
+ * Like `betterPool` on Solana: another pool of the pair on a DEX of the app that paid clearly more (30-day
  * mean). DefiLlama names neither address nor fee of Orca's pools: with several of the pair and no directory of pools the
  * position's own is not known, and there is nothing to compare with.
  */

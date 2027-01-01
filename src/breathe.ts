@@ -25,3 +25,23 @@ export async function breathe(): Promise<void> {
   await nextTurn();
   since = performance.now();
 }
+
+/** Does the whole of a piece of work that stops for a moment wherever it may be interrupted (a generator), in pieces. */
+export async function inPieces<T>(work: Generator<unknown, T>): Promise<T> {
+  for (;;) {
+    const step = work.next();
+    if (step.done) return step.value;
+    await breathe();
+  }
+}
+
+/** Array.map in pieces; undefined leaves one out. */
+export async function mapInPieces<T, R>(list: readonly T[], make: (each: T) => R | undefined): Promise<R[]> {
+  const made: R[] = [];
+  for (const each of list) {
+    const one = make(each);
+    if (one !== undefined) made.push(one);
+    await breathe();
+  }
+  return made;
+}

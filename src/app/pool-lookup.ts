@@ -14,7 +14,7 @@ import { KNOWN_POOL_USD, LEAST_POOL_USD, type NamedPool, fairlyPriced, listedPoo
 import { GECKO_API, V4_UNLISTED } from '../gecko-networks.ts';
 import { DEXSCREENER_API, DEXSCREENER_CHAINS, MIN_SOURCE_TVL_USD } from '../pool-sources.ts';
 import { PoolVerifier, type Refusal } from '../pool-verify.ts';
-import type { FinderPool } from '../pools.ts';
+import { type FinderPool, solanaDexNames } from '../pools.ts';
 import { RWA_SOLANA } from '../rwa.ts';
 import { isSolanaAddress } from '../solana/base.ts';
 import { listV4Keys } from '../uniswap-v4.ts';
@@ -325,7 +325,7 @@ export class PoolLookup {
     if (place.silent.length) return { added: fresh.length, note: open.length ? `${mute}: Pools von dort können hier fehlen.` : `${mute}: Suche in ein paar Minuten noch einmal.` };
     if (open.length) return { added: fresh.length };
     const reasons = [...new Set(worth.map(({ refused }) => refused!))];
-    return { added: 0, note: !worth.length ? 'Dieser Token hat bei Orca, Raydium und Meteora keinen Pool mit nennenswertem Geld.' : reasons.length === 1 ? `Keinen Pool dieses Tokens kann der Bot verwalten. ${REFUSAL_TEXT[reasons[0]!][0]}.` : 'Keinen Pool dieses Tokens kann der Bot verwalten.' };
+    return { added: 0, note: !worth.length ? `Dieser Token hat bei ${solanaDexNames('und')} keinen Pool mit nennenswertem Geld.` : reasons.length === 1 ? `Keinen Pool dieses Tokens kann der Bot verwalten. ${REFUSAL_TEXT[reasons[0]!][0]}.` : 'Keinen Pool dieses Tokens kann der Bot verwalten.' };
   }
 
   /** An address of a program the app does not know: DexScreener says whether it is a pool of another DEX. */
@@ -335,7 +335,7 @@ export class PoolLookup {
     const pair = (Array.isArray(answer.pairs) ? answer.pairs : [])[0] as { dexId?: unknown; labels?: unknown; baseToken?: { symbol?: unknown }; quoteToken?: { symbol?: unknown } } | undefined;
     if (!pair) return { added: 0, note: 'Unter dieser Adresse liegt auf Solana kein Pool und kein Token, den die App kennt.' };
     const names = [pair.baseToken, pair.quoteToken].map((token) => String(token?.symbol ?? '?').slice(0, 20)).join('/');
-    // (the three DEXes of the app have pools without a range too)
+    // (the DEXes of the app have pools without a range too)
     const reason: Refusal = Object.keys(DEX_NAMES).includes(String(pair.dexId)) ? 'keine Range' : 'anderer DEX';
     return { added: 0, note: `${names} (${venueName(pair.dexId, pair.labels)}, Solana) kann der Bot nicht verwalten. ${REFUSAL_TEXT[reason][0]}.` };
   }

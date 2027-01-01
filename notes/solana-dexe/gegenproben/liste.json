@@ -1,0 +1,42 @@
+[
+ [
+  "Byreal: ganze Gebühr statt des Teils der Positionen",
+  "fees * LP_FEE_SHARE.byreal",
+  "fees"
+ ],
+ [
+  "Byreal: Konto eines anderen Programms",
+  "clmmDexOf(account.owner) === dex ? parseClmmPool",
+  "true ? parseClmmPool"
+ ],
+ [
+  "Byreal: unlesbare Vaults zählen als leer",
+  "if (!state || a === undefined || b === undefined ||",
+  "if (!state ||"
+ ],
+ [
+  "Byreal: Vault ohne Token-Programm",
+  "vaults[at] && isTokenProgram(vaults[at]!.owner) ? parseTokenAccount",
+  "vaults[at] ? parseTokenAccount"
+ ],
+ [
+  "Byreal: eigene Zählung in der Suche nach Adresse",
+  "if (named && dex === 'byreal') named =",
+  "if (false) named ="
+ ],
+ [
+  "Byreal: alle Pools statt der des Tokens",
+  "this.byrealNamed((pool) => pool.mintA === mint || pool.mintB === mint)",
+  "this.byrealNamed(() => true)"
+ ],
+ [
+  "Byreal: leere Liste gilt als Antwort",
+  "if (!pools.length) throw new Error('Byreal: unerwartete Antwort');",
+  ""
+ ],
+ [
+  "bewegliche Gebühr mal Umsatz",
+  "if (usd === undefined && !('movingFee' in pool)) {",
+  "if (usd === undefined) {"
+ ]
+]

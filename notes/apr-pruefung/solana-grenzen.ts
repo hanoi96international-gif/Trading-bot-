@@ -5,9 +5,10 @@
 //   NODE_USE_ENV_PROXY=1 npx tsx notes/apr-pruefung/solana-grenzen.ts vergleichen <out.json>
 import { readFileSync, writeFileSync } from 'node:fs';
 import { tickArrayStart } from '../../src/solana/clmm-math.ts';
-import { parseRaydiumPool, raydiumTickArrayAddress, raydiumTickGrowth } from '../../src/solana/raydium-clmm.ts';
+import { parseClmmPool } from '../../src/solana/clmm-programs.ts';
+import { raydiumTickArrayAddress, raydiumTickGrowth } from '../../src/solana/raydium-clmm.ts';
 import { SolanaRpc } from '../../src/solana/rpc.ts';
-import { orcaTickArrayAddress, orcaTickGrowth, parseOrcaPool } from '../../src/solana/whirlpool.ts';
+import { orcaTickArrayAddress, orcaTickGrowth } from '../../src/solana/whirlpool.ts';
 import { post } from './app-liste.ts';
 
 const node = new SolanaRpc(post as never, ['https://solana-rpc.publicnode.com']);
@@ -37,9 +38,9 @@ interface Reading {
   ticks: [number, string, string][];
 }
 const read = async (dex: 'orca' | 'raydium', address: string, name: string, usd: [number, number], known?: number[]): Promise<Reading> => {
-  const parse = dex === 'orca' ? parseOrcaPool : parseRaydiumPool;
+  const parse = (at: string, data: Uint8Array) => parseClmmPool(dex, at, data);
   const width = dex === 'orca' ? 88 : 60;
-  const place = dex === 'orca' ? orcaTickArrayAddress : raydiumTickArrayAddress;
+  const place = (at: string, start: number) => (dex === 'orca' ? orcaTickArrayAddress(at, start) : raydiumTickArrayAddress(dex, at, start));
   const growth = dex === 'orca' ? orcaTickGrowth : raydiumTickGrowth;
   const first = parse(address, (await rpc.accounts([address]))[0]!.data);
   const spacing = first.tickSpacing;

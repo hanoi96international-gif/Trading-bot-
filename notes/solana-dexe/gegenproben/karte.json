@@ -1,0 +1,12 @@
+[
+ [
+  "Konto statt Tick-Array",
+  "if (dex === 'pancake') return count === 1 ? '1 Konto' : `${count} Konten`;",
+  ""
+ ],
+ [
+  "Seite des Pools bei Byreal",
+  "https://www.byreal.io/en/liquidity/${slot.pool}",
+  "https://www.byreal.io/en/liquidity"
+ ]
+]

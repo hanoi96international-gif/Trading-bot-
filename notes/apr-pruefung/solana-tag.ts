@@ -5,8 +5,9 @@
 //   NODE_USE_ENV_PROXY=1 npx tsx notes/apr-pruefung/solana-tag.ts <buch.json> [pools, 8] [orca|raydium] [address]
 import { readFileSync } from 'node:fs';
 import { SOLANA_RPCS, SolanaRpc } from '../../src/solana/rpc.ts';
-import { ORCA, orcaTickArrayAddress, orcaTickGrowth, parseOrcaPool, parseOrcaPosition } from '../../src/solana/whirlpool.ts';
-import { RAYDIUM, parseRaydiumPool, parseRaydiumPosition, raydiumTickArrayAddress, raydiumTickGrowth } from '../../src/solana/raydium-clmm.ts';
+import { clmmProgram, parseClmmPool, parseClmmPosition, ticksPerArray } from '../../src/solana/clmm-programs.ts';
+import { orcaTickArrayAddress, orcaTickGrowth } from '../../src/solana/whirlpool.ts';
+import { raydiumTickArrayAddress, raydiumTickGrowth } from '../../src/solana/raydium-clmm.ts';
 import { post } from './app-liste.ts';
 
 const [file, many = '8', only, address] = process.argv.slice(2);
@@ -36,14 +37,14 @@ const seen = new Set<string>();
 const pools = entries.filter((entry) => ['orca', 'raydium'].includes(entry.pool.solana) && (!only || entry.pool.solana === only) && (!address || entry.address === address) && (entry.pool.volumeUsd1d ?? 0) > 15_000 && entry.gauge.feesUsdYear > 1_000 && !seen.has(entry.address) && seen.add(entry.address));
 for (const entry of pools.slice(0, Number(many))) {
   const orca = entry.pool.solana === 'orca';
-  const program = orca ? ORCA : RAYDIUM;
+  const dex = orca ? 'orca' : 'raydium';
   const name = `${entry.pool.solana.padEnd(8)}${entry.pool.pair.padEnd(13)}`;
   try {
-    const parse = (data: Uint8Array) => (orca ? parseOrcaPool : parseRaydiumPool)(entry.address, data);
+    const parse = (data: Uint8Array) => parseClmmPool(dex, entry.address, data);
     const first = parse((await rpc.accounts([entry.address]))[0]!.data);
-    const span = first.tickSpacing * program.ticksPerArray;
+    const span = first.tickSpacing * ticksPerArray(dex);
     const startOf = (tick: number) => Math.floor(tick / span) * span;
-    const arrayOf = (start: number) => (orca ? orcaTickArrayAddress : raydiumTickArrayAddress)(entry.address, start);
+    const arrayOf = (start: number) => (orca ? orcaTickArrayAddress(entry.address, start) : raydiumTickArrayAddress('raydium', entry.address, start));
     // away from the price: 8 to 60 per cent, and the two ends of all prices
     const edge = 443_636;
     const starts = [...new Set([800, 1_500, 2_200, 3_000, 4_500].flatMap((far) => [first.tickCurrent - far, first.tickCurrent + far]).concat(-edge, edge).map(startOf))].filter((start) => Math.abs(first.tickCurrent - start - span / 2) > span / 2 + 400);
@@ -56,10 +57,10 @@ for (const entry of pools.slice(0, Number(many))) {
       const accounts = (await rpc.transactionAccounts(each.signature)) ?? [];
       const raw = await rpc.accounts(accounts.slice(0, 40));
       for (const [i, account] of raw.entries()) {
-        if (account?.owner !== program.programId) continue;
+        if (account?.owner !== clmmProgram(dex)) continue;
         let position;
         try {
-          position = (orca ? parseOrcaPosition : parseRaydiumPosition)(accounts[i]!, account.data);
+          position = parseClmmPosition(dex, accounts[i]!, account.data);
         } catch {
           continue;
         }

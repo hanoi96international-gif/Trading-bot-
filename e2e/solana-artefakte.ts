@@ -1,5 +1,5 @@
-// Fetches what the Solana position tests run on from mainnet: the programs of Raydium CLMM, Orca Whirlpool and
-// Token-2022 (the current ones: xStocks use extensions an older Token-2022 does not know) and a snapshot of the pools
+// Fetches what the Solana position tests run on from mainnet: the programs of Raydium CLMM, Byreal, PancakeSwap, Orca
+// Whirlpool and Token-2022 (the current ones: xStocks use extensions an older Token-2022 does not know) and a snapshot of the pools
 // the tests use (pool, config, observation or oracle, vaults, mints, bitmap extension, tick arrays around the price).
 // Written to e2e/solana-artefakte/ (gitignored). Run: NODE_USE_ENV_PROXY=1 npx tsx e2e/solana-artefakte.ts
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -85,16 +85,16 @@ async function main(): Promise<void> {
     if (!raw) throw new Error(`${name}: Pool ${address} fehlt`);
     keep(address, raw);
     const data = decodeBase64(raw.data[0]);
-    const pool = dex === 'orca' ? parseOrcaPool(address, data) : parseRaydiumPool(address, data);
+    const pool = dex === 'orca' ? parseOrcaPool(address, data) : parseRaydiumPool(dex, address, data);
     const perArray = dex === 'orca' ? ORCA_TICKS_PER_ARRAY : RAYDIUM_TICKS_PER_ARRAY;
     const step = perArray * pool.tickSpacing;
     const start = tickArrayStart(pool.tickCurrent, pool.tickSpacing, perArray);
-    const arrayAt = dex === 'orca' ? orcaTickArrayAddress : raydiumTickArrayAddress;
+    const arrayAt = dex === 'orca' ? orcaTickArrayAddress : raydiumTickArrayAddress.bind(null, dex);
     const arrays = Array.from({ length: 2 * ARRAYS_EACH_SIDE + 1 }, (_, i) => arrayAt(address, start + (i - ARRAYS_EACH_SIDE) * step));
     const extra =
       dex === 'orca'
         ? [findProgramAddress([new TextEncoder().encode('oracle'), publicKeyBytes(address)], WHIRLPOOL_PROGRAM)[0]]
-        : [pool.observation!, raydiumBitmapExtension(address)];
+        : [pool.observation!, raydiumBitmapExtension(dex, address)];
     const list = [pool.config, pool.vaultA, pool.vaultB, pool.mintA, pool.mintB, ...pool.rewards.flatMap((reward) => [reward.mint, reward.vault]), ...extra, ...arrays];
     const found = await accounts(list);
     list.forEach((entry, i) => keep(entry, found[i]));

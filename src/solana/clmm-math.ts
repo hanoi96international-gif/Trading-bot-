@@ -1,14 +1,16 @@
 // Price and liquidity math of the concentrated-liquidity programs on Solana (Orca Whirlpool, Raydium CLMM). Square
 // root prices are Q64.64 and computed exactly like the programs (tick_math.rs of each), so the amounts the app plans
 // are the ones the program takes. Amounts are in the smallest unit, growth values wrap at 2^128 like u128.
+import type { ClmmDex } from './clmm.ts';
+
 export const Q64 = 1n << 64n;
 const U128 = 1n << 128n;
 const U128_MAX = U128 - 1n;
 export const MIN_TICK = -443636;
 export const MAX_TICK = 443636;
 
-/** Which program's tick math (they differ in the last bits). */
-export type TickMath = 'orca' | 'raydium';
+/** Which program's tick math: Orca's and Raydium's differ in the last bits, those made from Raydium's count like it. */
+export type TickMath = ClmmDex;
 
 // Orca: ticks >= 0 in Q96 (then >> 32), ticks < 0 in Q64
 const ORCA_POSITIVE = [
