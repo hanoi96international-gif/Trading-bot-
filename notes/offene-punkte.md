@@ -13,7 +13,8 @@ Messungen, Zahlen und Gründe: `notes/pool-suche/README.md`, `notes/tausch/READM
 - [x] **App-Test** streng ganz durch: 293 ✔ und 235 schmale Ansichten; Bilder angesehen.
 - [x] **Java-Tests, Lint, Warnungen:** 20 Tests, 0, 0; Zertifikat stimmt.
 - [x] **Gegenproben** `alle.sh` ganz: 669 ✔, jede Änderung bemerkt ein Test; danach 8 dazu (`tausch-zweischritt`, `fonds-reihe`).
-- [x] **Release 2.3.3.** Danach nachsehen: zwei Läufe von `pool-verzeichnis.yml` auf `main` (das größere Verzeichnis erscheint erst mit dem ersten).
+- [x] **Release 2.3.3.** Der erste Lauf des neuen Verzeichnis-Programms auf `main` (01.01.2027, 05:46 UTC) brauchte 45 Minuten und fand, was der siebte Probelauf fand: 8.369 Pools auf den EVM-Chains und 2.537 auf Solana, jede Chain dabei, mit dem Code der App gelesen.
+- [ ] Beim nächsten Nachsehen: Ist auch ein geplanter Lauf danach durchgelaufen? Er baut zum ersten Mal auf dem neuen Zwischenstand auf.
 - [x] **Ketten-Tests, `e2e:solana`, `test:web`, `test:guard`, `check:privat`, `check:hyperliquid`, `check:wege`** bestanden.
 - [x] **Verzeichnis ausgewertet** (`ohne-verzeichnis.ts`, `fremde-dexe.ts`, Stichprobe aus `blanks`), siebter Lauf: 8.376 Pools auf den EVM-Chains, 2.538 auf Solana, gesichert in `notes/pool-suche/lauf7/`.
 - [x] **Fonds-Seite und Tausch an echten Daten gemessen** (`notes/aktien-etf/README.md`, `notes/tausch/README.md`).
