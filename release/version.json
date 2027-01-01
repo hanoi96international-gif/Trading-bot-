@@ -1,14 +1,15 @@
 {
-  "versionCode": 114,
-  "versionName": "2.4.0",
-  "apk": "aero-bot-2.4.0.apk",
-  "size": 3462580,
-  "sha256": "e5703c48da05ee57f4b969b7182e937f38f5438ac89be211fdf2e02085ae284c",
+  "versionCode": 115,
+  "versionName": "2.4.1",
+  "apk": "aero-bot-2.4.1.apk",
+  "size": 3463936,
+  "sha256": "d4948ec93db0a2f236c8dde4aa7e904366e12966239d4ba8a76cd436fbed669d",
   "minSdk": 26,
   "notes": [
-    "Neu: Byreal und PancakeSwap auf Solana. Ihre Pools stehen in „Finden“, und der Bot kann dort dasselbe wie bei Raydium: Anlegen, Rebalance, Compound, Abholen, Auflösen und Schutz",
-    "Tauschen: Das erste Angebot kommt auf Base und Ethereum nach etwa einer halben Sekunde statt nach 1 bis 5, auf HyperEVM in rund der halben Zeit. Die App liest die Pools schon, während du den Betrag tippst",
-    "Beim Start bleibt die App nicht mehr kurz stehen, während sie ihr Verzeichnis der Pools einliest",
-    "Solana: Pools mit einem unbekannten Token zählen höchstens das Geld, das wirklich dagegen liegt. Nachahmer mit erfundenen Millionen stehen nicht mehr oben"
+    "Antwortet der Knoten einer Chain nur scheinbar, hält der Bot deine Position nicht mehr an: Er fragt einen anderen Knoten oder wartet und macht von selbst weiter. So geschehen auf Ink am 1. Januar",
+    "Bridge: Hat Relay eine Chain abgeschaltet, steht sie jetzt mit diesem Hinweis in der Auswahl, statt ohne ein Wort zu fehlen. Die App sieht von selbst nach, wann sie wieder da ist",
+    "Bots, die über Relay tauschen oder umziehen wollen, warten, solange Relay gestört ist",
+    "Hyperliquid: Ist die Antwort auf eine Order nicht lesbar, gilt sie nicht mehr als gescheitert. Der Bot sieht im Konto nach und übernimmt, was ausgeführt wurde",
+    "Mehr Ersatz-Knoten für Ink, Polygon und Arc"
   ]
 }
