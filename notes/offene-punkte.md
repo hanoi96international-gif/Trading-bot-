@@ -1,4 +1,4 @@
-# Offene Punkte (Stand 01.01.2027, released ist 2.3.4)
+# Offene Punkte (Stand 01.01.2027, released ist 2.4.0)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
@@ -9,7 +9,11 @@ Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 - [x] Die Reihenfolge wechselt nach 0,1 s, die APR je Range steht nach 3 bis 10 statt nach 20 bis 35 Sekunden (`notes/tempo/README.md`).
 - [ ] Noch schneller ginge es mit dem Kurs aus dem Pool selbst statt der Suche über alle DEXe (Idee dort, nicht gebaut).
 
-**Byreal und PancakeSwap auf Solana in die App** (in Arbeit, noch nicht auf `main`).
+**Byreal und PancakeSwap auf Solana in die App** (2.4.0, Aufbau und Fallen in `notes/entwickler.md`, „Neu in 2.4.0“):
+- [x] Anlegen, Rebalance, Compound, Auflösen an den echten Programmen (`e2e/solana-clmm-test.ts`).
+- [x] An den echten Diensten ausprobiert, und dabei war das meiste falsch: PancakeSwap antwortet auf 1.000 Pools mit einem Fehler (höchstens 100), nennt den Preis andersherum als Raydium und legt die Liste woanders hin; Byreals Server weist ganze Länder ab. Jetzt kommen Byreals Pools aus der Chain.
+- [x] 59 Pools von Byreal und 38 von PancakeSwap kämen heute ins Verzeichnis; die Nachahmer oben in PancakeSwaps Liste nicht.
+- [ ] Die Adresse, unter der Byreal einen einzelnen Pool zeigt, ist nicht belegt (die Seite weist die Cloud ab): Der Link führt auf die Startseite.
 
 **Aufträge vom 30.12.2026, released mit 2.3.3** (01.01.2027, versionCode 112, Branch `claude/nifty-lovelace-vqaopp`).
 Messungen, Zahlen und Gründe: `notes/pool-suche/README.md`, `notes/tausch/README.md`, `notes/aktien-etf/README.md`, `notes/herausgeber/README.md`; Aufbau: `notes/entwickler.md`, „Neu in 2.3.3“.
@@ -44,7 +48,6 @@ Dabei gefunden und behoben:
 51. **Die weite Suche brachte Müll mit:** Ein zweiter Lauf hätte USDA („500 Mio. $“ gegen 4 USDC), pmUSD (0,31 $), Basis Cash (0,0008 $) und den Rubel-Coin A7A5 als 1 $ aufgenommen. Jetzt zählt nur Geld auf beiden Seiten des Pools, ein neuer Dollar muss 0,90 bis 1,10 $ kosten, und Rubel-Coins sind draußen, auch wA7A5, das schon in der Liste stand.
 52. **Ein kaputter Dollar als „Index“:** Neutrinos USDN (0,015 $) heißt bei CoinGecko jetzt „Index Token“ und stand nach dem neuen Katalog bei den Bots zur Wahl. Was seinen Dollar verloren hat, bieten sie nicht mehr an.
 
-**Nach 2.3.3:** Byreal und PancakeSwap auf Solana (unten, C2).
 
 **In dieser Session erledigt (31.12.2026 mittags):** die neun fehlenden Tests zu den Gegenproben; Bridge und Anlegen zeigen Beträge in der gewählten Währung; schweigt DexScreener bei einem Teil der Token oder eine Börse auf Solana, fällt nicht mehr alles andere mit aus; Fonds-Seite mit Kursen von DexScreener und Jupiter statt GeckoTerminal, das Geld aus dem eigenen Verzeichnis; fünfter Probelauf;
 Pools ohne Namen und die Liste des alten Velodrome auf Ink und Unichain; Anleitung zu Fonds, Steuer (Dollar-Coins) und Tausch.
@@ -68,7 +71,7 @@ Er kann sie auf der Seite „Branches“ des Repos selbst löschen. Dort fehlt d
 *C2. Solana*
 - [x] Alle Pools von Orca, Raydium und Meteora mit ihren eigenen Zahlen: 2.689 statt 533. Suche nach einer eingefügten Solana-Adresse. Leere Einträge von DefiLlama fallen weg.
 - [x] Die alten Pools, die fehlen (noch 8): alle Splash-Pools von Orca, bei denen sich kein Bereich wählen lässt; das Verzeichnis nennt sie mit diesem Grund. tGBP/USDC ist der echte (DefiLlama nennt genau diesen Vertrag im Programm von tGBP). Raydium-Pools mit Gebühr nur in einem Token (239 der 807 im Verzeichnis, 16,6 Mio. $) und mit steigender Gebühr (241): Die App rechnet und zieht sie genau ein, seit dem 31.12.2026 zwei davon in `e2e:solana` (SPCX/USDC, SPY/USDC).
-- [ ] **Byreal und PancakeSwap auf Solana** kann die App nicht: 6,7 und 5,1 Mio. $ (bei Orca, Raydium und Meteora liegen 1.009 Mio. $), Handel 12 und 6 Mio. $ am Tag (31.12.2026). Beide Programme stammen von Raydiums CLMM ab. Nach dem Release 2.3.3.
+- [x] **Byreal und PancakeSwap auf Solana** (2.4.0, oben unter 0).
 
 *C3. Fremdwährungen*
 - [x] 289 Verträge in 26 Währungen an der Adresse erkannt, mit Wechselkurs; Gruppe „Stables“ mit Auswahl der Währung.

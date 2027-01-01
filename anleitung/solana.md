@@ -75,7 +75,9 @@ Browser ablehnt); Namen, Preise und Logos kommen von Jupiter. Die Web-App für d
 
 **Neu in 2.4.0: Byreal und PancakeSwap auf Solana.** Beide haben Pools wie Raydium CLMM, und der Bot kann dort dasselbe: Anlegen, Rebalance, Compound, Abholen, Auflösen, Schutz. Ihre Pools stehen im Pool-Finder, ihre Kacheln auf der Seite „DEXe“.
 - **Byreal** ist der DEX von Bybit, dort handeln auch xStocks (SPYx, CRCLx) und wXRP. Der Pool behält ein Fünftel der Gebühren, die angezeigte APR ist schon ohne diesen Teil.
-  Bei manchen Pools (SOL/USDC) bewegt sich die Gebühr mit dem Markt. Was sie gerade einbringt, sagt nur Byreal selbst; antwortet es nicht, zeigt die App keine APR, statt eine zu erfinden.
+  Bei vier Pools (USDC/USDT, SOL/USDC, USD1/USDC) bewegt sich die Gebühr mit dem Markt. Dort zeigt die App, was Händler im Schnitt wirklich bezahlt haben; die Zahl ändert sich deshalb mit der Zeit ein wenig.
+  In der Web-App für das iPhone findet die Suche bei Byreal und PancakeSwap nur die Pools, die im Verzeichnis der App stehen (ohne die ganz kleinen).
+  Die Seite von Byreal öffnet sich nicht in jedem Land. Die App braucht sie nicht: Sie liest die Pools direkt aus der Chain.
   **Extra-Rewards vergibt Byreal nur über die eigene Seite:** Die App kann sie nicht abholen und zählt sie deshalb nicht mit. Hast du eine Position mit solchen Rewards, hole sie dort ab, bevor der Bot sie neu aufstellt.
 - **PancakeSwap** führt für jede Range ein eigenes Konto. Wer eine Range als Erster benutzt, bezahlt dessen Miete (rund 0,0025 SOL), dazu fehlende Tick-Arrays. Das kommt nicht zurück und steht wie immer vor dem Anlegen groß da. Ein Rebalance in eine neue Range kostet das wieder.
 

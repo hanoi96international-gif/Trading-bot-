@@ -5851,6 +5851,19 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
   solana.addMint(ORCA_NFT, 0, TOKEN_2022_PROGRAM);
   solana.setTokens(SOL_PAIR.address, ORCA_NFT, 1n, TOKEN_2022_PROGRAM);
 
+  // Byreal's pool of SPYx with its vaults (30 SPYx and 20,000 USDC): a node that names none of its pools counts as silent
+  {
+    const { spyxPool, spyxConfig } = byrealSpyx;
+    for (const { address, owner, lamports, data } of [spyxPool, spyxConfig]) solana.setAccount(address, { lamports: BigInt(lamports), owner, data: decodeBase64(data) });
+    const pool = parseClmmPool('byreal', spyxPool.address, decodeBase64(spyxPool.data));
+    for (const [vault, mint, amount] of [[pool.vaultA, pool.mintA, 30n * 10n ** 8n], [pool.vaultB, pool.mintB, 20_000n * 10n ** 6n]] as const) {
+      const data = new Uint8Array(165);
+      data.set(publicKeyBytes(mint), 0);
+      data.set(u64Bytes(amount), 64);
+      data[108] = 1;
+      solana.setAccount(vault, { lamports: 2_039_280n, owner: TOKEN_PROGRAM, data });
+    }
+  }
   // what DexScreener knows of Orca's pool: 100 $ in its last hour (the dialog reads the pool, the finder shows it later)
   const orcaTrading = { pairAddress: accountFixture('solana-orca-pool').address, priceUsd: '150', volume: { h24: 90_000, h6: 20_000, h1: 100 }, liquidity: { usd: 160_000 } };
   solanaPairs = [orcaTrading];
@@ -6489,19 +6502,6 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
         screener: { cpmm: { pairs: { pairAddress: string }[] } };
       };
       for (const [address, entry] of Object.entries(place.accounts)) solana.setAccount(address, { lamports: BigInt(entry.lamports), owner: entry.owner, data: decodeBase64(entry.data) });
-      // Byreal's pool with its vaults: 30 SPYx and 20,000 USDC
-      {
-        const { spyxPool, spyxConfig } = byrealSpyx;
-        for (const { address, owner, lamports, data } of [spyxPool, spyxConfig]) solana.setAccount(address, { lamports: BigInt(lamports), owner, data: decodeBase64(data) });
-        const pool = parseClmmPool('byreal', spyxPool.address, decodeBase64(spyxPool.data));
-        for (const [vault, mint, amount] of [[pool.vaultA, pool.mintA, 30n * 10n ** 8n], [pool.vaultB, pool.mintB, 20_000n * 10n ** 6n]] as const) {
-          const data = new Uint8Array(165);
-          data.set(publicKeyBytes(mint), 0);
-          data.set(u64Bytes(amount), 64);
-          data[108] = 1;
-          solana.setAccount(vault, { lamports: 2_039_280n, owner: TOKEN_PROGRAM, data });
-        }
-      }
       const said = async () => ((await line.count()) === 1 ? (await line.innerText()).replace(/[\u00a0\u202f]/g, ' ') : '');
       const orcaPool = place.one.orca.data.address;
       await finder.getByLabel('Pools suchen').fill(`${orcaPool} `);
@@ -6519,13 +6519,13 @@ await (await (d.usdc.connect(d.deployer) as Contract).mint(bot.address, usdc('33
       await finder.getByLabel('Pools suchen').fill(spyx);
       await until('Pools von SPYx bei den Börsen', async () => /^\d+ weitere Pools bei Orca, Raydium, Meteora, Byreal und PancakeSwap gefunden\.$/.test(await said()), 40);
       const venues = (await rows.locator('.pool-venue').allInnerTexts()).join(' | ');
-      assert.ok(['Orca', 'Raydium', 'Meteora', 'Byreal'].every((dex) => venues.includes(dex)), venues);
+      assert.ok(['Orca', 'Raydium', 'Meteora', 'Byreal', 'PancakeSwap'].every((dex) => venues.includes(dex)), venues);
       await shot('13t3-token-adresse-solana');
       await finder.getByLabel('Pools suchen').fill(place.screener.cpmm.pairs[0]!.pairAddress);
       await until('Pool ohne Range auf Solana erklärt', async () => /^Memestonk\/SPYx \(Raydium CPMM, Solana\) kann der Bot nicht verwalten\. Jede Position gilt dort für alle Preise/.test(await said()), 40);
       await finder.getByLabel('Pools suchen').fill(encodeBase58(new Uint8Array(32).fill(7)));
       await until('leere Adresse auf Solana erklärt', async () => (await said()) === 'Unter dieser Adresse gibt es auf Solana weder einen Pool noch einen Token.', 40);
-      ok('Pool-Finder: eingefügte Adressen von Solana: ein Pool von Orca kommt in die Liste und geht als der gesuchte auf, ein Token bringt seine Pools bei Orca, Raydium, Meteora und Byreal, ein Pool ohne Range und eine leere Adresse sind erklärt');
+      ok('Pool-Finder: eingefügte Adressen von Solana: ein Pool von Orca kommt in die Liste und geht als der gesuchte auf, ein Token bringt seine Pools bei Orca, Raydium, Meteora, Byreal und PancakeSwap, ein Pool ohne Range und eine leere Adresse sind erklärt');
     }
     // from the tab with the funds: all pools of one of them, on all chains, until the choice is taken away
     await finder.getByLabel('Pools suchen').fill('');

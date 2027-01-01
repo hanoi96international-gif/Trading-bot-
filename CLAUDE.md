@@ -29,12 +29,12 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (01.01.2027, released ist 2.3.4)
+## Stand und offene Punkte (01.01.2027, released ist 2.4.0)
 
-### Übergabe (01.01.2027, einundsechzigster Stand): hier anfangen
+### Übergabe (01.01.2027, zweiundsechzigster Stand): hier anfangen
 
 **Zuerst nach neueren Branches sehen** (`git fetch origin; git for-each-ref --sort=-committerdate refs/remotes | head`): Eine neue Session beginnt bei `main`, die neueste Übergabe liegt oft auf einem Branch. Am 31.12.2026 übersah ich das und merkte es erst vor dem Release; der Nutzer fand es zu Recht „ärgerlich“.
-**Stand:** Auf `main` ist 2.3.4 (versionCode 113): 2.3.3 mit den vier Aufträgen vom 30.12.2026 und der Prüfung jedes Tauschs der Bots, dazu das Tempo von „Finden“. Was offen ist, steht in `notes/offene-punkte.md`.
+**Stand:** Auf `main` ist 2.4.0 (versionCode 114): Byreal und PancakeSwap auf Solana, schnelleres erstes Tausch-Angebot; davor 2.3.4 (Tempo von „Finden“) und 2.3.3 (die vier Aufträge vom 30.12.2026). Was offen ist, steht in `notes/offene-punkte.md`.
 Auftrag des Nutzers (01.01.2027): „Weiter mit Übergabe vom 01.01.27 / Alles offenen abschließend fixen und dann released“, erledigt. „Alles was nicht übernommen wird löschen“ (fünf alte Branches, siehe „Releases und Branches“): aus der Cloud abgelehnt.
 - **Aus der letzten Runde (01.01.2027):** Ein Häkchen einer Probe an einer Kopie hieß bei einigen neuen DEXen nur „nichts angelegt, also nichts gescheitert“. Jede Probe muss sagen, was sie getan hat; `fork:anlegen` scheitert jetzt, wenn ein genannter DEX keine Position bekam.
   Proben müssen nah am Markt bleiben: Über 2 % daneben wartet der Bot zu Recht, das sieht dann aus wie ein Hänger. In dünnen Pools den Kurs in kleinen Schritten schieben und hin und zurück gleich viel tauschen.
@@ -51,7 +51,7 @@ Auftrag des Nutzers (01.01.2027): „Weiter mit Übergabe vom 01.01.27 / Alles o
   Und was über das Schließen der App hinweg gelten soll, gehört in den Speicher, nicht in eine Variable: iOS startet die Web-App bei jedem Öffnen neu. Was je Gerät verschieden bleibt (Gewinn seit Beginn, Bots, Verlauf, Favoriten, Einstellungen), ist dem Nutzer am 31.12.2026 gesagt; ob er dafür einen eigenen Abgleich will, hat er noch nicht beantwortet.
 - **B Tauschen:** alle Wege wählbar, jeder vorher an der Chain geprobt; ganz gegengelesen. Ein Angebot brauchte 5 s, weil das Handy höchstens vier Anfragen zugleich schickt und die App 240 stellte. **Bei allem, was die App liest, die Zahl der Anfragen zählen, nicht nur die Dauer am Rechner** (`notes/tausch/README.md`, „Das Tempo eines Angebots“).
 - **C und D Pools und Token** („Wirklich alles !“, „Wir verlassen uns zu sehr auf coingecko“): Das Verzeichnis-Programm liest jeden Pool aus den Verträgen der DEXe (sechster Probelauf 8.449 statt 4.182), Solana aus den Listen von Orca, Raydium und Meteora (2.541 statt 533), neue Fonds-Token aus den Verträgen der Herausgeber. Die Fonds-Seite nimmt Kurse von DexScreener und Jupiter, das Geld aus dem Verzeichnis; GeckoTerminal nur noch für X Layer.
-  **Es läuft noch nicht auf `main`**, erst zusammen mit der App 2.3.3. Regeln, Zahlen, alle Fallen: `notes/pool-suche/README.md`, letzter Abschnitt.
+  Regeln, Zahlen, alle Fallen: `notes/pool-suche/README.md`, letzter Abschnitt.
 - **Was wie ein Dollar heißt, ist keiner,** bis eine Adresse es beweist: FRAX auf Ethereum (wirklich 0,24 $) galt überall als 1 $, auch in den Bots und der Steuer. Was ein Dollar ist, fragt nur `isDollarAt` (`fund-tokens.ts`), welche Währung ein Coin hat, nur `currencyAt` (`currencies.ts`), beides nach der Adresse, nie nach dem Symbol.
   `src/currency-data.ts` ist erzeugt (`scripts/offene-listen.ts`), Nachweise von Hand in `scripts/waehrungen-hand.ts`. Keine Rubel-Coins (Sanktionen).
 - **Ein Preis ist so viel wert wie das Geld auf der kleineren Seite des Pools** (`provenUsd`, `screener.ts`): Ein großer Pool, in dem fast nur ein Token liegt, nannte WYFI 7,41 statt 46,88 $. Kurse aus DexScreener nur über `screener.ts` holen.
@@ -103,7 +103,7 @@ Zeilen der Steuertabelle, Zahl der Bots). Vor jeder Vermutung messen: Drei Fehls
 **Nicht fragen:** nach dem Relay-Schlüssel für die Cloud-Umgebung (der Nutzer hat das Formular abgelehnt).
 **Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).
 
-**Release-Weg, der sich bewährt hat (1.57.0 bis 2.3.3):** Code committen, `git worktree add --detach <ordner> <commit>`,
+**Release-Weg, der sich bewährt hat (1.57.0 bis 2.4.0):** Code committen, `git worktree add --detach <ordner> <commit>`,
 dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `metadex-slipstream-public`,
 `pancake-artefakte`, `pancake-v3-contracts`, `uniswap-v4-artefakte`, `solana-artefakte`, `algebra-artefakte`), `android/local.properties` und
 `android/keystore.properties` als Kopie. Dann `npm run build:web`, `test:app` (eigener `E2E_PORT`, knapp 12 min),
@@ -111,6 +111,7 @@ dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `meta
 die Symlinks), Vorfahren-Prüfung, Push auf Branch und `main`. Während ein App-Test läuft, in dessen Ordner kein
 `build:web`, auch nicht über Gradle (das baut die Seite selbst neu). Ketten-Tests und App-Test laufen gut nebeneinander.
 
+**Umgebung der letzten Session (01.01.2027 mittags):** `env_01PqbSQQu9g4NWyDkwmrhwnh`; zu den freien Hosts unten kamen mit dem Einverständnis des Nutzers `sol-explorer.pancakeswap.com`, `pancakeswap.finance`, `pancake.xyz` und `api.mainnet-beta.solana.com`. `api.byreal.io` und `www.byreal.io` sind auch frei, weisen die Cloud aber selbst ab.
 **Umgebung (01.01.2027, mit `get_environment` nachgesehen):** Jede Session kann in einer anderen laufen, auch am selben Tag: am Anfang nachsehen, statt dieser Liste zu glauben. Diese hier war `env_013qUU7gmuiNfVY6Vp3pkHne`, „Trading-bot-“, mit dem Repo verknüpft. **Dort gesperrt** sind api.jup.ag, api.gopluslabs.io, api.paraswap.io (Velora), `dlmm.datapi.meteora.ag`, `token-icons.llamao.fi`, `sourcify.dev`,
 die privaten Knoten (rpc.mevblocker.io, rpc.flashbots.net, rpc.48.club, bscrpc.pancakeswap.finance), api.routescan.io, ipfs.filebase.io, arweave.net und die eigene Web-App. Die folgende Liste galt für die der anderen Session:
 **Umgebung (31.12.2026, 16 Uhr UTC, mit `get_environment` nachgesehen):** Es gibt `env_01PqbSQQu9g4NWyDkwmrhwnh`, „Trading-bot-“, persönlich, mit dem Repo verknüpft (die andere, `env_017U…`, ist weg), und die leere „Default“. Umgebungen kamen und gingen am selben Tag: am Anfang nachsehen, welche es ist, statt dieser Liste zu glauben.
@@ -118,6 +119,17 @@ Das Setup-Skript legt die Werkzeuge nach `/opt/conan-tools`, dazu `npm ci`, `and
 **Frei:** DexScreener, GeckoTerminal, CoinGecko, Orca, Raydium, Meteora (`dlmm.datapi.meteora.ag`; `dlmm-api` gibt es nicht mehr, 404), Jupiter (`api.jup.ag`: ohne Schlüssel 5 Anfragen je 10 Sekunden, `lite-api.jup.ag`), GoPlus, KyberSwap, Velora, Merkl, DefiLlama (`yields.llama.fi`, `api.llama.fi`), Relay, Hyperliquid, `app.rwa.xyz`, `sourcify.dev`, die Knoten aller 14 Chains und von Solana, die privaten (`rpc.mevblocker.io`, `rpc.flashbots.net`, `rpc.48.club`, `bscrpc.pancakeswap.finance`), die Logos (`icons.llamao.fi`, `token-icons.llamao.fi`, CoinGecko) und die eigene Web-App.
 **Gesperrt:** `api.routescan.io`, `ipfs.filebase.io`, `arweave.net` (Bilder der NFTs), `xstocks.com`, `drpc.org` außer Base und Ethereum, `polygon-rpc.com`. Freigeben mit `update_environment` (der Nutzer bestätigt). `defillama.com` weist Skripte ab (403): nicht umgehen.
 Node-`fetch` braucht `NODE_USE_ENV_PROXY=1`, gegen anvil und in `e2e:solana` dazu `NO_PROXY=127.0.0.1,localhost`. Der **Keystore** liegt nirgends in der Cloud: Für ein Release braucht jede Session ihn wieder vom Nutzer.
+
+### 2.4.0 (released 01.01.2027, Branch `claude/nifty-lovelace-vqaopp`, versionCode 114): Byreal und PancakeSwap auf Solana, erstes Angebot in einer halben Sekunde
+
+Aufbau in `notes/entwickler.md` („Neu in 2.4.0“), Messungen in `notes/tausch/README.md` und `notes/tempo/README.md`. Was nicht im Code steht:
+- **Antworten abschreiben, nicht ausdenken, zum zweiten Mal:** Alle Tests zu den beiden DEXen bestanden, gegen Antworten, die ich nach ihrem Code erfunden hatte. Am echten Dienst stimmte fast nichts: höchstens 100 Pools je Seite, die Liste an anderer Stelle, der Preis andersherum. Einen neuen Dienst erst freigeben lassen (`update_environment`), dann bauen.
+- **Ein Dienst kann ganze Länder abweisen** (Byreal: 403 aus den USA, auch für die GitHub Action). Dann nicht umgehen, sondern die Chain fragen: `getProgramAccounts` gab alle 137 Pools in 0,3 Sekunden, mit mehr Wahrheit als die Liste (die gemessene Gebühr).
+- **Eine Zahl, die wandert, ist kein Kennzeichen:** Die App erkannte einen Pool an der genau gleichen Gebühr wieder. Bei einer beweglichen Gebühr hätte sie ihn am nächsten Tag nicht mehr gefunden. Gefunden beim Nachlesen aller Stellen, die das Feld vergleichen, kein Test hatte es gezeigt.
+- **Oben in einer Liste nach Geld stehen bei PancakeSwap auf Solana die Nachahmer** (16 der 20 größten Pools, „ՍЅᎠТ“ mit fremden Buchstaben). Jede neue Quelle einmal nach jeder Spalte sortieren und oben nachsehen.
+- **Jeden neuen Dienst auch als Webseite fragen** (`curl -H "Origin: …"`, Antwort ohne `access-control-allow-origin` heißt: in der Web-App stumm). PancakeSwap lässt keine zu; gefunden erst kurz vor dem Release.
+- **Was die Chain antwortet, hängt vom Knoten ab:** „invalid block height“ hieß auf HyperEVM nur, dass der eine Knoten seinen neuesten Block selbst nicht kennt (`troubleOf`).
+- PRUEFUNG
 
 ### 2.3.4 (released 01.01.2027, Branch `claude/nifty-lovelace-vqaopp`, versionCode 113): „Finden“ reagiert sofort, APR je Range in Sekunden
 
@@ -425,6 +437,7 @@ Release:
 - **Anfragen am Handy (ab 2.3.4):** vier je Host, 24 insgesamt (`Lanes.java`). Was „am Handy“ gemessen wird, braucht diese Bahnen und einen gebremsten Prozessor.
 
 - **Was ein Dollar ist (ab 2.3.3):** nur `isDollarAt` und `listedDollar`, nach der Adresse; der Name zählt nur auf einer Test-Chain. Neue Vergleiche mit „USDC“ oder `isStableSymbol` sind fast immer ein Fehler. Soll ein Test-Token als Dollar gelten, braucht der Test `wrappedGas` oder eine Adresse aus der Liste.
+- **DEXe auf Solana (ab 2.4.0):** Namen und Listen aus `pools.ts` (`SOLANA_DEX_IDS`, `SOLANA_DEX_NAMES`), Programm und Konten über `clmm-programs.ts`; nirgends „orca oder sonst raydium“ schreiben. Byreals Pools kommen aus der Chain, nie von seinem Server.
 - **Kurse fremder Dienste (ab 2.3.3):** nur über `screener.ts` (`provenUsd`, `isUnpriced`, `priceUnknown`), nie `priceUsd` direkt lesen.
 - **Kursfragen an Quoter (ab 2.3.3):** laufen gebündelt (`quoters.ts`, höchstens 10 je Aufruf); V4-Pools mit Hook einzeln. Die Quoter kommen von selbst aus `dexes.ts`; einer, dessen Antwort vom Absender abhängt, muss dort (`isQuote`) heraus.
 - **Ein DEX mit mehreren Verträgen (ab 2.3.3):** Listen für den Nutzer über `SHOWN_DEX_IDS`/`shownDex`, Abfragen an Verträge über `DEX_IDS`.

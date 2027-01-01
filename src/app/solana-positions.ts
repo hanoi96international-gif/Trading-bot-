@@ -103,7 +103,7 @@ import {
   transactionId,
   unsignedTransaction,
 } from '../solana/tx.ts';
-import { RAYDIUM_POOL_BYTES, parseRaydiumFeeRate, type RaydiumPoolAction, raydiumAllows, raydiumDexOf } from '../solana/raydium-clmm.ts';
+import { RAYDIUM_POOL_BYTES, type RaydiumDex, parseRaydiumFeeRate, type RaydiumPoolAction, raydiumAllows, raydiumDexOf } from '../solana/raydium-clmm.ts';
 import {
   CLMM_DEXES,
   clmmDexOf,
@@ -1044,9 +1044,14 @@ export async function chainOffers(pools: readonly ClmmPool[], read: ReadAccounts
  * directory is made), and DexScreener does not know it: so which pools there are says the chain itself.
  */
 export function byrealPoolsIn(accounts: readonly { address: string; data: Uint8Array }[]): ClmmPool[] {
+  return poolsIn('byreal', accounts);
+}
+
+/** Those of these accounts that are pools of the DEX. */
+function poolsIn(dex: RaydiumDex, accounts: readonly { address: string; data: Uint8Array }[]): ClmmPool[] {
   return accounts.flatMap(({ address, data }) => {
     try {
-      return [parseClmmPool('byreal', address, data)];
+      return [parseClmmPool(dex, address, data)];
     } catch {
       return [];
     }
@@ -2555,7 +2560,7 @@ export class SolanaPositions {
       ['meteora', this.meteoraNamed([`token_x=${mint}`, `token_y=${mint}`])],
       ['byreal', this.byrealNamed((pool) => pool.mintA === mint || pool.mintB === mint)],
       // (all it gives at once: half of its largest pools are of coins their makers named after a dollar)
-      ['pancake', get(raydiumMintUrl('pancake', [mint], PANCAKE_PAGE)).then(parseRaydiumPools)],
+      ['pancake', this.pancakeNamed([mint], PANCAKE_PAGE)],
     ];
     const answers = await Promise.allSettled(asked.map(([, pools]) => pools));
     const silent = asked.flatMap(([dex], at) => (answers[at]!.status === 'rejected' ? [dex] : []));
@@ -2585,11 +2590,27 @@ export class SolanaPositions {
     try {
       return byrealPoolsIn(await rpc.programAccounts(clmmProgram('byreal'), RAYDIUM_POOL_BYTES));
     } catch (error) {
-      // (no node tells a browser all accounts of a program: the web app takes the pools of the directory)
-      const listed = (this.hooks.listed?.('byreal') ?? []).map(({ address }) => address);
-      if (!listed.length) throw error;
-      const accounts = await rpc.accounts(listed);
-      return byrealPoolsIn(listed.flatMap((address, at) => (accounts[at] ? [{ address, data: accounts[at]!.data }] : [])));
+      // (no node tells a browser all accounts of a program)
+      return this.listedPools('byreal', error);
+    }
+  }
+
+  /** The pools of the directory as they stand on the chain, where their DEX does not say them: in the web app always. */
+  private async listedPools(dex: RaydiumDex, reason: unknown, fits: (pool: SolanaDirectoryPool) => boolean = () => true): Promise<ClmmPool[]> {
+    const listed = this.hooks.listed?.(dex) ?? [];
+    if (!listed.length) throw reason;
+    const wanted = listed.filter(fits).map(({ address }) => address);
+    const accounts = wanted.length ? await this.reader().rpc.accounts(wanted) : [];
+    return poolsIn(dex, wanted.flatMap((address, at) => (accounts[at] ? [{ address, data: accounts[at]!.data }] : [])));
+  }
+
+  /** PancakeSwap's pools with all of these tokens: its own server says them (it lets no other website ask, so not in the web app). */
+  private async pancakeNamed(mints: readonly string[], size: number): Promise<SolanaPoolOffer[]> {
+    try {
+      return parseRaydiumPools(await this.apiGet()(raydiumMintUrl('pancake', mints, size)));
+    } catch (error) {
+      const pools = await this.listedPools('pancake', error, ({ tokens }) => mints.every((mint) => tokens.includes(mint)));
+      return this.counted(await chainOffers(pools, (addresses) => this.reader().rpc.accounts(addresses)));
     }
   }
 
@@ -2601,16 +2622,19 @@ export class SolanaPositions {
 
   /** What a DEX itself says of one pool, as a list of one; undefined where it does not know it. */
   private async namedAt(dex: SolanaDex, address: string): Promise<[SolanaPoolOffer] | undefined> {
-    if (dex === 'byreal') {
+    const onChain = async (from: RaydiumDex): Promise<[SolanaPoolOffer] | undefined> => {
       const { rpc } = this.reader();
-      const [pool] = await chainOffers([await this.readClmmPool(rpc, dex, address)], (addresses) => rpc.accounts(addresses));
+      const [pool] = await chainOffers([await this.readClmmPool(rpc, from, address)], (addresses) => rpc.accounts(addresses));
       return pool && [pool];
-    }
+    };
+    if (dex === 'byreal') return onChain(dex);
     let answer: unknown;
     try {
       answer = await this.apiGet()(POOL_URL[dex](address));
     } catch (error) {
       if (/^HTTP 404$/.test((error as Error).message)) return undefined;
+      // (no answer in the web app, where its server lets nobody ask)
+      if (dex === 'pancake') return onChain(dex);
       throw error;
     }
     // (each writes one pool as it writes those of its list)
@@ -2623,24 +2647,24 @@ export class SolanaPositions {
    * The pools with what lies in them at the market's prices. The DEXes' own count misses the factor of a scaled token at
    * Orca and Raydium (NFLXx: a tenth of its worth), stays at old prices where nobody trades, and takes a coin of
    * somebody's own for whatever its pool says: of one nobody vouches for counts at most as much as lies against it. Their
-   * count stays where a price or an amount is missing. What was traded in Byreal's comes along (`tradeOf`).
+   * count stays where a price or an amount is missing. What was traded in a pool only the chain said comes along (`tradeOf`).
    */
   private async counted(pools: SolanaPoolOffer[]): Promise<SolanaPoolOffer[]> {
     return Promise.all(
       (await this.atMarket(pools)).map(async (pool) => {
-        if (pool.dex !== 'byreal' || pool.volumeUsd1d !== undefined || pool.tvlUsd < MIN_OFFER_USD) return pool;
+        if ((pool.dex !== 'byreal' && pool.dex !== 'pancake') || pool.volumeUsd1d !== undefined || pool.tvlUsd < MIN_OFFER_USD) return pool;
         const trade = await this.tradeOf(pool);
         return { ...pool, ...trade, ...(trade.feesUsd1d !== undefined ? { apr: (trade.feesUsd1d / pool.tvlUsd) * 36_500 } : {}) };
       }),
     );
   }
 
-  /** What was traded in a pool of Byreal on the last day: the directory says it, or GeckoTerminal. */
-  private async tradeOf({ address, feeRate }: SolanaPoolOffer): Promise<Pick<SolanaPoolOffer, 'volumeUsd1d' | 'feesUsd1d' | 'weekUsd'>> {
-    const listed = this.hooks.listed?.('byreal').find((pool) => pool.address === address);
+  /** What was traded on the last day in a pool read from the chain: the directory says it, or GeckoTerminal. */
+  private async tradeOf({ dex, address, feeRate }: SolanaPoolOffer): Promise<Pick<SolanaPoolOffer, 'volumeUsd1d' | 'feesUsd1d' | 'weekUsd'>> {
+    const listed = this.hooks.listed?.(dex).find((pool) => pool.address === address);
     const volumeUsd1d = listed?.volumeUsd1d ?? (await this.gecko.of(LIVE_SOLANA, address))?.volumeUsd1d;
     if (volumeUsd1d === undefined) return {};
-    return { volumeUsd1d, feesUsd1d: (volumeUsd1d * feeRate * LP_FEE_SHARE.byreal) / 1_000_000, ...(listed?.weekUsd !== undefined ? { weekUsd: listed.weekUsd } : {}) };
+    return { volumeUsd1d, feesUsd1d: (volumeUsd1d * feeRate * (dex === 'meteora' ? 1 : LP_FEE_SHARE[dex])) / 1_000_000, ...(listed?.weekUsd !== undefined ? { weekUsd: listed.weekUsd } : {}) };
   }
 
   /**
@@ -2807,7 +2831,9 @@ export class SolanaPositions {
           ? get(`https://api.orca.so/v2/solana/pools?tokensBothOf=${mintA},${mintB}&sortBy=tvl&sortDirection=desc&size=20`).then(parseOrcaPools)
           : dex === 'byreal'
             ? this.byrealNamed((pool) => pair.has(pool.mintA) && pair.has(pool.mintB))
-            : get(raydiumMintUrl(dex, [mintA, mintB], 20)).then(parseRaydiumPools));
+            : dex === 'pancake'
+              ? this.pancakeNamed([mintA, mintB], 20)
+              : get(raydiumMintUrl(dex, [mintA, mintB], 20)).then(parseRaydiumPools));
       } catch (error) {
         throw new SolanaPositionError(`${DEX_NAMES[dex]} antwortet gerade nicht.`, silence(error));
       }

@@ -125,5 +125,5 @@ test('the web app asks the same services as the Android app, but those that allo
   const android = new Set([...[...list.matchAll(/"([^"]+)"/g)].map((match) => match[1]!), ...gateways]);
   assert.ok(android.size > 20 && android.has('dlmm.datapi.meteora.ag'), [...android].join(' '));
   assert.deepEqual([...API_HOSTS].filter((host) => !android.has(host)), []);
-  assert.deepEqual([...android].filter((host) => !API_HOSTS.has(host)).sort(), ['app.alandale.xyz', 'fables-proofs.s3.amazonaws.com', 'www.fables.fi']);
+  assert.deepEqual([...android].filter((host) => !API_HOSTS.has(host)).sort(), ['app.alandale.xyz', 'fables-proofs.s3.amazonaws.com', 'sol-explorer.pancakeswap.com', 'www.fables.fi']);
 });

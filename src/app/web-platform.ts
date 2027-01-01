@@ -49,7 +49,8 @@ const LOCK_KEY = '__webLock';
 /**
  * Same as API_HOSTS in Http.java: the only hosts `httpRequest` may reach (a test compares the two). Not here, since they
  * allow no other site (no CORS): Fables' fables-proofs.s3.amazonaws.com and www.fables.fi, of whose proofs the web app
- * reads the copy on raw.githubusercontent.com (main.ts, `fablesDirect`), and Alandale's app.alandale.xyz.
+ * reads the copy on raw.githubusercontent.com (main.ts, `fablesDirect`), Alandale's app.alandale.xyz, and PancakeSwap's
+ * sol-explorer.pancakeswap.com, whose pools on Solana it takes from the directory and the chain (solana-positions.ts).
  */
 export const API_HOSTS = new Set([
   'raw.githubusercontent.com',
@@ -67,7 +68,6 @@ export const API_HOSTS = new Set([
   'transaction-v1.raydium.io',
   'api-v3.raydium.io',
   'api.orca.so',
-  'sol-explorer.pancakeswap.com',
   'dlmm.datapi.meteora.ag',
   'api.hyperliquid.xyz',
   'app.usenest.xyz',

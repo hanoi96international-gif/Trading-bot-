@@ -4,7 +4,7 @@
 
 ## Pool-Finder (ab 1.3.0, überarbeitet in 1.4.0, 1.8.0, 1.14.0, 1.18.0, 1.20.0, 1.23.0, 1.24.0, 1.31.0, 1.33.0, 1.35.0, 1.44.0, 1.60.0, 1.66.1 bis 1.66.3, 2.1.1, 2.3.0, 2.3.1 und 2.3.3)
 
-**Neu in 2.4.0: Byreal und PancakeSwap auf Solana.** Ihre Pools stehen im Pool-Finder wie die von Raydium, der Bot kann sie verwalten. Was dabei anders ist: [Solana](solana.md).
+**Neu in 2.4.0: Byreal und PancakeSwap auf Solana.** Ihre Pools stehen im Pool-Finder wie die von Raydium, der Bot kann sie verwalten. Was dabei anders ist: [Solana](solana.md). Ab 10.000 $ sind es im Januar 2027 rund 40 bei Byreal und 20 bei PancakeSwap; die Nachahmer, die bei PancakeSwap oben stehen („USDT“ mit fremden Buchstaben), lässt die App weg.
 
 **Neu in 2.3.3: gut doppelt so viele Pools, auch gegen Franken, Pfund und Yen, und kein Geld mehr, das es nicht gibt.**
 - **Die Pools kommen jetzt von den DEXen selbst.** Bisher ging die Suche von Token aus, die die App kennt. Jetzt liest das Programm in den Verträgen jedes DEX nach, welche Pools es dort gibt und wie viel darin liegt, auf Solana in den

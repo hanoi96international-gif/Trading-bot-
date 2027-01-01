@@ -20,6 +20,7 @@ Oben auf der Übersicht steht die **Wallet** wie in einer Wallet-App:
   Adresse des Tokens selbst (dorthin gesendete Token wären verloren), genug Guthaben und Gas. Ein Vertrag als
   Empfänger (Börse, Smart-Wallet) bekommt einen Hinweis. Danach kommt eine Zusammenfassung mit dem höchsten Gas, und
   erst nach **„Jetzt senden“** und Fingerabdruck/PIN wird signiert. Im Verlauf steht jede Überweisung mit Hash.
+- **Neu in 2.4.0: Das erste Angebot kommt schneller**, auf Base und Ethereum nach etwa einer halben Sekunde statt nach 1 bis 5: Sobald beide Token gewählt sind, liest die App die Pools schon, während du den Betrag tippst.
 - **Tauschen** (ab 1.7.0, ab 1.14.0 im Reiter „Swap“ wie bei KyberSwap): Oben „Du zahlst“ mit Betrag, Token und
   Chain (antippen wählt einen anderen Token der Wallet), Guthaben und „Max“, darunter „Du bekommst“ mit dem
   Ziel-Token. **Ab 1.17.0** öffnet ein Tippen darauf die **Token-Auswahl mit Suche**: zuerst die Token deiner Wallet,

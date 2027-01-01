@@ -1,8 +1,8 @@
 [
  [
   "Byreal: ganze Gebühr statt des Teils der Positionen",
-  "feesUsd1d: (volumeUsd1d * feeRate * LP_FEE_SHARE.byreal) / 1_000_000,",
-  "feesUsd1d: (volumeUsd1d * feeRate) / 1_000_000,"
+  " * (dex === 'meteora' ? 1 : LP_FEE_SHARE[dex])) / 1_000_000,",
+  ") / 1_000_000,"
  ],
  [
   "Byreal: unlesbare Vaults zählen als leer",
@@ -31,8 +31,8 @@
  ],
  [
   "Byreal: im Browser ohne das Verzeichnis",
-  "      if (!listed.length) throw error;",
-  "      throw error;"
+  "    if (!listed.length) throw reason;\n",
+  "    throw reason;\n"
  ],
  [
   "Byreal: Umsatz des Verzeichnisses nicht genommen",
@@ -68,5 +68,25 @@
   "Byreal: eine gewanderte Gebühr macht einen Pool unauffindbar",
   " && offer.address !== hint.address) throw",
   ") throw"
+ ],
+ [
+  "PancakeSwap: in der Web-App stumm",
+  "      const pools = await this.listedPools('pancake', error,",
+  "      if (error) throw error;\n      const pools = await this.listedPools('pancake', error,"
+ ],
+ [
+  "PancakeSwap: alle Pools statt der des Tokens",
+  "mints.every((mint) => tokens.includes(mint))",
+  "true || tokens"
+ ],
+ [
+  "PancakeSwap: Adresse in der Web-App stumm",
+  "      if (dex === 'pancake') return onChain(dex);\n",
+  ""
+ ],
+ [
+  "PancakeSwap: Umsatz nur bei Byreal",
+  "(pool.dex !== 'byreal' && pool.dex !== 'pancake')",
+  "pool.dex !== 'byreal'"
  ]
 ]

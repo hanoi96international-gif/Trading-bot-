@@ -37,6 +37,8 @@ Die Sparfassung (`google_atd`) kennt keine Bildschirmsperre und zeichnet nichts.
 6. **Startet das System immer wieder neu** („Can't find service: package“, im Protokoll `WATCHDOG KILLING SYSTEM PROCESS`), war es dem Wachhund zu langsam: als root
    `setprop ro.hw_timeout_multiplier 30; stop; start` (Androids Schalter für langsame Geräte, gilt schon beim Hochfahren; `settings put global system_server_watchdog_timeout_ms` greift erst danach). Erst installieren und starten, wenn als oberste Seite nicht mehr `FallbackHome` dasteht.
 7. Alles dauert 50- bis 100-mal so lange wie auf einem Handy: Skripte im Hintergrund laufen lassen und auf Texte warten, nie feste Zeiten.
+8. Fragen über CDP stehen hinter der Arbeit der Seite an und warten nach dem Start bis zu 90 Sekunden. Das ist kein Hänger der App (2.3.3 und 2.3.4 gleich).
+9. „Bluetooth reagiert nicht“ und ähnliche Fenster des Systems liegen über der App und fangen das Tippen ab: `settings put global hide_error_dialogs 1`.
 
 `browser.mjs`, `tippen.mjs`, `wallet.mjs`, `dex.mjs` und `server.mjs` hier sind die Skripte vom 24.12.2026 (Pfade ins Scratchpad anpassen).
 Vom 26.12.2026: `seiten.mjs` (App neu starten, alle Seiten öffnen), `schau.mjs '<ausdruck>'` (eine Frage an die Seite), in `wallet.mjs` die Schritte `trader` und `pruefen`.

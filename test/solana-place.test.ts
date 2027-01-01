@@ -349,3 +349,27 @@ test("PancakeSwap's pools: its own form, so many of A for one of B, and coins th
   assert.ok(!shown.some(({ address }) => address === fake.address));
   assert.deepEqual((await world().positions.placeAt(PANCAKE_POOL)).kind, 'nothing', 'das Konto gibt es in dieser Chain nicht');
 });
+
+test('PancakeSwap lets no other website ask its server: the web app reads the pools of the directory on the chain', async () => {
+  const real = read<Record<'pancakePool' | 'pancakeConfig', { address: string; owner: string; lamports: string; data: string }>>('solana-byreal-pancake');
+  const pool = parseClmmPool('pancake', real.pancakePool.address, decodeBase64(real.pancakePool.data));
+  const account = ({ owner, lamports, data }: { owner: string; lamports: string; data: string }) => raw({ owner, lamports: Number(lamports), data });
+  const holds = (mint: string, amount: bigint) => raw({ owner: TOKEN_PROGRAM, lamports: 2_039_280, data: vault(mint, amount) });
+  const more = { [pool.address]: account(real.pancakePool), [pool.config]: account(real.pancakeConfig), [pool.vaultA]: holds(pool.mintA, 100n * 10n ** 9n), [pool.vaultB]: holds(pool.mintB, 20_000n * 10n ** 6n) };
+  const listed: SolanaDirectoryPool[] = [{ address: pool.address, dex: 'pancake', fee: 100, tokens: [WSOL_MINT, USDC_MINT], symbols: ['SOL', 'USDC'], tvlUsd: 1, volumeUsd1d: 3_855_203 }];
+  const web = world({ silent: ['pancakeswap.com'], listed, more });
+  const [found, ...others] = await web.positions.poolsForPair(WSOL_MINT, USDC_MINT, 'pancake');
+  assert.equal(others.length, 0);
+  assert.deepEqual([found!.address, found!.dex, found!.symbolA, found!.symbolB, found!.feeRate, found!.volumeUsd1d, found!.held], [pool.address, 'pancake', 'SOL', 'USDC', 100, 3_855_203, [100, 20_000]]);
+  // (its liquidity gets 84 % of the fees)
+  near(found!.feesUsd1d!, 3_855_203 * 0.0001 * 0.84, 1e-6);
+  assert.ok(found!.tvlUsd > 25_000 && found!.apr! > 0);
+  // none of SPYx among them: that is an answer. Without a directory there is none
+  const spyxThere = await web.positions.poolsFor(SPYX);
+  assert.deepEqual([spyxThere.silent, spyxThere.pools.filter(({ dex }) => dex === 'pancake')], [[], []]);
+  assert.deepEqual((await world({ silent: ['pancakeswap.com'] }).positions.poolsFor(SPYX)).silent, ['pancake']);
+  // at its address
+  const { positions } = world({ silent: ['pancakeswap.com'], more });
+  const there = await positions.placeAt(pool.address);
+  assert.deepEqual([there.kind, (there as { pools: { pool: { address: string } }[] }).pools.map((entry) => entry.pool.address)], ['pool', [pool.address]]);
+});

@@ -38,4 +38,4 @@ Jetzt in Portionen (`inPieces`, `mapInPieces` in `breathe.ts`): dieselbe Zeit, l
 
 - Kurse: Für jeden Token sucht `PriceOracle` alle Pools gegen alle Dollar über alle DEXe (rund 9.000 `getPool`). Idee, nicht gebaut: den Kurs aus dem Pool selbst nehmen, wenn er tief genug ist.
 
-Gegenproben: `S=<ordner> bash notes/tempo/gegenproben/alle.sh` (40 Änderungen, jede bemerkt ein Test).
+Gegenproben: `S=<ordner> bash notes/tempo/gegenproben/alle.sh` (56 Änderungen, jede bemerkt ein Test).
