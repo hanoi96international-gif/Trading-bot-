@@ -1,3 +1,4 @@
+import { issuerOfCoin } from '../scripts/rwa-namen.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -129,4 +130,10 @@ test('on Solana: what Jupiter has checked and no list of the app has, by DexScre
   assert.deepEqual(await newOnSolana(answer([]), 1_000), []);
   // no list is an error, never "nothing new"
   await assert.rejects(newOnSolana(async () => ({ error: 'x' }), 1_000), /Jupiter: unerwartete Antwort/);
+});
+
+test('a coin without a name or symbol in CoinGecko\'s list is no token of an issuer, and stops nothing', () => {
+  assert.equal(issuerOfCoin({ name: null, symbol: 'x' }), undefined);
+  assert.equal(issuerOfCoin({ name: 'Tesla (Ondo Tokenized Stock)', symbol: null }), undefined);
+  assert.ok(issuerOfCoin({ name: 'Tesla (Ondo Tokenized Stock)', symbol: 'TSLAon' }));
 });

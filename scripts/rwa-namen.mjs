@@ -58,8 +58,10 @@ const ISSUER_NAMES = [
   // (no Securitize: its shares move only between wallets whose owner showed an identity card there)
 ];
 
-/** The issuer of a coin of CoinGecko's whole list, by its name; undefined where it is no token of one. */
+/** The issuer of a coin of CoinGecko's whole list, by its name; undefined where it is no token of one. (On 2 January 2027 the list
+ * had a coin whose name was null, and the whole directory of pools failed over it.) */
 export function issuerOfCoin({ name, symbol }) {
+  if (!name || !symbol) return undefined;
   const plain = name.replace(/&amp;/g, '&').trim();
   return ISSUER_NAMES.find(([, mark, form]) => mark.test(plain) && form.test(symbol.trim()))?.[0];
 }
