@@ -157,6 +157,30 @@ für den ganzen Tausch …“, mit dem Hinweis auf eine breitere Range oder eine
 Wallet und wird nachgelegt, sobald es passt. Im Test (Uniswap-Pool mit wenig Liquidität, Preis 25 % aus der Range)
 verlor der alte Ablauf 31 % Preiswirkung mit drei Tauschen, der neue 0,6 % mit einem.
 
+**Kein teurer Tausch (ab 2.4.2):** Beim Rebalance tauscht der Bot etwa die Hälfte des Geldes. In einem Pool mit wenig
+Geld verschiebt dieser Tausch selbst den Preis (Price Impact), und jedes Mal geht ein Stück verloren. Bis 2.4.1 hatte der
+Bot dafür keine Grenze. Jetzt gilt für jeden Rebalance:
+
+- **Erst rechnen, dann abziehen:** Bevor er die Position anrührt, holt der Bot das beste Angebot und vergleicht es mit dem
+  Preis im Pool. Bei zwei Stablecoins (auch Euro, Franken und andere Währungen) darf der Tausch höchstens die Gebühr des
+  Pools (davon zählen bis 0,15 %) plus 0,1 % kosten, bei allen anderen Paaren die Gebühr plus 0,5 %.
+- **Zu teuer:** Die Position bleibt, wie sie ist, es geht nichts hinaus. An der Position steht, was der Tausch kosten würde.
+  Alle 30 Sekunden legt der Bot die Range neu um den Preis von dann, fragt noch einmal und stellt sie auf, sobald es
+  günstig geht. Dauert es länger als 5 Minuten, bekommst du eine Meldung. Solange der Preis außerhalb liegt, verdient die
+  Position nichts.
+- **Von Hand gilt dieselbe Grenze:** „Neu aufstellen“ und „Jetzt weiter“ sehen sofort nach, tauschen aber nie teurer.
+- **Wird es erst mitten im Rebalance teuer,** liegen die Token im Wallet, und der Bot plant alle 30 Sekunden Range und
+  Tausch neu. Beim Compound und Erhöhen zahlt er ein, was ohne den Tausch passt, der Rest bleibt für später.
+- **Verschobener Preis bei Stablecoins:** Geben andere über 0,3 % (und die Gebühr) mehr als der Pool, hat jemand seinen
+  Preis verschoben. Auch dann wartet der Bot.
+- **Rewards** tauscht der Bot nicht, wenn dabei mehr als 3 % verloren gingen. Sie warten im Wallet auf das nächste Mal.
+- **Auflösen und Verringern von Hand:** In einen der beiden Token tauscht der Bot nur noch, wenn höchstens 3 % verloren
+  gehen, bei Stablecoins 1 %; sonst bleibt der Token im Wallet. Löst ein Schutz auf, gelten weiter 5 %: Dann ist Warten oft teurer.
+
+Steht eine Position dauernd so da, ist der Pool zu klein für dein Geld: Nimm einen Pool mit mehr Liquidität. Gemessen am
+02.01.2027 an 300 Pools, in denen gehandelt wird, mit rund 375 $ je Tausch: Bei Stablecoins gingen 98 % der Tausche sofort,
+bei den anderen Paaren 97 %.
+
 **Weggesprungener Preis (ab 2.3.3):** Verlässt der Preis die Range, liegt in einem kleinen Pool am neuen Preis oft kaum
 noch Geld von anderen. Dann kann jemand den Preis fast umsonst weit verschieben, und eine neue Position um diesen
 falschen Preis verlöre die Differenz an ihn (beim zehnfachen Preis fast die Hälfte). Vor jedem automatischen Rebalance

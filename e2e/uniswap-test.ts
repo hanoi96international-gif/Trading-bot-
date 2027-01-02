@@ -490,8 +490,21 @@ if (wanted('U4')) {
     assert.deepEqual([readState(file).rebalance, readState(file).history.length], [undefined, 0], 'der Bot wartet, bis der Preis passt');
     assert.ok((await positionOf(id)).liquidity > 0n);
   }
-  // that one goes there, too: on with it
+  // that one goes there, too: the price is right now, but the swap would push it far away. Nothing goes out, however long
   await moveTo(market);
+  for (let look = 0; look < 4; look++) await bot.tick();
+  assert.match(bot.status().swapDoubt ?? '', /^Der Tausch würde gerade .* kosten \(Price Impact und Gebühr\), höchstens .* sind erlaubt$/);
+  assert.deepEqual([readState(file).rebalance, readState(file).history.length], [undefined, 0], 'der Bot wartet, bis der Tausch günstig ist');
+  assert.equal(await tick(thin), market, 'der Bot hat den Preis nicht bewegt');
+  assert.equal((await worth(id)).total, before.total, 'kein Cent verloren');
+  // by hand neither
+  bot.requestRebalance();
+  await bot.tick();
+  assert.deepEqual([readState(file).rebalance, readState(file).history.length], [undefined, 0], 'auch von Hand nicht');
+  assert.ok(lines.some((line) => /nicht neu aufgestellt\. Der Tausch würde/.test(line)));
+  // others bring money into the pool: now it costs next to nothing, and the bot goes on by itself
+  const around = Math.floor(market / THIN_SPACING) * THIN_SPACING;
+  const deep = await mintPosition(lp, around - 1000, around + 1000, amounts('100', '300000'), THIN_FEE);
   for (let round = 0; round < 6; round++) {
     await bot.tick();
     const state = readState(file);
@@ -499,24 +512,20 @@ if (wanted('U4')) {
   }
   const state = readState(file);
   assert.equal(state.history.length, 1, 'Rebalance muss fertig werden');
-  assert.equal(state.rebalance, undefined);
-  assert.equal(bot.status().priceDoubt, undefined);
-  assert.ok(lines.some((line) => /an die Liquidität des Pools angepasst|Der Pool ist zu dünn/.test(line)), 'Tausch angepasst');
-  assert.ok(!lines.some((line) => line.includes('schon wieder verlassen')), 'kein Neuplanen nach dem eigenen Tausch');
+  assert.deepEqual([state.rebalance, bot.status().priceDoubt, bot.status().swapDoubt], [undefined, undefined, undefined]);
   const next = BigInt(state.tokenId!);
   const p = await positionOf(next);
   const now = await tick(thin);
   assert.ok(p.tickLower <= now && now < p.tickUpper, 'neuer Bereich enthält den Preis');
-  // arbitrage brings the price back: what is the wallet worth there, compared with before the rebalance?
   await moveTo(market, THIN_FEE, thin);
   const after = await worth(next);
-  console.log(
-    `  Tick ${market} -> ${now} -> ${await tick(thin)}: Wert ${((after.total / before.total - 1) * 100).toFixed(2)} %, ` +
-      `in der Position ${((after.inPosition / before.inPosition) * 100).toFixed(1)} % des alten Positionswerts`,
-  );
-  assert.ok(after.total / before.total > 0.97, 'weniger als 3 % Verlust durch den dünnen Pool');
-  assert.ok(after.inPosition / before.inPosition > 0.9, 'mehr als 90 % wieder in der Position');
-  ok(`U4: dünner Pool: ${SUSHI_DEX ? '' : 'nur er weggeschoben: der Bot wartet; mit dem Markt: '}Tausch begrenzt, Preis bleibt in der neuen Range, Rest im Wallet gemeldet (#${id} -> #${next})`);
+  console.log(`  Tick ${market} -> ${now}: Wert ${((after.total / before.total - 1) * 100).toFixed(3)} %, in der Position ${((after.inPosition / before.inPosition) * 100).toFixed(1)} % des alten Positionswerts`);
+  assert.ok(after.total / before.total > 0.997, 'höchstens 0,3 % für den ganzen Rebalance');
+  assert.ok(after.inPosition / before.inPosition > 0.99, 'fast alles wieder in der Position');
+  // gone again: for the next scenarios this pool is no market
+  const { liquidity } = await positionOf(deep);
+  await (await (npm.connect(lp) as Contract).decreaseLiquidity({ tokenId: deep, liquidity, amount0Min: 0, amount1Min: 0, deadline: 2n ** 40n })).wait();
+  ok(`U4: dünner Pool: ${SUSHI_DEX ? '' : 'nur er weggeschoben: der Bot wartet; '}der Tausch wäre zu teuer: nichts geht hinaus, auch von Hand nicht; mit Geld im Pool geht es von selbst weiter (#${id} -> #${next})`);
 }
 
 // ================================================================== U5: claim, decrease, increase

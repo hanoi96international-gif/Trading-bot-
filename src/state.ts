@@ -107,6 +107,8 @@ export interface RebalanceState {
   prices?: TrustedPrices;
   /** The pool has a price others do not confirm: the rebalance waits. */
   doubt?: KeptDoubt;
+  /** The swap into the ratio costs too much now: the rebalance waits for a better moment (src/swap-guard.ts). */
+  swapDoubt?: KeptDoubt;
   /** How often the range had to be planned again because the price moved between swap and mint. */
   replans?: number;
   /** Times the planned range was placed again around a price that had moved next to its bound before the mint. */
@@ -298,6 +300,8 @@ export interface BotState {
   outOfRangeSince?: number;
   /** The pool's price is far beyond the range and others do not confirm it: the bot leaves the position as it is. */
   doubt?: KeptDoubt;
+  /** The swap of a rebalance would cost too much now: the bot leaves the position as it is (src/swap-guard.ts). */
+  swapDoubt?: KeptDoubt;
   rebalance?: RebalanceState;
   /**
    * The position was closed by the bot (exit): it stays empty, the app takes it out of its list. `paid`: the tokens the

@@ -1,0 +1,42 @@
+[
+[
+"Teures Angebot eines Vermittlers geht durch",
+"    if (way && (await this.tooDear(rb, meta, pool, way, way.route.amountOut, next))) return;\n",
+""
+],
+[
+"Teurer Tausch im eigenen Pool geht durch",
+"    if (swap?.amountOut !== undefined && (await this.tooDear(rb, meta, pool, swap, swap.amountOut, next))) return;\n",
+""
+],
+[
+"Zwei Minuten statt 30 Sekunden",
+"    rb.retryAt = now + SWAP_WAIT_MS;",
+"    rb.retryAt = now + 4 * SWAP_WAIT_MS;"
+],
+[
+"Vermittler nie wieder gefragt",
+"    rb.routeTried = undefined;\n    this.save();\n    const message",
+"    this.save();\n    const message"
+],
+[
+"Von Hand geht jeder Preis",
+"    if (!text) return false;\n    const name = `Position",
+"    if (!text || manual) return false;\n    const name = `Position"
+],
+[
+"Compound wartet statt einzuzahlen",
+"    if (next === 'increase') {\n      this.out.warn(`${text}",
+"    if (false) {\n      this.out.warn(`${text}"
+],
+[
+"Slippage bleibt ein halbes Prozent",
+"    return guardedSlippage(this.costOf(pool, swap, out), this.limitOf(meta, pool), this.cfg.slippagePercent);",
+"    return this.cfg.slippagePercent;"
+],
+[
+"Karte sagt nichts",
+"      swapDoubt: rb ? undefined : this.state.swapDoubt?.text,\n",
+""
+]
+]

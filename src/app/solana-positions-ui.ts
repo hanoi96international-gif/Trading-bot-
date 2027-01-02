@@ -4,6 +4,7 @@
 import { type FinderPool, type SolanaPoolRef, solanaDexNames as dexNames } from '../pools.ts';
 import { type PoolDoubt, emptiedWarning, offMarketText } from '../pool-health.ts';
 import { DEPOSIT_LOSS, PRICE_LOSS } from '../price-trust.ts';
+import { SWAP_WAITS } from '../swap-guard.ts';
 import { formatUnits } from 'ethers';
 import { NATIVE_SOL, SOLANA_DOLLARS, WSOL_MINT } from '../solana/programs.ts';
 import { knownPair } from '../state.ts';
@@ -552,7 +553,9 @@ export class SolanaPositionsView {
           ? `Außerhalb seit ${time(slot.outSince)}. Der Positions-Schutz prüft gerade, ob er die Position auflöst.`
           : hold === 'price'
             ? `Außerhalb seit ${time(slot.outSince)}. Der Bot wartet: ${slot.doubt?.text}. ${PRICE_LOSS}.`
-            : `Außerhalb seit ${time(slot.outSince)}; nach ${waitText(slot.waitSeconds)} stellt der Bot sie neu auf.`,
+            : hold === 'swap'
+              ? `Außerhalb seit ${time(slot.outSince)}. Der Bot wartet: ${slot.swapDoubt?.text}. ${SWAP_WAITS}`
+              : `Außerhalb seit ${time(slot.outSince)}; nach ${waitText(slot.waitSeconds)} stellt der Bot sie neu auf.`,
     );
   }
 

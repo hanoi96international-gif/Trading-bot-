@@ -140,6 +140,7 @@ import { type Engine, type EngineStatus, type FoundPosition, type LogBuffer, typ
 import { ZAP_MAX_LOSS_PERCENT, ZapQueue } from './zap.ts';
 import { countedBefore, dollars, emptiedWarning, offMarketText, poolLook } from '../pool-health.ts';
 import { DEPOSIT_LOSS, PRICE_LOSS } from '../price-trust.ts';
+import { SWAP_WAITS } from '../swap-guard.ts';
 import { MerklRewardsBook } from './merkl-rewards.ts';
 import { MerklView } from './merkl-ui.ts';
 import { MERKL_DISTRIBUTOR } from '../merkl.ts';
@@ -1340,7 +1341,7 @@ export class AppUi {
       const view = slot.bot?.position;
       if (view) view.inRange ? inRange++ : outOfRange++;
       const label = `${pairName(slot)} (${slot.chainName})`;
-      const doubt = slot.settings.mode === 'automatisch' ? slot.bot?.priceDoubt : undefined;
+      const doubt = slot.settings.mode === 'automatisch' ? (slot.bot?.priceDoubt ?? slot.bot?.swapDoubt) : undefined;
       const reason = slot.bot?.rebalance?.retryReason ?? slot.bot?.paused ?? slot.lastError ?? (doubt && `wartet mit dem Rebalance. ${doubt}`);
       if (reason) problems.push(`${label}: ${reason}`);
     }
@@ -6854,7 +6855,8 @@ export class AppUi {
   private whatNow(slot: SlotStatus): string {
     const doubt = slot.bot?.priceDoubt;
     if (slot.settings.mode !== 'automatisch') return doubt ? `. ${doubt}.` : '.';
-    return doubt ? `. Der Bot wartet: ${doubt}. ${PRICE_LOSS}.` : ', der Bot stellt sie neu auf.';
+    if (doubt) return `. Der Bot wartet: ${doubt}. ${PRICE_LOSS}.`;
+    return slot.bot?.swapDoubt ? `. Der Bot wartet: ${slot.bot.swapDoubt}. ${SWAP_WAITS}` : ', der Bot stellt sie neu auf.';
   }
 
   /** In a question about a position: its pool's price is off the market right now (said as soon as that is read). */

@@ -29,12 +29,12 @@ aktualisieren.
 - Keine Modellnamen in Commits. Die Trailer der Commit-Nachricht gibt die jeweilige Session vor.
 - Keystore-Passwörter nie ausgeben. Vor jedem Release das APK-Zertifikat prüfen, siehe unten.
 
-## Stand und offene Punkte (01.01.2027, released ist 2.4.1)
+## Stand und offene Punkte (02.01.2027, released ist 2.4.2)
 
-### Übergabe (01.01.2027, dreiundsechzigster Stand): hier anfangen
+### Übergabe (02.01.2027, vierundsechzigster Stand): hier anfangen
 
 **Zuerst nach neueren Branches sehen** (`git fetch origin; git for-each-ref --sort=-committerdate refs/remotes | head`): Eine neue Session beginnt bei `main`, die neueste Übergabe liegt oft auf einem Branch. Am 31.12.2026 übersah ich das und merkte es erst vor dem Release; der Nutzer fand es zu Recht „ärgerlich“.
-**Stand:** Auf `main` ist 2.4.1 (versionCode 115): gestörte Knoten halten keine Position mehr an, die Bridge nennt Chains, die Relay abgeschaltet hat; davor 2.4.0 (Byreal und PancakeSwap auf Solana), 2.3.4 (Tempo von „Finden“) und 2.3.3 (die vier Aufträge vom 30.12.2026). Was offen ist, steht in `notes/offene-punkte.md`.
+**Stand:** Auf `main` ist 2.4.2 (versionCode 116): kein Tausch eines Rebalance mehr mit hohem Price Impact; davor 2.4.1: gestörte Knoten halten keine Position mehr an, die Bridge nennt Chains, die Relay abgeschaltet hat; davor 2.4.0 (Byreal und PancakeSwap auf Solana), 2.3.4 (Tempo von „Finden“) und 2.3.3 (die vier Aufträge vom 30.12.2026). Was offen ist, steht in `notes/offene-punkte.md`.
 Auftrag des Nutzers (01.01.2027): „Weiter mit Übergabe vom 01.01.27 / Alles offenen abschließend fixen und dann released“, erledigt. „Alles was nicht übernommen wird löschen“ (fünf alte Branches, siehe „Releases und Branches“): aus der Cloud abgelehnt.
 - **Aus der letzten Runde (01.01.2027):** Ein Häkchen einer Probe an einer Kopie hieß bei einigen neuen DEXen nur „nichts angelegt, also nichts gescheitert“. Jede Probe muss sagen, was sie getan hat; `fork:anlegen` scheitert jetzt, wenn ein genannter DEX keine Position bekam.
   Proben müssen nah am Markt bleiben: Über 2 % daneben wartet der Bot zu Recht, das sieht dann aus wie ein Hänger. In dünnen Pools den Kurs in kleinen Schritten schieben und hin und zurück gleich viel tauschen.
@@ -103,7 +103,7 @@ Zeilen der Steuertabelle, Zahl der Bots). Vor jeder Vermutung messen: Drei Fehls
 **Nicht fragen:** nach dem Relay-Schlüssel für die Cloud-Umgebung (der Nutzer hat das Formular abgelehnt).
 **Nicht wieder vorschlagen:** eine längere oder automatische Wartezeit vor dem Rebalance („Nein daran Nix ändern“).
 
-**Release-Weg, der sich bewährt hat (1.57.0 bis 2.4.1):** Code committen, `git worktree add --detach <ordner> <commit>`,
+**Release-Weg, der sich bewährt hat (1.57.0 bis 2.4.2):** Code committen, `git worktree add --detach <ordner> <commit>`,
 dort `node_modules` und die Artefakte aus `e2e/` als Symlinks (`.soldeps`, `metadex-slipstream-public`,
 `pancake-artefakte`, `pancake-v3-contracts`, `uniswap-v4-artefakte`, `solana-artefakte`, `algebra-artefakte`), `android/local.properties` und
 `android/keystore.properties` als Kopie. Dann `npm run build:web`, `test:app` (eigener `E2E_PORT`, knapp 12 min),
@@ -119,6 +119,16 @@ Das Setup-Skript legt die Werkzeuge nach `/opt/conan-tools`, dazu `npm ci`, `and
 **Frei:** DexScreener, GeckoTerminal, CoinGecko, Orca, Raydium, Meteora (`dlmm.datapi.meteora.ag`; `dlmm-api` gibt es nicht mehr, 404), Jupiter (`api.jup.ag`: ohne Schlüssel 5 Anfragen je 10 Sekunden, `lite-api.jup.ag`), GoPlus, KyberSwap, Velora, Merkl, DefiLlama (`yields.llama.fi`, `api.llama.fi`), Relay, Hyperliquid, `app.rwa.xyz`, `sourcify.dev`, die Knoten aller 14 Chains und von Solana, die privaten (`rpc.mevblocker.io`, `rpc.flashbots.net`, `rpc.48.club`, `bscrpc.pancakeswap.finance`), die Logos (`icons.llamao.fi`, `token-icons.llamao.fi`, CoinGecko) und die eigene Web-App.
 **Gesperrt:** `api.routescan.io`, `ipfs.filebase.io`, `arweave.net` (Bilder der NFTs), `xstocks.com`, `drpc.org` außer Base und Ethereum, `polygon-rpc.com`. Freigeben mit `update_environment` (der Nutzer bestätigt). `defillama.com` weist Skripte ab (403): nicht umgehen.
 Node-`fetch` braucht `NODE_USE_ENV_PROXY=1`, gegen anvil und in `e2e:solana` dazu `NO_PROXY=127.0.0.1,localhost`. Der **Keystore** liegt nirgends in der Cloud: Für ein Release braucht jede Session ihn wieder vom Nutzer.
+
+### 2.4.2 (released 02.01.2027, Branch `claude/relaxed-clarke-g3okxt`, versionCode 116): kein teurer Tausch beim Rebalance
+
+Meldung des Nutzers: ein Foto, ein Stable-Paar im Minus, fast alles als „Tauschkosten beim Rebalance“. „Sowas darf nie wieder passieren“; wartet der Bot, dann „alle 30 Sekunden nach einer passenden Price Range“ suchen. Aufbau in `notes/entwickler.md` („Neu in 2.4.2“). Was nicht im Code steht:
+- **Slippage ist kein Schutz vor einem schlechten Angebot,** nur vor dem, was danach kommt. Wer einen Tausch ohne Zuschauer sendet, vergleicht das Angebot mit einem Preis, der nicht aus dem Angebot selbst stammt. Die Grenzen stehen nur in `src/swap-guard.ts`; neue Tausche eines Bots gehen dort hindurch.
+- **Ein Test kann den Fehler festschreiben:** U4 erlaubte „weniger als 3 % Verlust“ je Rebalance, ein anderer auf Solana 4 %. Beide waren grün, während es beim Nutzer Geld kostete. Bei einer Grenze im Test fragen, was sie nach dreißig Rebalances bedeutet.
+- **Die App zeigte den Verlust richtig an,** nur reagierte niemand darauf. Eine Zahl, die der Bot selbst misst (`earn.swaps`, `swapShare`), ist auch eine, auf die er hören kann.
+- **Nach einer neuen Grenze messen, wen sie aufhält** (`notes/tausch/grenze-pruefen.ts`, eine Minute): Die erste Fassung (0,3 % über der Gebühr) hätte gesunde Pools mit Aktien-Token dauernd angehalten.
+- **Ketten-Tests teilen sich Pools:** Geld, das ein Szenario in einen Pool legt, ist für das nächste ein „Markt“. Hinterher wieder herausnehmen.
+- **Der Gewinn-Test auf Solana** hielt den Rest vom Anlegen (Geld des Nutzers) für einen Teil der Position; seit der Korrektur stimmen App und Wirklichkeit auf einen halben Cent. Die Tick-Arrays der Orca- und Raydium-Pools reichen jetzt 14 weit: Der Test schiebt den Kurs um 5 %. `solana-rpc.publicnode.com` begrenzt die Cloud; mit `SOLANA_RPC=https://api.mainnet-beta.solana.com` ging es.
 
 ### 2.4.1 (released 01.01.2027, Branch `claude/nifty-lovelace-vqaopp`, versionCode 115): gestörte Knoten, abgeschaltete Chains der Bridge
 
@@ -456,6 +466,7 @@ Release:
 - **Häufige Fragen an Verträge (ab 2.3.4):** Was zu Hunderten gefragt wird, über `light-read.ts` (von Hand geschrieben, mit den Fehlern von ethers), nicht über ein `Contract`-Objekt. Neues dort gegen ethers testen (`test/light-read.test.ts`). Ein ABI mit anderem Aufbau der ersten Wörter gehört nicht hinein.
 - **Anfragen am Handy (ab 2.3.4):** vier je Host, 24 insgesamt (`Lanes.java`). Was „am Handy“ gemessen wird, braucht diese Bahnen und einen gebremsten Prozessor.
 
+- **Was ein Tausch kosten darf (ab 2.4.2):** nur `src/swap-guard.ts`. Ein Bot sendet keinen Tausch, den er nicht gegen den Preis des Pools gehalten hat; „Jetzt weiter“ und „Neu aufstellen“ umgehen das nicht. Tests mit dünnen Pools warten jetzt: Geld in den Pool legen, nicht die Grenze heben.
 - **Was ein Dollar ist (ab 2.3.3):** nur `isDollarAt` und `listedDollar`, nach der Adresse; der Name zählt nur auf einer Test-Chain. Neue Vergleiche mit „USDC“ oder `isStableSymbol` sind fast immer ein Fehler. Soll ein Test-Token als Dollar gelten, braucht der Test `wrappedGas` oder eine Adresse aus der Liste.
 - **DEXe auf Solana (ab 2.4.0):** Namen und Listen aus `pools.ts` (`SOLANA_DEX_IDS`, `SOLANA_DEX_NAMES`), Programm und Konten über `clmm-programs.ts`; nirgends „orca oder sonst raydium“ schreiben. Byreals Pools kommen aus der Chain, nie von seinem Server.
 - **Kurse fremder Dienste (ab 2.3.3):** nur über `screener.ts` (`provenUsd`, `isUnpriced`, `priceUnknown`), nie `priceUsd` direkt lesen.

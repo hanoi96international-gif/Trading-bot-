@@ -1,0 +1,37 @@
+[
+[
+"Vor dem Abziehen nicht fragen",
+"      if (await this.waitsForSwap(slot, view)) return;\n",
+""
+],
+[
+"Teurer Tausch geht durch",
+"    if (dear) return dear;\n    const balance",
+"    const balance"
+],
+[
+"Range bleibt beim Warten stehen",
+"    job.swapDoubt = kept;\n    job.tickLower = undefined;\n    job.tickUpper = undefined;\n",
+"    job.swapDoubt = kept;\n"
+],
+[
+"Erst nach fünf Minuten wieder",
+"    slot.retryAt = this.now() + SWAP_WAIT_MS;",
+"    slot.retryAt = this.now() + 10 * SWAP_WAIT_MS;"
+],
+[
+"Nächster Blick nicht nach 30 Sekunden",
+"=== 'swap') at = Math.min(at, now + SWAP_WAIT_MS);",
+"=== 'swap') at = Infinity;"
+],
+[
+"Von Hand geht jeder Preis",
+"        if (dear) throw new SolanaPositionError(`Nicht neu",
+"        if (false) throw new SolanaPositionError(`Nicht neu"
+],
+[
+"Ohne Angebot trotzdem abziehen",
+"      return { text: `Für den Tausch ins neue Verhältnis gibt es gerade kein Angebot (${(error instanceof Error ? error.message : String(error)).replace(/\\.$/, '')})` };",
+"      return undefined;"
+]
+]

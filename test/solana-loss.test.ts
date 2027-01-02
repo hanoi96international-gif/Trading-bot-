@@ -23,11 +23,12 @@ function offers(fake: Fake, share: number, only?: (out: string) => boolean): { s
 
 /** Jupiter's price of token A runs away to half as much again as the pool's once the position is out of the pool. */
 function marketRunsAway(fake: Fake): void {
+  // (the bot asks for an offer before it begins as well)
   const honest = fake.priceUsd();
   fake.prices.set(fake.pool.mintA, honest);
   const { prepare } = fake.trader;
   fake.trader.prepare = (async (...asked: Parameters<typeof prepare>) => {
-    fake.prices.set(fake.pool.mintA, honest * 1.5);
+    if (fake.state.sent.length) fake.prices.set(fake.pool.mintA, honest * 1.5);
     return prepare(...asked);
   }) as typeof prepare;
 }
@@ -40,25 +41,73 @@ async function start(options: { inRange?: boolean } = {}) {
   return { fake, clock, bot, slot };
 }
 
-test('Rebalance: ein Angebot weit unter dem Kurs nimmt der Bot nicht; er wartet und macht weiter, sobald es passt', async () => {
+/** Runs the bot until the position was out of its range for long enough. */
+async function rebalance({ clock, bot, slot }: Pick<Awaited<ReturnType<typeof start>>, 'clock' | 'bot' | 'slot'>): Promise<void> {
+  bot.positions.update(slot.id, { mode: 'automatisch', range: { below: 5, above: 5 } });
+  await bot.positions.run();
+  clock.now += 31_000;
+  await bot.positions.run();
+}
+
+test('Rebalance: Kostet der Tausch zu viel, bleibt die Position liegen; alle 30 Sekunden sieht der Bot nach, und sobald er günstig ist, stellt er sie auf', async () => {
   for (const market of [true, false]) {
-    const { fake, clock, bot, slot } = await start();
+    const world = await start();
+    const { fake, clock, bot, slot } = world;
     if (market) fake.prices.set(fake.pool.mintA, fake.priceUsd());
-    const offer = offers(fake, 0.6);
-    bot.positions.update(slot.id, { mode: 'automatisch', range: { below: 5, above: 5 } });
-    await bot.positions.run();
-    clock.now += 31_000;
-    await bot.positions.run();
-    assert.deepEqual(fake.state.sent, ['decrease'], 'nichts getauscht');
-    assert.equal(slot.job?.step, 'swap');
-    assert.match(slot.lastError!, market ? /läge 40 % unter dem Marktkurs und unterblieb\. Die Tokens liegen so lange im Wallet\./ : /läge 40 % unter dem Kurs des Pools und unterblieb/);
-    // the offers are fine again
+    const offer = offers(fake, 0.99);
+    await rebalance(world);
+    assert.deepEqual([fake.state.sent, slot.job, bot.positions.holdOf(slot.id)], [[], undefined, 'swap'], 'nichts gesendet, das Geld bleibt im Pool');
+    assert.match(slot.swapDoubt!.text!, /^Der Tausch würde gerade 1,\d % kosten \(Price Impact und Gebühr\), höchstens 0,\d\d % sind erlaubt$/);
+    assert.equal(bot.positions.nextLook(), 30);
+    // said at once in the log, and as a message when it goes on
+    assert.equal(bot.notes.length, 0);
+    for (let i = 0; i < 20; i++) {
+      clock.now += 30_000;
+      await bot.positions.run();
+    }
+    assert.deepEqual([fake.state.sent, bot.notes.filter((text) => /Die Position bleibt so lange, wie sie ist\. Er sieht alle 30 Sekunden nach/.test(text)).length], [[], 1]);
     offer.share = 1;
-    clock.now += 60 * 60_000;
+    clock.now += 30_000;
     await bot.positions.run();
-    assert.equal(slot.job, undefined, slot.lastError);
+    assert.deepEqual([slot.job, slot.swapDoubt, slot.lastError], [undefined, undefined, undefined]);
     assert.ok(fake.state.sent.includes('swap') && fake.state.sent.at(-1) === 'increase', fake.state.sent.join(', '));
   }
+});
+
+test('Rebalance: Wird der Tausch erst nach dem Abziehen teuer, tauscht er nicht; er plant alle 30 Sekunden die Range neu und macht weiter, sobald es geht', async () => {
+  const world = await start();
+  const { fake, clock, bot, slot } = world;
+  const offer = offers(fake, 1);
+  let later = 0.98;
+  Object.defineProperty(offer, 'share', { get: () => (fake.state.sent.length ? later : 1) });
+  await rebalance(world);
+  for (let i = 0; i < 12; i++) {
+    assert.deepEqual([fake.state.sent, slot.job?.step, slot.job?.tickLower], [['decrease'], 'swap', undefined], `nach ${i} Blicken: nichts getauscht, die Range wird neu gerechnet`);
+    assert.equal(slot.retryAt, clock.now + 30_000);
+    assert.match(slot.lastError!, /^Der Tausch würde gerade 2,\d % kosten/);
+    clock.now += 30_000;
+    await bot.positions.run();
+  }
+  assert.equal(bot.notes.filter((text) => /Rebalance wartet: Der Tausch würde .* Die Tokens liegen so lange im Wallet\./.test(text)).length, 1, bot.notes.join('\n'));
+  // "go on now" looks sooner, and takes no bad offer either
+  bot.positions.resume(slot.id);
+  await bot.positions.run();
+  assert.deepEqual(fake.state.sent, ['decrease']);
+  later = 1;
+  clock.now += 31_000;
+  await bot.positions.run();
+  assert.equal(slot.job, undefined, slot.lastError);
+  assert.ok(fake.state.sent.includes('swap') && fake.state.sent.at(-1) === 'increase', fake.state.sent.join(', '));
+});
+
+test('Rebalance: Bietet niemand den Tausch an, bleibt das Geld im Pool', async () => {
+  const world = await start();
+  const { prepare } = world.fake.trader;
+  world.fake.trader.prepare = (async () => {
+    throw new Error('Kein Angebot.');
+  }) as typeof prepare;
+  await rebalance(world);
+  assert.deepEqual([world.fake.state.sent, world.slot.swapDoubt?.text], [[], 'Für den Tausch ins neue Verhältnis gibt es gerade kein Angebot (Kein Angebot)']);
 });
 
 test('Rebalance: Sind Pool und Markt sich nicht einig, wartet er eine Stunde (einmal gemeldet), dann zählt der Kurs des Pools', async () => {
@@ -90,7 +139,7 @@ test('Rebalance: Sind Pool und Markt sich nicht einig, wartet er eine Stunde (ei
     await bad.bot.positions.run();
     bad.clock.now += 10 * 60_000;
   }
-  assert.deepEqual([bad.fake.state.sent, bad.slot.job?.step], [['decrease'], 'swap']);
+  assert.deepEqual([bad.fake.state.sent, bad.slot.job], [[], undefined]);
 });
 
 test('Rebalance: Wer von Hand neu aufstellt, hat den Preis des Pools gewählt: Er zählt sofort; ein schlechtes Angebot geht trotzdem nicht hinaus', async () => {
@@ -100,14 +149,14 @@ test('Rebalance: Wer von Hand neu aufstellt, hat den Preis des Pools gewählt: E
     offers(fake, share);
     const done = bot.positions.rebalanceNow(slot.id, () => undefined);
     if (goesOn) await done;
-    else await assert.rejects(done, /unter dem Marktkurs und unterblieb/);
-    assert.deepEqual([slot.job?.step, fake.state.sent.includes('swap')], goesOn ? [undefined, true] : ['swap', false]);
+    else await assert.rejects(done, /Nicht neu aufgestellt: Der Tausch würde gerade 10,\d % kosten .* Die Position bleibt, wie sie ist\./);
+    assert.deepEqual([slot.job, fake.state.sent.length > 0, fake.state.sent.includes('swap')], [undefined, goesOn, goesOn]);
   }
 });
 
-test('Die Grenze: 4 % gehen noch, 6 % nicht mehr', async () => {
+test('Die Grenze: die Gebühr des Pools und 0,5 %, mehr nicht', async () => {
   assert.equal(SWAP_MAX_LOSS, 0.05);
-  for (const [share, swapped] of [[0.965, true], [0.94, false]] as const) {
+  for (const [share, swapped] of [[1, true], [0.996, false]] as const) {
     const { fake, clock, bot, slot } = await start();
     offers(fake, share);
     bot.positions.update(slot.id, { mode: 'automatisch', range: { below: 5, above: 5 } });

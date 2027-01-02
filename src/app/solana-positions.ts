@@ -8,6 +8,8 @@ import { MAX_FEE, MAX_TRANSFER_FEE_BPS, SOLANA_DEX_NAMES as DEX_NAMES, SOLANA_LP
 import type { SolanaDirectoryPool } from '../pool-directory.ts';
 import type { Refusal } from '../pool-verify.ts';
 import { shownSign } from '../currency.ts';
+import { currencyAt } from '../currencies.ts';
+import { SWAP_WAITS, SWAP_WAIT_MS, type SwapLimit, swapCost, swapDoubt, swapLimit } from '../swap-guard.ts';
 import { type PoolDoubt, dollars, isOffMarket, marketGap, priceDoubt } from '../pool-health.ts';
 import { type KeptDoubt, PRICE_LOSS, PRICE_WAIT_MS, type PriceDoubt, type TrustedPrices, afterOwnSwap, farPriceDoubt, nextDoubt, sameDoubt, strayed } from '../price-trust.ts';
 import type { MarketPrice } from '../market-price.ts';
@@ -148,7 +150,7 @@ import { SolanaCandles, type SolanaRange, type SolanaRangeTable, solanaRangeTabl
 import type { SolanaTrader } from './solana-swap.ts';
 import { money, shortAddress } from './dom.ts';
 import { asShown } from './page-memory.ts';
-import { type SolanaTokenInfo, type SolanaTokens, type SolanaWallet, formatSol, simulationText } from './solana-wallet.ts';
+import { type SolanaHolding, type SolanaTokenInfo, type SolanaTokens, type SolanaWallet, formatSol, simulationText } from './solana-wallet.ts';
 import { type ChainMark, marked, searchDue } from './wallet-look.ts';
 
 export const SOLANA_POSITIONS_KEY = 'solanaPositions';
@@ -266,6 +268,9 @@ const LP_FEE_SHARE: Record<ClmmDex, number> = SOLANA_LP_SHARE;
  * looks at it before it goes out, and the slippage only counts against the offer itself.
  */
 export const SWAP_MAX_LOSS = 0.05;
+/** Beyond the pool's fee a swap the user asked for may cost this much, and this much between two coins of currencies. */
+const HAND_IMPACT = 0.03;
+const HAND_STEADY_IMPACT = 0.01;
 /**
  * While pool and market disagree on a price, a rebalance waits this long with its swap. A pool somebody pushed is back
  * by then; if they still disagree, it is the market price of a token hardly anybody trades that is off, and the pool's
@@ -444,6 +449,8 @@ export interface SolanaJob {
   /** Since when no offer for the swap into the ratio was good enough (told once). */
   refusedSince?: number;
   refusedTold?: boolean;
+  /** The swap into the ratio costs too much now: the job waits for a better moment (src/swap-guard.ts). */
+  swapDoubt?: KeptDoubt;
   /** The user goes on with the pool's price although others name another one: an offer that is good against it counts. */
   ownPrice?: true;
   /** "Range automatisch": the width chosen for this job (0: none could be chosen, the slot's own counts). */
@@ -535,6 +542,8 @@ export interface SolanaSlot {
   outTold?: boolean;
   /** The pool's price is far beyond the range and others do not confirm it: the bot leaves the position as it is. */
   doubt?: KeptDoubt;
+  /** The swap of a rebalance would cost too much now: the bot leaves the position as it is (src/swap-guard.ts). */
+  swapDoubt?: KeptDoubt;
   /** Raw amounts the bot kept after its last deposit (they go into the next one). */
   leftoverA?: string;
   leftoverB?: string;
@@ -762,7 +771,7 @@ export interface SolanaCompoundLook {
 }
 
 /** Why the bot does not rebalance a position that is out of range right now. */
-export type SolanaHold = 'limit' | 'guard' | 'price';
+export type SolanaHold = 'limit' | 'guard' | 'price' | 'swap';
 
 export class SolanaPositionError extends Error {}
 
@@ -3637,7 +3646,8 @@ export class SolanaPositions {
 
   /** Why the bot leaves a position out of range alone right now (the daily limit, a protection, the price of its pool). */
   holdOf(id: string): SolanaHold | undefined {
-    return this.holds.get(id) ?? (this.slots.find((slot) => slot.id === id)?.doubt?.text ? 'price' : undefined);
+    const slot = this.slots.find((entry) => entry.id === id);
+    return this.holds.get(id) ?? (slot?.doubt?.text ? 'price' : slot?.swapDoubt?.text ? 'swap' : undefined);
   }
 
   /** What "Compound automatisch" waits for at a position (as of the last look). */
@@ -3656,6 +3666,7 @@ export class SolanaPositions {
     let at = Infinity;
     for (const slot of this.slots) {
       if (slot.job || slot.exitAsked) at = Math.min(at, slot.retryAt ?? now + 15_000);
+      else if (slot.mode === 'automatisch' && slot.outSince !== undefined && this.holdOf(slot.id) === 'swap') at = Math.min(at, now + SWAP_WAIT_MS);
       else if (slot.mode === 'automatisch' && slot.outSince !== undefined && !this.holdOf(slot.id)) at = Math.min(at, Math.max(slot.outSince + slot.waitSeconds * 1000, slot.retryAt ?? 0));
     }
     return at === Infinity ? undefined : Math.max(5, Math.ceil((at - now) / 1000));
@@ -3775,7 +3786,12 @@ export class SolanaPositions {
   rebalanceNow(id: string, progress: (text: string) => void): Promise<void> {
     return this.exclusive(async () => {
       const slot = this.slotOf(id);
-      if (!slot.job) await this.startRebalance(slot, (await this.read(slot)).pool, true);
+      if (!slot.job) {
+        const view = await this.read(slot);
+        const dear = await this.swapDoubtOf(slot, view);
+        if (dear) throw new SolanaPositionError(`Nicht neu aufgestellt: ${dear.text}. Die Position bleibt, wie sie ist.`);
+        await this.startRebalance(slot, view.pool, true);
+      }
       await this.runJob(slot, progress);
       const waits = slot.job && this.waitText(slot, slot.job);
       if (waits) throw new SolanaPositionError(waits);
@@ -3949,6 +3965,7 @@ export class SolanaPositions {
     slot.leftoverB = undefined;
     slot.exitAsked = undefined;
     slot.doubt = undefined;
+    slot.swapDoubt = undefined;
     slot.failures = 0;
     const what = `${slot.job.move ? `Umzug nach ${slot.job.move.name}` : 'Auflösen'} gestartet`;
     const why = asked.reason ? ` (${asked.reason})` : '';
@@ -4006,13 +4023,15 @@ export class SolanaPositions {
       if (this.limitReached(slot)) return;
       this.holds.delete(slot.id);
       if (await this.waitsOutside(slot, view.pool, view.position)) return;
+      if (await this.waitsForSwap(slot, view)) return;
       await this.startRebalance(slot, view.pool);
       return;
     }
     this.holds.delete(slot.id);
-    if (slot.outSince !== undefined || slot.doubt) {
+    if (slot.outSince !== undefined || slot.doubt || slot.swapDoubt) {
       slot.outSince = undefined;
       slot.doubt = undefined;
+      slot.swapDoubt = undefined;
       this.save();
     }
     if ((await this.compoundDue(slot, view)) && !poolBlocked(view.pool, ['collectFee', 'collectReward', 'open'])) this.startJob(slot, 'compound');
@@ -4033,6 +4052,87 @@ export class SolanaPositions {
       if (tell) this.hooks.notify?.(`⏸ ${this.label(slot)}: ${message}`);
     }
     return true;
+  }
+
+  // ---------------------------------------------------------------- what a swap may cost (src/swap-guard.ts)
+
+  private async limitOf(pool: SolanaPool, mints: Map<string, MintInfo>): Promise<SwapLimit> {
+    const steady = [pool.mintA, pool.mintB].every((mint) => SOLANA_DOLLARS.has(mint) || currencyAt(undefined, mint) !== undefined);
+    return swapLimit(steady, (await this.feePips(this.need().rpc, pool)) + transferPips(pool, mints));
+  }
+
+  /** What a swap of the pair's tokens loses against the pool's price of now. */
+  private costOf(pool: SolanaPool, sell: 'A' | 'B', amount: bigint, out: bigint): number {
+    const ratio = poolRatio(pool);
+    return swapCost(sell === 'A' ? Number(amount) * ratio : Number(amount) / ratio, Number(out));
+  }
+
+  /**
+   * Before a rebalance takes the position apart: would its swap cost too much now? Then the position stays as it is, and
+   * the next look (half a minute later) plans the range anew around the price of then.
+   */
+  private async waitsForSwap(slot: SolanaSlot, view: SolanaPositionView): Promise<boolean> {
+    const before = slot.swapDoubt;
+    const { kept, text, tell } = nextDoubt(before, await this.swapDoubtOf(slot, view), this.now());
+    slot.swapDoubt = kept;
+    if (!sameDoubt(before, kept) || before?.text !== text) this.save();
+    if (!text) return false;
+    if (!before?.text || tell) {
+      const message = `${text}. Die Position bleibt so lange, wie sie ist. ${SWAP_WAITS}`;
+      this.hooks.log(tell ? 'meldung' : 'info', `${this.label(slot)}: ${message}`, this.label(slot));
+      if (tell) this.hooks.notify?.(`⏸ ${this.label(slot)}: ${message}`);
+    }
+    return true;
+  }
+
+  /** What speaks against the swap a rebalance of this position would need now. */
+  private async swapDoubtOf(slot: SolanaSlot, view: SolanaPositionView): Promise<PriceDoubt | undefined> {
+    const { pool } = view;
+    if (!this.trader || !view.position) return undefined;
+    const a = view.amountA + view.feeA + big(slot.leftoverA);
+    const b = view.amountB + view.feeB + big(slot.leftoverB);
+    const width = rangeOf(slot);
+    let swap: { sell: 'A' | 'B'; amount: bigint } | undefined;
+    if (pool.dex === 'meteora') {
+      const { down, up } = this.binsOf(pool, width);
+      const { activeId, binStep } = pool.pair;
+      swap = meteoraSwapForRange(activeId, activeId - down, activeId + up, a, b, binPrice(activeId, binStep));
+    } else {
+      const range = rangeAround(pool, width.below, width.above);
+      swap = swapForRange(pool.sqrtPrice, sqrtPriceAtTick(range.tickLower, pool.dex), sqrtPriceAtTick(range.tickUpper, pool.dex), a, b);
+    }
+    if (!swap) return undefined;
+    const mints = await this.mintInfos(this.need().rpc, [pool.mintA, pool.mintB]);
+    const [from, into] = swap.sell === 'A' ? [view.tokenA, view.tokenB] : [view.tokenB, view.tokenA];
+    const native = (mint: string) => (mint === WSOL_MINT ? NATIVE_SOL : mint);
+    const decimals = mints.get(from.mint)!.decimals;
+    // (the tokens lie in the position still: an offer is asked for as if the wallet held them)
+    const holding: SolanaHolding = { mint: native(from.mint), symbol: from.symbol, decimals, amount: swap.amount, uiAmount: Number(swap.amount) / 10 ** decimals, accounts: [], verified: true };
+    try {
+      const plan = await this.trader.prepare(holding, native(into.mint), swap.amount, SLIPPAGE_BPS);
+      return swapDoubt(this.costOf(pool, swap.sell, swap.amount, plan.quotes[0]?.outAmount ?? 0n), await this.limitOf(pool, mints));
+    } catch (error) {
+      // nobody offers the swap now: taken out, the money would only lie in the wallet
+      return { text: `Für den Tausch ins neue Verhältnis gibt es gerade kein Angebot (${(error instanceof Error ? error.message : String(error)).replace(/\.$/, '')})` };
+    }
+  }
+
+  /** Pauses a job whose swap costs too much now (its tokens lie in the wallet): range and swap are planned anew with each look. */
+  private pauseForSwap(slot: SolanaSlot, job: SolanaJob): void {
+    const { kept, text, tell } = nextDoubt(job.swapDoubt, { text: job.swapDoubt!.text! }, this.now());
+    const first = slot.lastError !== `${text}.`;
+    job.swapDoubt = kept;
+    job.tickLower = undefined;
+    job.tickUpper = undefined;
+    slot.retryAt = this.now() + SWAP_WAIT_MS;
+    slot.lastError = `${text}.`;
+    if (!first && !tell) return;
+    const message = this.waitText(slot, job)!;
+    this.hooks.log(tell ? 'meldung' : 'info', `${this.label(slot)}: ${message}`, this.label(slot));
+    if (tell) {
+      this.note(slot, message, undefined, true);
+      this.hooks.notify?.(`⏸ ${this.label(slot)}: ${message}`);
+    }
   }
 
   /** Pauses a job that opens a new range while its pool has such a price since it began (its tokens lie in the wallet). */
@@ -4065,6 +4165,7 @@ export class SolanaPositions {
 
   /** What a job says that waits for another price. */
   private waitText(slot: SolanaSlot, job: SolanaJob): string | undefined {
+    if (job.swapDoubt) return `${job.move ? 'Umzug' : JOB_NAMES[job.kind]} wartet: ${slot.lastError}${job.progressed ? ' Die Tokens liegen so lange im Wallet.' : ''} ${SWAP_WAITS}`;
     if (!job.doubt) return undefined;
     return `${job.move ? 'Umzug' : JOB_NAMES[job.kind]} wartet: ${slot.lastError}${job.progressed ? ' Die Tokens liegen so lange im Wallet.' : ''} Der Bot sieht alle ${PRICE_WAIT_MS / 60_000} Minuten nach. „Jetzt weiter“ an der Position nimmt den Preis, wie er ist.`;
   }
@@ -4124,6 +4225,7 @@ export class SolanaPositions {
       ...(byHand ? { ownPrice: true as const } : {}),
     };
     slot.doubt = undefined;
+    slot.swapDoubt = undefined;
     slot.leftoverA = undefined;
     slot.leftoverB = undefined;
     this.note(slot, kind === 'rebalance' ? 'Rebalance gestartet: der Preis liegt außerhalb der Range.' : 'Compound gestartet.');
@@ -4417,8 +4519,11 @@ export class SolanaPositions {
       const use = this.available(pool, held, big(job.budgetA), big(job.budgetB), rent);
       const swap = swapForRange(pool.sqrtPrice, sqrtLower, sqrtUpper, use.a, use.b);
       const refused = swap && (await this.swapStep(slot, job, pool, swap, held, progress));
-      if (refused) this.withoutSwap(slot, job, refused);
-      else if (!swap) job.step = 'deposit';
+      if (refused) return this.withoutSwap(slot, job, refused);
+      if (!swap) {
+        job.swapDoubt = undefined;
+        job.step = 'deposit';
+      }
       return false;
     }
 
@@ -4555,8 +4660,11 @@ export class SolanaPositions {
       const use = this.available(pool, held, big(job.budgetA), big(job.budgetB), rent);
       const swap = meteoraSwapForRange(pair.activeId, lowerBin, upperBin, use.a, use.b, binPrice(pair.activeId, pair.binStep));
       const refused = swap && (await this.swapStep(slot, job, pool, swap, held, progress));
-      if (refused) this.withoutSwap(slot, job, refused);
-      else if (!swap) job.step = 'deposit';
+      if (refused) return this.withoutSwap(slot, job, refused);
+      if (!swap) {
+        job.swapDoubt = undefined;
+        job.step = 'deposit';
+      }
       return false;
     }
 
@@ -4729,6 +4837,8 @@ export class SolanaPositions {
     const waited = job.refusedSince !== undefined && this.now() - job.refusedSince >= MARKET_DOUBT_MS;
     const refused = await this.refusal(pool, sellMint, buyMint, swap.amount, plan, byHand || waited || job.ownPrice);
     if (refused) return refused;
+    const dear = forSol || dollars ? undefined : await this.dearSwap(job, pool, swap, plan.quotes[0]!.outAmount);
+    if (dear) return dear;
     const balance = swap.sell === 'A' ? held.a : held.b;
     const price = poolRatio(pool);
     try {
@@ -4765,18 +4875,39 @@ export class SolanaPositions {
     return undefined;
   }
 
+  /** The swap costs too much for this job: `job.swapDoubt` says so, for the wait. */
+  private async dearSwap(job: SolanaJob, pool: SolanaPool, swap: { sell: 'A' | 'B'; amount: bigint }, out: bigint): Promise<string | undefined> {
+    const limit = await this.limitOf(pool, await this.mintInfos(this.need().rpc, [pool.mintA, pool.mintB]));
+    const cost = this.costOf(pool, swap.sell, swap.amount, out);
+    const byHand = (job.kind === 'create' && !job.move) || job.kind === 'increase' || job.kind === 'exit';
+    // a protection gets the money out (refusal() looked at the offer); by hand there is time for a better way
+    if (job.kind === 'exit' && job.reason) return undefined;
+    const doubt = swapDoubt(cost, byHand ? { ...limit, steady: false, most: limit.fee + (limit.steady ? HAND_STEADY_IMPACT : HAND_IMPACT) } : limit);
+    job.swapDoubt = doubt && !byHand ? { since: job.swapDoubt?.since ?? this.now(), ...(job.swapDoubt?.told ? { told: true } : {}), text: doubt.text } : undefined;
+    return doubt && `${doubt.text}.`;
+  }
+
   /**
    * The swap into the ratio stays undone, its offer is too bad. A position that is there takes what fits without it (the
    * rest stays in the wallet as the bot's); a new one waits for a better offer.
    */
-  private withoutSwap(slot: SolanaSlot, job: SolanaJob, why: string): void {
-    if (job.deposits) return this.finish(slot, job, undefined, job.lastSignature);
+  private withoutSwap(slot: SolanaSlot, job: SolanaJob, why: string): boolean {
+    if (job.deposits) {
+      this.finish(slot, job, undefined, job.lastSignature);
+      return false;
+    }
     if (job.kind !== 'compound' && job.kind !== 'increase') {
+      if (job.swapDoubt) {
+        this.pauseForSwap(slot, job);
+        return true;
+      }
       job.refusedSince ??= this.now();
       throw new SolanaPoorOffer(`${why} Die Tokens liegen so lange im Wallet.`);
     }
+    job.swapDoubt = undefined;
     this.note(slot, `${why} Eingezahlt wird, was ohne ihn passt; der Rest bleibt im Wallet.`);
     job.step = 'deposit';
+    return false;
   }
 
   /**

@@ -14,6 +14,8 @@ const RPC = process.env.SOLANA_RPC ?? 'https://solana-rpc.publicnode.com';
 const UPGRADEABLE_LOADER = 'BPFLoaderUpgradeab1e11111111111111111111111';
 /** Tick arrays each side of the current one. */
 const ARRAYS_EACH_SIDE = 8;
+/** Orca and Raydium: the tests move the price three ranges on, some 5 % (0.6 % an array at a tick spacing of 1). */
+const CLMM_ARRAYS_EACH_SIDE = 14;
 
 interface Json {
   lamports: number;
@@ -90,7 +92,7 @@ async function main(): Promise<void> {
     const step = perArray * pool.tickSpacing;
     const start = tickArrayStart(pool.tickCurrent, pool.tickSpacing, perArray);
     const arrayAt = dex === 'orca' ? orcaTickArrayAddress : raydiumTickArrayAddress.bind(null, dex);
-    const arrays = Array.from({ length: 2 * ARRAYS_EACH_SIDE + 1 }, (_, i) => arrayAt(address, start + (i - ARRAYS_EACH_SIDE) * step));
+    const arrays = Array.from({ length: 2 * CLMM_ARRAYS_EACH_SIDE + 1 }, (_, i) => arrayAt(address, start + (i - CLMM_ARRAYS_EACH_SIDE) * step));
     const extra =
       dex === 'orca'
         ? [findProgramAddress([new TextEncoder().encode('oracle'), publicKeyBytes(address)], WHIRLPOOL_PROGRAM)[0]]

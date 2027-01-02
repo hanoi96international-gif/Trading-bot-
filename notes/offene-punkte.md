@@ -1,15 +1,15 @@
-# Offene Punkte (Stand 01.01.2027, released ist 2.4.1)
+# Offene Punkte (Stand 02.01.2027, released ist 2.4.2)
 
 Zusammengeführt aus allen Übergaben in CLAUDE.md, der README, den Notizen und dem Code. Jeder Punkt ist gegen den
 Stand im Repo geprüft; Erledigtes aus alten Listen steht hier nicht mehr.
 
 ## 0. Aufträge des Nutzers, die gerade laufen
 
-**Foto: hohe „Tauschkosten beim Rebalance“ bei einem Stable-Paar** („Wie ist das bei stables möglich ????“, Nutzer, 02.01.2027). Ursache am Code und an echten Pools eingegrenzt, **noch nichts geändert**:
-- [ ] **Keine Obergrenze für die Kosten des Tauschs im eigenen Pool.** Die Slippage schützt nur gegen Änderungen nach dem Angebot, nicht gegen ein schlechtes Angebot; `MIN_RANGE_SHARE` (0,9) lässt bis zu 10 % durch, `e2e` U4 erlaubt 3 %. Gemessen mit `notes/tausch/stable-kosten.ts` (372 $ je Tausch, 421 Stable-Pools, 02.01.2027): In 109 kostet die schlechtere Richtung über 0,5 %, in 100 über 1 %, in tiefen Pools 0,01 bis 0,06 %. Über KyberSwap kosteten USDC/EURC und USDC/USDT auf Base rund 0,01 bis 0,05 %; schweigt es (6 s) oder scheitert es, tauscht der Bot ohne Grenze im eigenen Pool.
-- [ ] **`OFF_MARKET` (2 %) ist für Stables zu grob.** Schiebt jemand den Kurs eines dünnen Pools um 1 %, stellt der Bot dort neu auf; der Unterschied zum Markt steht dann als Tauschkosten da (`recordSwapCost` rechnet gegen den Kurs des Pools).
-- [ ] Offen, welcher der beiden Wege es beim Nutzer war: Das sagt das Protokoll (Zeilen „Tausche … gegen mindestens …“). Dieselben zwei Stellen auf Solana prüfen.
-- [ ] Entscheidung des Nutzers: Was tut der Bot, wenn der Tausch zu teuer ist? Eine Wartezeit vor dem Rebalance hat er früher abgelehnt.
+**Foto: hohe „Tauschkosten beim Rebalance“ bei einem Stable-Paar** („Wie ist das bei stables möglich ????“, „Der bot darf erst tauschen wenn der price impact nicht mehr hoch ist / Sowas darf nie wieder passieren“, „alle 30 Sekunden nach einer passenden Price Range gesucht werden und dann rebalanced“, Nutzer, 02.01.2027), released mit 2.4.2:
+- [x] Ursache: keine Grenze für die Kosten des Tauschs. Die Slippage schützt nur gegen Änderungen nach dem Angebot, nicht gegen ein schlechtes Angebot; `MIN_RANGE_SHARE` ließ bis zu 10 % durch, auf Solana waren es 5 %. Jetzt `src/swap-guard.ts`, vor dem Abziehen und vor jedem Absenden, auch von Hand, EVM und Solana.
+- [x] Alle 30 Sekunden Range und Tausch neu, weiter von selbst. Das ist **keine** Wartezeit vor dem normalen Rebalance (die hat er abgelehnt).
+- [x] Gemessen, wen die Grenze aufhält (`notes/tausch/grenze-pruefen.ts`): 3 von 140 Tauschen in lebenden Stable-Pools, 12 von 460 in anderen, fast nur dünne Pools.
+- [ ] Wartet eine Position beim Nutzer dauernd, ist der Pool zu dünn oder zu teuer (Stable-Pools mit 0,3 % Gebühr warten ohne besseren Weg immer): dann einen anderen Pool vorschlagen. Welcher Pool es war, hat er nicht gesagt.
 
 **Foto „Angehalten: Auf Ink gibt es … keinen Uniswap V3-Position-Manager“** und **„Bei Bridge sind base ink etc. Weg“** (Nutzer, 01.01.2027), beides released mit 2.4.1:
 - [x] Ink: Der Knoten zeigte die Chain am Block 0. Eine leere Antwort zählt jetzt nur noch von einem Knoten, der einen Block nennt; ein Vertrag, den die App selbst nennt, hält nie mehr eine Position an.

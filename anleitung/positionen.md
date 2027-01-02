@@ -24,6 +24,7 @@ mit unterem Ende, Preis und oberem Ende, was offen ist, die APR und den Ertrag p
 Liegt der Preis außerhalb, wird der Punkt gelb, es steht da, auf welcher Seite, und „Neu aufstellen“ ist der erste Knopf.
 Nennen andere Pools einen anderen Preis als der Pool der Position (mehr als 2 % und seine Gebühr daneben), wartet der Bot, und dort steht, warum (ab 2.3.3,
 siehe „Weggesprungener Preis“ in [Was der Bot genau macht](ablauf.md)). Auch vor „Erhöhen“ und „Neu aufstellen“ steht es da.
+Kostet der Tausch beim Neuaufstellen gerade zu viel, wartet der Bot ebenfalls und sagt, wie viel es wäre (ab 2.4.2, „Kein teurer Tausch“ dort).
 Alles Weitere liegt hinter **„Mehr“**: Verringern, Auflösen, Gewinn und Verlust genauer, Range, Modus, Staken oder
 Gebühren, Auto-Compound, besserer Pool, Zusammensetzung, Verlauf, Schutz und Einstellungen.
 

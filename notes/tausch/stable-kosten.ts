@@ -9,7 +9,7 @@ import { isDollarAt } from '../../src/fund-tokens.ts';
 import { sqrtPriceX96ToNumber } from '../../src/math.ts';
 import { quoteWithCode } from '../../src/swap-quoter.ts';
 
-const [file, usd = '744', only] = process.argv.slice(2);
+const [file, usd = '750', only] = process.argv.slice(2);
 type Pool = [dex: string, address: string, i: number, j: number, fee: number, tvl: number, vol: number, more: Record<string, number>];
 const { chains } = JSON.parse(readFileSync(file!, 'utf8')) as { chains: Record<string, { t: [string, string][]; p: Pool[] }> };
 const from = '0x000000000000000000000000000000000000dEaD';
@@ -50,7 +50,7 @@ await Promise.all(
             const [there, back] = await Promise.all([cost(true), cost(false)]);
             const mean = (there[0] + back[0]) / 2;
             const pc = (n: number) => `${(n * 100).toFixed(3)} %`.padStart(10);
-            rows.push({ cost: mean, text: `${pc(there[0])}${pc(back[0])}  price moves ${pc(there[1])}${pc(back[1])}  fee ${pc(fee / 1e6)}  27x ${(mean * 27 * Number(usd) / 2).toFixed(2).padStart(8)} $  ${id} ${dex} ${t[i]![1]}/${t[j]![1]} TVL ${Math.round(tvl)} vol ${Math.round(vol)} ${JSON.stringify(more)} ${address}` });
+            rows.push({ cost: mean, text: `${pc(there[0])}${pc(back[0])}  price moves ${pc(there[1])}${pc(back[1])}  fee ${pc(fee / 1e6)}  ${id} ${dex} ${t[i]![1]}/${t[j]![1]} TVL ${Math.round(tvl)} vol ${Math.round(vol)} ${JSON.stringify(more)} ${address}` });
           } catch {
             failed++;
           }

@@ -110,6 +110,7 @@ import { PriceOracle, type PriceSource, type PricesElsewhere, movedAway } from '
 import { isSilentService } from './no-connection.ts';
 import { PRICE_LOSS, PRICE_WAIT_MS, type PriceDoubt, type TrustedPrices, afterOwnSwap, farPriceDoubt, nextDoubt, sameDoubt, strayed } from './price-trust.ts';
 import { isOffMarket, marketGap, offMarketText } from './pool-health.ts';
+import { SWAP_WAIT_MS, type SwapLimit, guardedSlippage, isSteadyPair, swapCost, swapDoubt, swapLimit } from './swap-guard.ts';
 import { tokenText } from './numbers.ts';
 import { signed } from './signed.ts';
 import {
@@ -303,6 +304,11 @@ const EXIT_SWAP_GAS = 300_000n;
  * (fee and price impact, percent): a thin pool would sell far below the price, the token then stays in the wallet.
  */
 const EXIT_MAX_IMPACT_PERCENT = 5;
+/** The same where no protection asked for it: by hand, and for two coins that stand for currencies. */
+const EXIT_HAND_IMPACT_PERCENT = 3;
+const EXIT_STEADY_IMPACT_PERCENT = 1;
+/** Most a reward may lose against what it is worth when it is swapped (percent); else it stays in the wallet for now. */
+const REWARD_MAX_LOSS_PERCENT = 3;
 /** Rough gas of a compound, to see whether the fees or rewards are worth it. */
 const COMPOUND_GAS_UNSTAKED = 900_000n;
 const COMPOUND_GAS_STAKED = 2_200_000n;
@@ -446,6 +452,8 @@ const SWAP_ROUTE_GAS_FACTOR = 1.5;
 const POOL_SWAP_GAS = 160_000n;
 /** A rebalance does not wait longer than this for the aggregators' offers. */
 const SWAP_ROUTE_TIMEOUT_MS = 6_000;
+
+type PlannedSwap = Pick<SwapDecision, 'zeroForOne' | 'amountIn'>;
 
 /** An aggregator's offer for the pair's tokens that beats the own pool. */
 interface PairRoute {
@@ -609,6 +617,8 @@ export interface BotStatus {
   outOfRangeSince?: number;
   /** Why the bot leaves a position outside its range for now: the price of its pool is not the market's, or nobody can say. */
   priceDoubt?: string;
+  /** Why it leaves it there although the price is fine: the swap of the rebalance costs too much now (src/swap-guard.ts). */
+  swapDoubt?: string;
   rebalance?: {
     kind: OperationKind;
     /** A compound started by the stake switch, with its target. */
@@ -1295,6 +1305,7 @@ export class Rebalancer {
       this.previewShown = false;
       this.limitNotified = false;
       this.state.doubt = undefined;
+      this.state.swapDoubt = undefined;
       this.save();
       await this.out.notify(`Position #${this.idText(position.tokenId)} ist wieder im Bereich, kein Rebalance nötig.`);
     }
@@ -1410,10 +1421,12 @@ export class Rebalancer {
       return;
     }
     if (!(await this.gasAcceptable())) return; // a manual request stays queued
+    if (await this.waitsForSwap(position, meta, pool, now, manual)) return;
     this.manualRequested = false;
     this.compoundRequested = false;
 
     this.state.doubt = undefined;
+    this.state.swapDoubt = undefined;
     this.state.rebalance = {
       oldTokenId: position.tokenId.toString(),
       startedAt: now,
@@ -1442,8 +1455,9 @@ export class Rebalancer {
   async refresh(): Promise<void> {
     if (!this.state.tokenId) return;
     // (what it waited for says nothing about later: nobody looks at it now)
-    if (this.state.doubt) {
+    if (this.state.doubt || this.state.swapDoubt) {
       this.state.doubt = undefined;
+      this.state.swapDoubt = undefined;
       this.save();
     }
     try {
@@ -1684,6 +1698,7 @@ export class Rebalancer {
       known,
       outOfRangeSince: this.state.outOfRangeSince,
       priceDoubt: rb ? undefined : this.state.doubt?.text,
+      swapDoubt: rb ? undefined : this.state.swapDoubt?.text,
       rebalance: rb && {
         kind: operationKind(rb),
         staking: rb.switchStake ? (rb.stakeAfter ? 'staken' : 'entstaken') : undefined,
@@ -2575,7 +2590,9 @@ export class Rebalancer {
     const cheap = gap !== undefined && isOffMarket(gap, pool.fee) && zeroForOne === gap < 0;
     const inPool = this.spotEstimate(pool, zeroForOne, amountIn);
     const spot = cheap ? toBigIntFloor(Number(inPool) * (gap < 0 ? 1 / (1 + gap) : 1 + gap), 1n << 255n) : inPool;
-    const enough = (out: bigint) => out * 100n >= spot * BigInt(100 - EXIT_MAX_IMPACT_PERCENT);
+    // a protection gets the money out of a falling token; by hand there is time to look for a better way
+    const most = rb.exitReason ? EXIT_MAX_IMPACT_PERCENT : this.limitOf(meta, pool).steady ? EXIT_STEADY_IMPACT_PERCENT : EXIT_HAND_IMPACT_PERCENT;
+    const enough = (out: bigint) => out * 100n >= spot * BigInt(100 - most);
     let tooDear: HookCostError | undefined;
     const [quote, way] = await Promise.all([
       this.quote(meta, zeroForOne, amountIn).catch((error: unknown) => {
@@ -2617,7 +2634,7 @@ export class Rebalancer {
       return;
     }
     const permit = await this.ensureSpender(rb, tokenIn, this.cfg.swapRouter, amountIn, 'Router');
-    params.amountOutMinimum = applySlippage(expectedOut, this.cfg.slippagePercent);
+    params.amountOutMinimum = applySlippage(expectedOut, this.slippageFor(meta, pool, { zeroForOne, amountIn }, expectedOut));
     const label = `Tausche ${this.fmt(amountIn, tokenIn)} gegen mindestens ${this.fmt(params.amountOutMinimum, tokenOut)}`;
     const request = {
       to: this.cfg.swapRouter,
@@ -3146,6 +3163,12 @@ export class Rebalancer {
     const direct = amount > 0n ? await this.rewardRoute(reward, amount, meta) : undefined;
     const hub = amount > 0n ? await this.hubRewardRoute(reward, amount, meta, direct) : undefined;
     const { best: better, silent } = amount > 0n ? await this.aggregatorRewardRoute(reward, amount, meta, hub ?? direct) : {};
+    const [best, into] = better ? [better.route.amountOut, better.tokenOut] : hub ? [hub.amountOut, hub.tokenOut] : [direct?.amountOut, direct?.tokenOut];
+    const poor = best !== undefined && into ? await this.rewardLoss(reward, amount, into, best) : undefined;
+    if (poor !== undefined) {
+      await this.leaveReward(rb, reward, amount, `${this.fmt(amount, reward)} brächten beim Tausch gerade ${poor.toLocaleString('de-DE', { maximumFractionDigits: 1 })} % weniger, als sie wert sind.`);
+      return;
+    }
     if (better) {
       const failure = await this.swapRewardWith(rb, reward, amount, better);
       if (!failure) return;
@@ -3315,10 +3338,13 @@ export class Rebalancer {
       if (!(error instanceof HookCostError)) throw error;
       // the hook of the own pool takes too much: only over an aggregator, else the step waits (tokens in the wallet)
       const around = await offered;
+      if (around && (await this.tooDear(rb, meta, pool, around, around.route.amountOut, next))) return;
       if (around && (await this.swapPairWith(rb, meta, pool, around))) return;
       throw error;
     }
     const way = swap ? await offered : undefined;
+    // the best offer there is, and it costs too much: the own pool takes more still
+    if (way && (await this.tooDear(rb, meta, pool, way, way.route.amountOut, next))) return;
     // the own pool's price stays where it is: the range around the price now
     if (way && (await this.swapPairWith(rb, meta, pool, way))) return;
     if (!fixed && swap?.sqrtPriceX96After) {
@@ -3341,8 +3367,10 @@ export class Rebalancer {
       }
     }
     if (swap) swap = await this.limitSwap(rb, meta, pool, range, swap);
+    if (swap?.amountOut !== undefined && (await this.tooDear(rb, meta, pool, swap, swap.amountOut, next))) return;
     if (!swap) {
       this.out.log('Kein Swap nötig, das Verhältnis passt schon.');
+      rb.swapDoubt = undefined;
       rb.step = next;
       this.save();
       return;
@@ -3372,7 +3400,9 @@ export class Rebalancer {
             to: this.cfg.swapRouter,
             data: this.dex.swapData(params),
           }));
-    params.amountOutMinimum = applySlippage(expectedOut, this.cfg.slippagePercent);
+    // (without a quoter only now it is known what comes out)
+    if (swap.amountOut === undefined && (await this.tooDear(rb, meta, pool, swap, expectedOut, next))) return;
+    params.amountOutMinimum = applySlippage(expectedOut, this.slippageFor(meta, pool, swap, expectedOut));
     const label = `Tausche ${this.fmt(swap.amountIn, tokenIn)} gegen mindestens ${this.fmt(params.amountOutMinimum, tokenOut)}`;
     const request = {
       to: this.cfg.swapRouter,
@@ -3940,6 +3970,7 @@ export class Rebalancer {
         rb.pendingTx = undefined;
         rb.budget0 = max0(BigInt(rb.budget0) + delta0).toString();
         rb.budget1 = max0(BigInt(rb.budget1) + delta1).toString();
+        rb.swapDoubt = undefined;
         this.trustOwnSwap(rb, meta, delta0, delta1);
         await this.recordSwapCost(rb, meta, delta0, delta1);
         if (rb.kind === 'exit' || rb.kind === 'decrease') {
@@ -4722,6 +4753,96 @@ export class Rebalancer {
     return true;
   }
 
+  // ---------------------------------------------------------------- what a swap may cost (src/swap-guard.ts)
+
+  private limitOf(meta: PoolMeta, pool: PoolView): SwapLimit {
+    return swapLimit(isSteadyPair(this.chain.chainId.toString(), meta.token0, meta.token1), pool.fee);
+  }
+
+  /** What a swap of the pair's tokens loses against the pool's price of now, fee and price impact. */
+  private costOf(pool: PoolView, { zeroForOne, amountIn }: PlannedSwap, out: bigint): number {
+    return swapCost(Number(this.spotEstimate({ ...pool, fee: 0 }, zeroForOne, amountIn)), Number(out));
+  }
+
+  private slippageFor(meta: PoolMeta, pool: PoolView, swap: PlannedSwap, out: bigint): number {
+    return guardedSlippage(this.costOf(pool, swap, out), this.limitOf(meta, pool), this.cfg.slippagePercent);
+  }
+
+  /**
+   * Before a rebalance takes the position apart: would its swap cost too much now? Then the position stays as it is, and
+   * the next look (half a minute later) plans the range anew around the price of then. By hand as well: nothing happens,
+   * and a message says why.
+   */
+  private async waitsForSwap(position: PositionData, meta: PoolMeta, pool: PoolView, now: number, manual: boolean): Promise<boolean> {
+    const { kept, text, tell } = nextDoubt(this.state.swapDoubt, await this.swapDoubtOf(position, meta, pool), now);
+    const same = sameDoubt(this.state.swapDoubt, kept);
+    this.state.swapDoubt = kept;
+    if (!same) this.save();
+    if (!text) return false;
+    const name = `Position #${this.idText(position.tokenId)} (${meta.token0.symbol}/${meta.token1.symbol})`;
+    const waits = `${text}. Die Position bleibt so lange, wie sie ist; ich sehe alle ${SWAP_WAIT_MS / 1000} Sekunden nach und stelle sie neu auf, sobald es günstig geht.`;
+    if (manual) {
+      this.manualRequested = false;
+      await this.out.notify(`⏸ ${name} nicht neu aufgestellt. ${isInRange(pool.tick, position.tickLower, position.tickUpper) ? `${text}.` : waits}`);
+    } else if (tell) await this.out.notify(`⏸ ${name}: ${waits}`);
+    else this.throttledLog(waits, 'swap-doubt');
+    return true;
+  }
+
+  private async swapDoubtOf(position: PositionData, meta: PoolMeta, pool: PoolView): Promise<PriceDoubt | undefined> {
+    const sqrtP = sqrtPriceX96ToNumber(pool.sqrtPriceX96);
+    const held = amountsForLiquidity(Number(position.liquidity), sqrtP, sqrtPriceAtTick(position.tickLower), sqrtPriceAtTick(position.tickUpper));
+    const limit = 1n << 255n;
+    const budget0 = toBigIntFloor(held.amount0, limit) + position.tokensOwed0 + BigInt(this.state.leftover0);
+    const budget1 = toBigIntFloor(held.amount1, limit) + position.tokensOwed1 + BigInt(this.state.leftover1);
+    const range = this.targetRange(pool.tick, meta, position.tickLower, position.tickUpper);
+    const plan = estimateSwap(Number(budget0), Number(budget1), sqrtP, sqrtPriceAtTick(range.tickLower), sqrtPriceAtTick(range.tickUpper), pool.fee / 1_000_000);
+    const swap = { zeroForOne: plan.zeroForOne, amountIn: toBigIntFloor(plan.amountIn, plan.zeroForOne ? budget0 : budget1) };
+    const worth = swap.zeroForOne ? Number(swap.amountIn) * sqrtP * sqrtP : Number(swap.amountIn);
+    if (!(worth > valueInToken1(Number(budget0), Number(budget1), sqrtP) * DUST_FRACTION)) return undefined;
+    let hook: HookCostError | undefined;
+    const [own, way] = await Promise.all([
+      this.quote(meta, swap.zeroForOne, swap.amountIn).catch((error: unknown) => {
+        if (!(error instanceof HookCostError)) throw error;
+        hook = error;
+        return undefined;
+      }),
+      this.pairRoute({}, meta, pool, swap.zeroForOne, swap.amountIn),
+    ]);
+    const out = way?.route.amountOut ?? own?.amountOut;
+    // (no quoter: what the swap brings is known right before it goes out, and looked at then)
+    if (out === undefined) return hook && { text: describeError(hook).replace(/\.$/, '') };
+    return swapDoubt(this.costOf(pool, swap, out), this.limitOf(meta, pool));
+  }
+
+  /**
+   * In the middle of an operation: this swap costs too much now. A rebalance waits (its tokens lie in the wallet) and plans
+   * range and swap anew with each look; what is added to a position goes in as far as it fits without the swap.
+   */
+  private async tooDear(rb: RebalanceState, meta: PoolMeta, pool: PoolView, swap: PlannedSwap, out: bigint, next: Step): Promise<boolean> {
+    const now = Date.now();
+    const { kept, text, tell } = nextDoubt(rb.swapDoubt, swapDoubt(this.costOf(pool, swap, out), this.limitOf(meta, pool)), now);
+    if (!text) return false;
+    if (next === 'increase') {
+      this.out.warn(`${text}. Ich tausche nicht und zahle ein, was ohne den Tausch passt; der Rest bleibt für später im Wallet.`);
+      rb.step = next;
+      this.save();
+      return true;
+    }
+    rb.swapDoubt = kept;
+    rb.retryAt = now + SWAP_WAIT_MS;
+    rb.retryReason = text;
+    // (an aggregator that failed before is asked again)
+    rb.routeTried = undefined;
+    this.save();
+    const message =
+      `Rebalance von Position #${this.idText(rb.oldTokenId)} (${meta.token0.symbol}/${meta.token1.symbol}) wartet: ${text}. ` +
+      `Die Tokens liegen so lange im Wallet; ich plane alle ${SWAP_WAIT_MS / 1000} Sekunden Range und Tausch neu und mache weiter, sobald es günstig geht.`;
+    if (tell) await this.out.notify(`⏸ ${message}`);
+    else this.throttledLog(message, 'swap-doubt');
+    return true;
+  }
+
   /**
    * How far the pool's price of now is off the market, for a question before money goes in by hand; undefined where it is
    * not, or nobody else names one.
@@ -4952,7 +5073,7 @@ export class Rebalancer {
    * The best offer of an aggregator for one of the pair's tokens against the other, if it brings more than the own pool
    * after its extra gas. Undefined without one, after a failed try, or when the answers take too long.
    */
-  private async pairRoute(rb: RebalanceState, meta: PoolMeta, pool: PoolView, zeroForOne: boolean, amountIn: bigint): Promise<PairRoute | undefined> {
+  private async pairRoute(rb: Pick<RebalanceState, 'routeTried'>, meta: PoolMeta, pool: PoolView, zeroForOne: boolean, amountIn: bigint): Promise<PairRoute | undefined> {
     if (!this.aggregators.length || rb.routeTried || amountIn <= 0n) return undefined;
     const [tokenIn, tokenOut] = zeroForOne ? [meta.token0, meta.token1] : [meta.token1, meta.token0];
     const ask = async (): Promise<PairRoute | undefined> => {
@@ -5000,6 +5121,7 @@ export class Rebalancer {
     const [tokenIn, tokenOut] = zeroForOne ? [meta.token0, meta.token1] : [meta.token1, meta.token0];
     rb.routeTried = true;
     this.save();
+    const slippage = this.slippageFor(meta, pool, way, route.amountOut);
     let receipt: TransactionReceipt;
     try {
       const tx = await aggregator.build(
@@ -5009,9 +5131,9 @@ export class Rebalancer {
           tokenOut: tokenOut.address,
           amountIn,
           recipient: this.account,
-          minOut: applySlippage(route.amountOut, this.cfg.slippagePercent),
+          minOut: applySlippage(route.amountOut, slippage),
         },
-        this.cfg.slippagePercent,
+        slippage,
         await this.deadline(),
       );
       await this.ensureAllowance(rb, tokenIn, tx.to, amountIn, aggregator.name);
@@ -5116,7 +5238,19 @@ export class Rebalancer {
       throw failure;
     }
     rb.rewardOffers = undefined;
-    const said = `${this.fmt(amount, reward)} ließen sich gerade nicht tauschen (${describeError(failure)}).`;
+    await this.leaveReward(rb, reward, amount, `${this.fmt(amount, reward)} ließen sich gerade nicht tauschen (${describeError(failure)}).`);
+  }
+
+  /** What the best offer for a reward brings less than it is worth, in percent, where that is too much; undefined: it is fine, or nobody names a price. */
+  private async rewardLoss(reward: TokenInfo, amount: bigint, into: TokenInfo, out: bigint): Promise<number | undefined> {
+    const [usdIn, usdOut] = await Promise.all([reward, into].map((token) => this.oracle?.usd(token.address).catch(() => undefined)));
+    if (!usdIn || !usdOut) return undefined;
+    const lost = swapCost(Number(formatUnits(amount, reward.decimals)) * usdIn, Number(formatUnits(out, into.decimals)) * usdOut) * 100;
+    return lost > REWARD_MAX_LOSS_PERCENT ? lost : undefined;
+  }
+
+  /** The reward is not swapped now: it waits in the wallet for the next one's swap if there is one, and the operation goes on. */
+  private async leaveReward(rb: RebalanceState, reward: TokenInfo, amount: bigint, said: string): Promise<void> {
     if (rb.kind === undefined || rb.kind === 'compound') {
       this.keepReward(rb, reward, amount, `${said} Ich behalte sie im Wallet und tausche sie mit den nächsten Rewards.`);
       return;

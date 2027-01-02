@@ -730,6 +730,9 @@ async function resultScenario(): Promise<void> {
       const raw = priceOfSqrt(readPool(address, dex).sqrtPrice, usdcIsA ? 6 : decimals, usdcIsA ? decimals : 6);
       return usdcIsA ? 1 / raw : raw;
     };
+    // what did not fit when the position was opened lies in the wallet as the user's own from then on: what becomes of its
+    // price is no result of the position (2 January 2027: 0.14 SOL, 40 cents after three moves of the price)
+    const kept = { sol: OWN_SOL, other: 0 };
     const wealth = async (slot?: SolanaSlot, otherUsd = priceNow()) => {
       const view = slot && positionOf(slot) ? await bot.positions.read(slot) : undefined;
       let sol = chain.get(owner.address)!.lamports;
@@ -740,11 +743,13 @@ async function resultScenario(): Promise<void> {
       }
       // the rent of token accounts that stay open is the user's as well
       for (const mint of [first.mintA, first.mintB]) if (mint !== WSOL_MINT) sol += chain.get(associatedTokenAddress(owner.address, mint, chain.get(mint)?.owner ?? program))?.lamports ?? 0n;
-      const held = other === WSOL_MINT ? 0 : (Number(walletAmount(owner.address, other)) / 10 ** chain.get(other)!.data[44]!) * otherUsd;
+      own = { sol, other: other === WSOL_MINT ? 0 : Number(walletAmount(owner.address, other)) / 10 ** chain.get(other)!.data[44]! };
+      const held = (own.other - kept.other) * otherUsd;
       // (only what came or went counts at the price of now: that the user's own SOL costs less is no result of the position)
-      return (Number(sol - OWN_SOL) / 1e9) * solMarket + Number(walletAmount(owner.address, USDC_MINT)) / 1e6 + held + (view ? view.valueUsd! + view.earnedUsd! : 0);
+      return (Number(sol - kept.sol) / 1e9) * solMarket + Number(walletAmount(owner.address, USDC_MINT)) / 1e6 + held + (view ? view.valueUsd! + view.earnedUsd! : 0);
     };
-    const start = await wealth();
+    let own = { ...kept };
+    let start = await wealth();
     // what the form says before anything is sent, with more room above the price than below
     const range = { below: 0.8, above: 1.6 };
     const look = await bot.positions.createLook(dex, address, range);
@@ -764,6 +769,11 @@ async function resultScenario(): Promise<void> {
       assert.ok(Math.abs(shown() - real) < 0.3, `${name}, ${what}: die App zeigt ${shown().toFixed(2)} $, wirklich sind es ${real.toFixed(2)} $`);
     };
     await check('angelegt');
+    const opened = (await wealth(slot)) - start;
+    if (!slot.leftoverA && !slot.leftoverB) {
+      Object.assign(kept, own);
+      start = (await wealth(slot)) - opened;
+    }
     // Three ranges in a row the price moves to where the pool of the snapshot has money: nearly all of it in its first token
     // (30.12.2026: 160,000 $ of GLDx against 8,000 USDC) lies above the price, and below it the pool would run dry.
     const worthA = (Number(chain.tokenAmount(first.vaultA)) * (Number(first.sqrtPrice) / 2 ** 64) ** 2) / Number(chain.tokenAmount(first.vaultB));
