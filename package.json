@@ -38,6 +38,7 @@
     "fork:merkl": "tsx e2e/fork-merkl.ts",
     "fork:aggregator": "tsx e2e/fork-aggregator.ts",
     "fork:rebalance": "tsx e2e/fork-rebalance.ts",
+    "fork:stable": "tsx e2e/fork-stable.ts",
     "check:privat": "tsx e2e/privat-senden.ts",
     "check:wege": "tsx e2e/wege-live.ts",
     "check:hyperliquid": "tsx e2e/hyperliquid-live.ts",

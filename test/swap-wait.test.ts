@@ -167,3 +167,28 @@ test('a compound or a top-up does not swap at such a price: what fits goes in, t
   assert.deepEqual([sent, rb.step, rb.retryAt], [[], 'increase', undefined]);
   assert.match(logs.at(-1)!, /Ich tausche nicht und zahle ein, was ohne den Tausch passt/);
 });
+
+test('closing by hand into one token: at most 1 % for stablecoins, else it stays in the wallet; a protection gets out at up to 5 %', async () => {
+  for (const [share, reason, swapped] of [[0.995, undefined, true], [0.985, undefined, false], [0.97, 'Kurs unter 0,98 $', true], [0.94, 'Kurs unter 0,98 $', false]] as const) {
+    const { bot, state, world, sent, logs } = bench();
+    const rb = Object.assign(midway(), { kind: 'exit', exitTo: EURC.address, exitReason: reason });
+    Object.assign(bot, { balances: async () => [0n, 750_000_000n], elsewhere: async () => ({ silent: false }), afterPayoutSwap: async () => void (rb.step = 'stake') });
+    state.rebalance = rb;
+    world.own = share;
+    await (bot as unknown as { stepExitSwap(rb: object): Promise<void> }).stepExitSwap(rb);
+    assert.equal(sent.length, swapped ? 1 : 0, `${share} ${reason}`);
+    if (!swapped) assert.match(logs.at(-1)!, /ist zu dünn, um 750 USDC zu tauschen .* USDC bleibt im Wallet/);
+  }
+});
+
+test('a reward is not swapped far below what it is worth', async () => {
+  const { bot } = bench();
+  const AERO = { symbol: 'AERO', decimals: 18, address: '0x940181a94A35A4569E4529A3CDfB74e38FD98631' };
+  const usd = { [AERO.address]: 1 as number | undefined, [USDC.address]: 1 };
+  Object.assign(bot, { oracle: { usd: async (address: string) => usd[address] } });
+  const loss = (out: bigint) => (bot as unknown as { rewardLoss(...args: unknown[]): Promise<number | undefined> }).rewardLoss(AERO, 10n ** 20n, USDC, out);
+  assert.equal(await loss(98_000_000n), undefined);
+  assert.ok(Math.abs((await loss(90_000_000n))! - 10) < 1e-9);
+  usd[AERO.address] = undefined;
+  assert.equal(await loss(1n), undefined, 'ohne Kurs wie bisher');
+});

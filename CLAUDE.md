@@ -130,6 +130,11 @@ Meldung des Nutzers: ein Foto, ein Stable-Paar im Minus, fast alles als „Tausc
 - **Ketten-Tests teilen sich Pools:** Geld, das ein Szenario in einen Pool legt, ist für das nächste ein „Markt“. Hinterher wieder herausnehmen.
 - **Der Gewinn-Test auf Solana** hielt den Rest vom Anlegen (Geld des Nutzers) für einen Teil der Position; seit der Korrektur stimmen App und Wirklichkeit auf einen halben Cent. Die Tick-Arrays der Orca- und Raydium-Pools reichen jetzt 14 weit: Der Test schiebt den Kurs um 5 %. `solana-rpc.publicnode.com` begrenzt die Cloud; mit `SOLANA_RPC=https://api.mainnet-beta.solana.com` ging es.
 
+- **Der App-Test bricht ab, wenn in seinem Ordner gebaut wird,** auch durch Gradle („locator('nav.tabbar')“ nach einem Neuladen): erneut passiert. Gradle erst vor oder nach ihm, oder in einem zweiten Worktree.
+- **Geprüft am 02.01.2027, auf dem veröffentlichten Stand:** `npm test` 1641, App-Test ganz bestanden samt schmalen Ansichten auf fünf Breiten, `test:web` 17, `test:guard` 19, `e2e`, `uniswap`, `pancake`, `sushi`, `uniswap-v4`, `algebra` und `e2e:solana` (150) bestanden, 24 Java-Tests, Lint 0, Warnungen 0, 15 Gegenproben (`notes/tausch/gegenproben/`), `fork:rebalance`.
+  `fork:stable` (neu): In einem echten dünnen EURC/USDC-Pool auf Base hätte der Tausch bei stummem Vermittler 62,7 % gekostet, nichts ging hinaus; mit Vermittler ging es von selbst weiter, für 0,003 %.
+  Nicht wiederholt: das virtuelle Handy (am Java-Teil änderte sich nur die Versionsnummer), die übrigen Fork-Proben, der Zufallsklicker, die Update-Probe (im Speicher kam nur das freiwillige Feld `swapDoubt` dazu).
+
 ### 2.4.1 (released 01.01.2027, Branch `claude/nifty-lovelace-vqaopp`, versionCode 115): gestörte Knoten, abgeschaltete Chains der Bridge
 
 Meldungen des Nutzers: ein Foto („Angehalten: Auf Ink gibt es unter … keinen Uniswap V3-Position-Manager. Stimmt die RPC-URL?“) und „Bei Bridge sind base ink etc. Weg“. Beides lag an fremden Diensten, und beide Male sagte die App es falsch oder gar nicht. Aufbau in `notes/entwickler.md` („Neu in 2.4.1“). Was nicht im Code steht:
@@ -366,6 +371,7 @@ PATH=$S/tools:$PATH npm run e2e:algebra   # Bücher der Pools: Algebra 1.0 und I
 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run e2e:uniswap-v4-fork   # Base-Fork, Port 8552
 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run e2e:hook-fork   # Robinhood-Fork: Rebalance im Pool mit Hook (gAIX), Port 8558
 FORK_CHAIN=8453 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run fork:anlegen  # Fork: Anlegen je DEX (8453, 56, 137, 43114, 4663, 130)
+NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run fork:stable   # Base-Fork: dünner Stable-Pool, der Bot darf nicht teuer tauschen (1 min)
 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run fork:vaults   # Base-Fork: Vaults
 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run e2e:pharaoh-fork   # Avalanche-Fork: Pharaoh mit PHAR (Port 8554)
 FORK_CHAIN=43114|56 NODE_USE_ENV_PROXY=1 NO_PROXY=127.0.0.1,localhost PATH=$S/tools:$PATH npm run e2e:integral-fork   # Blackhole bzw. Thena mit Farm (Port 8555)
