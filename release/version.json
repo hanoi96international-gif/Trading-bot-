@@ -1,15 +1,14 @@
 {
-  "versionCode": 115,
-  "versionName": "2.4.1",
-  "apk": "aero-bot-2.4.1.apk",
-  "size": 3463936,
-  "sha256": "d4948ec93db0a2f236c8dde4aa7e904366e12966239d4ba8a76cd436fbed669d",
+  "versionCode": 116,
+  "versionName": "2.4.2",
+  "apk": "aero-bot-2.4.2.apk",
+  "size": 3466976,
+  "sha256": "915c9fc36f5765d7f49a40264b669fce51d2793b05710730146400a98fc9fa58",
   "minSdk": 26,
   "notes": [
-    "Antwortet der Knoten einer Chain nur scheinbar, hält der Bot deine Position nicht mehr an: Er fragt einen anderen Knoten oder wartet und macht von selbst weiter. So geschehen auf Ink am 1. Januar",
-    "Bridge: Hat Relay eine Chain abgeschaltet, steht sie jetzt mit diesem Hinweis in der Auswahl, statt ohne ein Wort zu fehlen. Die App sieht von selbst nach, wann sie wieder da ist",
-    "Bots, die über Relay tauschen oder umziehen wollen, warten, solange Relay gestört ist",
-    "Hyperliquid: Ist die Antwort auf eine Order nicht lesbar, gilt sie nicht mehr als gescheitert. Der Bot sieht im Konto nach und übernimmt, was ausgeführt wurde",
-    "Mehr Ersatz-Knoten für Ink, Polygon und Arc"
+    "Kein teurer Tausch mehr beim Rebalance: Vor jedem Rebalance prüft der Bot, was der Tausch kosten würde (Price Impact und Gebühr). Ist es zu viel, bleibt die Position liegen und es geht nichts hinaus, auch nicht von Hand. Für Stablecoins gilt eine besonders enge Grenze",
+    "Solange es zu teuer ist, sieht der Bot alle 30 Sekunden nach, legt die Range neu um den aktuellen Preis und stellt die Position auf, sobald es günstig geht. An der Position steht, worauf er wartet und was der Tausch kosten würde",
+    "Das gilt auf allen Chains und auf Solana, auch beim Compound und beim Erhöhen: Dort geht hinein, was ohne den teuren Tausch passt",
+    "Rewards tauscht der Bot nicht mehr weit unter ihrem Wert, sie warten im Wallet auf das nächste Mal"
   ]
 }
